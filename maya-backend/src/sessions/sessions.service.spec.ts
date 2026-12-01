@@ -152,3 +152,74 @@ describe('SessionsService Voice & Language Mode Configuration', () => {
     });
   });
 });
+
+describe('SessionsService wrap-up notice (buildWrapupNotice)', () => {
+  const service = new SessionsService();
+  const mkDto = (languageMode: string, sinhalaStyle?: 'balanced' | 'deep_guidance') => {
+    const dto = new CreateSessionTokenDto();
+    dto.languageMode = languageMode as any;
+    if (sinhalaStyle) dto.sinhalaStyle = sinhalaStyle;
+    return dto;
+  };
+  const languages = [
+    { name: 'english', dto: () => mkDto('english'), sinhala: false },
+    { name: 'sinhala balanced', dto: () => mkDto('sinhala', 'balanced'), sinhala: true },
+    { name: 'deep guidance', dto: () => mkDto('sinhala', 'deep_guidance'), sinhala: true },
+  ];
+
+  for (const lang of languages) {
+    describe(lang.name, () => {
+      it('time_up says the picked session length and never talks about plans', () => {
+        const notice = service.buildWrapupNotice({ reason: 'time_up', dto: lang.dto(), planTier: 'starter', sessionMinutes: 5 });
+        expect(notice).toContain('[SYSTEM TIME NOTICE');
+        expect(notice).toContain('5-minute');
+        expect(notice).toContain('conclude_call');
+        expect(notice).not.toContain('MINUTES NOTICE');
+        expect(notice).not.toMatch(/upgrade|extra minutes|Pro plan/i);
+      });
+
+      it('minutes_exhausted on starter pitches Pro only', () => {
+        const notice = service.buildWrapupNotice({ reason: 'minutes_exhausted', dto: lang.dto(), planTier: 'starter' });
+        expect(notice).toContain('[SYSTEM MINUTES NOTICE');
+        expect(notice).toMatch(/upgrade to the Pro plan/);
+        expect(notice).not.toMatch(/buy extra minutes/);
+      });
+
+      it('minutes_exhausted on basic offers Pro or extra minutes', () => {
+        const notice = service.buildWrapupNotice({ reason: 'minutes_exhausted', dto: lang.dto(), planTier: 'basic' });
+        expect(notice).toMatch(/upgrade to the Pro plan or buy extra minutes/);
+      });
+
+      it('minutes_exhausted on pro/premium offers extra minutes, not an upgrade', () => {
+        for (const tier of ['pro', 'premium']) {
+          const notice = service.buildWrapupNotice({ reason: 'minutes_exhausted', dto: lang.dto(), planTier: tier });
+          expect(notice).toMatch(/buy extra minutes/);
+          expect(notice).toMatch(/do NOT suggest upgrading/);
+        }
+      });
+
+      it('user_ended does not claim time or minutes ran out', () => {
+        const notice = service.buildWrapupNotice({ reason: 'user_ended', dto: lang.dto(), planTier: 'starter', sessionMinutes: 5 });
+        expect(notice).toContain('chose to end the call');
+        expect(notice).not.toMatch(/5-minute|upgrade|extra minutes/);
+      });
+
+      it(lang.sinhala ? 'uses natural spoken Sinhala, never formal' : 'speaks plain English', () => {
+        const notice = service.buildWrapupNotice({ reason: 'time_up', dto: lang.dto(), sessionMinutes: 10 });
+        if (lang.sinhala) {
+          expect(notice).toContain('SPOKEN Sinhala-English');
+          expect(notice).toContain('ඔයා');
+          expect(notice).toContain('අපේ 10 minutes session එක ඉවරයි');
+        } else {
+          expect(notice).toContain('clear, warm, simple English');
+          expect(notice).not.toContain('ඔයා');
+        }
+      });
+    });
+  }
+
+  it('deep guidance asks for mostly Sinhala, balanced asks for a mix', () => {
+    expect(service.buildWrapupNotice({ reason: 'time_up', dto: mkDto('sinhala', 'deep_guidance') })).toContain('mostly Sinhala');
+    expect(service.buildWrapupNotice({ reason: 'time_up', dto: mkDto('sinhala', 'balanced') })).toContain('balanced mix');
+  });
+});

@@ -6,7 +6,7 @@ import {
 } from '@nestjs/websockets';
 import { Logger } from '@nestjs/common';
 import { WebSocket, RawData } from 'ws';
-import { GoogleGenAI, Modality, ActivityHandling } from '@google/genai';
+import { GoogleGenAI, Modality, ActivityHandling, FunctionResponseScheduling } from '@google/genai';
 import { SessionsService, toValidUuid } from '../sessions/sessions.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
@@ -56,12 +56,25 @@ interface ClientSessionState {
   authoritativeTurns: Array<{ role: 'user' | 'model'; text: string; timestamp: string }>;
   grammarCorrections: Array<{ studentSaid: string; moreNatural: string; explanation: string; highlightWords?: string[] }>;
   userSpeechActive: boolean;
+  /** Buffered chunks accumulated before emitting activityStart (prevents <3 chunk noise bursts from opening orphaned turns). */
+  pendingStartAudioChunks: Buffer[];
   hasDispatchedGreeting: boolean;
   isGreetingInProgress: boolean;
   userTranscriptAccumulator: string;
   modelTranscriptAccumulator: string;
   lastStudentTranscript: string;
   hasModelSpokenThisTurn: boolean;
+  modelTurnPacketCount?: number;
+  toolCallInCurrentTurn?: boolean;
+  turnWatchdogNudged?: boolean;
+  consecutiveTurnTimeouts?: number;
+  speechOpenTimer?: ReturnType<typeof setTimeout> | null;
+  turnNudgeTimer?: ReturnType<typeof setTimeout> | null;
+  turnTimeoutTimer?: ReturnType<typeof setTimeout> | null;
+  guideKeepaliveTimer?: ReturnType<typeof setInterval> | null;
+  guideKeepaliveCount?: number;
+  lastActivityEndAt?: number;
+  activityStartAt?: number;
   totalTextInTokens: number;
   totalAudioInTokens: number;
   totalAudioOutTokens: number;
@@ -121,6 +134,19 @@ interface ClientSessionState {
   hasUserSpoken?: boolean;
   guideStatus?: string;
   isTimeWrapupTriggered?: boolean;
+  /** Why this call will end on its own: the picked duration, or the minute balance running out first. */
+  wrapupReason?: 'time_up' | 'minutes_exhausted';
+  /** Seconds after call start when Maya should start the goodbye (min of picked duration and balance). */
+  sessionLimitSec?: number;
+  /** Duration the student picked, in seconds. */
+  requestedDurationSec?: number;
+  planTier?: string;
+  /** Minute balance at call start, in seconds (unset for intro calls or when the profile read failed). */
+  minutesBalanceSec?: number;
+  /** Set once the goodbye notice has been sent to Gemini, so client cue + server timer never send it twice. */
+  wrapupNoticeSent?: boolean;
+  /** Server-side fallback that sends the goodbye notice if the client cue never arrives. */
+  wrapupTimer?: ReturnType<typeof setTimeout> | null;
 }
 
 interface PersistentSessionAudioState {
@@ -143,6 +169,21 @@ interface PersistentSessionAudioState {
   hasDispatchedGreeting: boolean;
 }
 
+/**
+ * When Maya should start the goodbye. If the minute balance runs out before the picked duration,
+ * the call is capped at the balance and the goodbye starts 20 s early so it fits inside paid time
+ * (never earlier than 60 s into the call). balanceSec is undefined for intro calls or unknown balances.
+ */
+export function computeSessionLimit(
+  requestedSec: number,
+  balanceSec: number | undefined,
+): { limitSec: number; reason: 'time_up' | 'minutes_exhausted' } {
+  if (typeof balanceSec === 'number' && balanceSec < requestedSec) {
+    return { limitSec: Math.max(60, balanceSec - 20), reason: 'minutes_exhausted' };
+  }
+  return { limitSec: requestedSec, reason: 'time_up' };
+}
+
 // Backpressure threshold: 128 KB of queued data
 const BACKPRESSURE_THRESHOLD = 128 * 1024;
 // Heartbeat interval: 10 seconds
@@ -160,6 +201,21 @@ const LIVE_MAX_PAYLOAD_BYTES = 1024 * 1024;
 const LIVE_START_DEADLINE_MS = 15_000;
 /** Process-wide cap on open live sockets: far above what one server can serve, so it only stops floods. */
 const LIVE_MAX_CONNECTIONS = Number(process.env.LIVE_MAX_CONNECTIONS) || 300;
+/** Require sustained onset chunks before emitting Gemini activityStart (prevents <3 chunk noise bursts from stranding turns). */
+const LIVE_ACTIVITY_MIN_CHUNKS = Number(process.env.LIVE_ACTIVITY_MIN_CHUNKS) || 3;
+/** Post-activityEnd window while awaiting Gemini audio/tool response; requires stronger onset to barge in. */
+const LIVE_POST_END_COOLDOWN_MS = 900;
+const LIVE_COOLDOWN_MIN_CHUNKS = 5;
+/** Fast regular-turn watchdog timers: recover rare slow or proactively-dropped turns rapidly. */
+const LIVE_TURN_NUDGE_MS = Number(process.env.LIVE_TURN_NUDGE_MS) || 2800;
+const LIVE_TURN_TIMEOUT_MS = Number(process.env.LIVE_TURN_TIMEOUT_MS) || 7000;
+/** Minimum audio bytes (~280ms of 16kHz PCM) worth rescuing when Gemini drops or delays an untranscribed short word. */
+const LIVE_MIN_RESCUE_AUDIO_BYTES = 8960;
+/** Failsafe ceiling on a single continuous open speech burst if VAD hangover pins open in steady noise. */
+const LIVE_MAX_OPEN_UTTERANCE_MS = 35_000;
+/** Minimal keepalive interval while student reads Onboarding Intro Guide so Gemini's 2-min idle limit doesn't drop the socket. */
+const LIVE_GUIDE_KEEPALIVE_MS = 80_000;
+const LIVE_GUIDE_KEEPALIVE_MAX = 2;
 
 @WebSocketGateway({
   path: '/live-session',
@@ -243,6 +299,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       authoritativeTurns: [],
       grammarCorrections: [],
       userSpeechActive: false,
+      pendingStartAudioChunks: [],
       hasDispatchedGreeting: false,
       isGreetingInProgress: false,
       userTranscriptAccumulator: '',
@@ -372,9 +429,15 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (state) {
       // Stop heartbeat and max duration timer
       this.stopHeartbeat(state);
+      this.clearTurnTimers(state);
+      this.clearGuideKeepalive(state);
       if (state.maxDurationTimer) {
         clearTimeout(state.maxDurationTimer);
         state.maxDurationTimer = null;
+      }
+      if (state.wrapupTimer) {
+        clearTimeout(state.wrapupTimer);
+        state.wrapupTimer = null;
       }
       if (state.startDeadlineTimer) {
         clearTimeout(state.startDeadlineTimer);
@@ -783,6 +846,77 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  private clearTurnTimers(state: ClientSessionState) {
+    if (state.speechOpenTimer) {
+      clearTimeout(state.speechOpenTimer);
+      state.speechOpenTimer = null;
+    }
+    if (state.turnNudgeTimer) {
+      clearTimeout(state.turnNudgeTimer);
+      state.turnNudgeTimer = null;
+    }
+    if (state.turnTimeoutTimer) {
+      clearTimeout(state.turnTimeoutTimer);
+      state.turnTimeoutTimer = null;
+    }
+  }
+
+  private clearResponseWatchdogTimers(state: ClientSessionState) {
+    if (state.turnNudgeTimer) {
+      clearTimeout(state.turnNudgeTimer);
+      state.turnNudgeTimer = null;
+    }
+    if (state.turnTimeoutTimer) {
+      clearTimeout(state.turnTimeoutTimer);
+      state.turnTimeoutTimer = null;
+    }
+  }
+
+  private clearGuideKeepalive(state: ClientSessionState) {
+    if (state.guideKeepaliveTimer) {
+      clearInterval(state.guideKeepaliveTimer);
+      state.guideKeepaliveTimer = null;
+    }
+  }
+
+  private syncGuideKeepalive(client: WebSocket, state: ClientSessionState) {
+    const inGuide = typeof state.guideStatus === 'string' && state.guideStatus.startsWith('step_');
+    if (!inGuide) {
+      this.clearGuideKeepalive(state);
+      return;
+    }
+    if (state.guideKeepaliveTimer) return;
+    state.guideKeepaliveCount = 0;
+    state.guideKeepaliveTimer = setInterval(() => {
+      if (
+        this.isSocketGone(client) ||
+        !state.geminiSession ||
+        !state.isConnectedToGemini ||
+        !state.guideStatus?.startsWith('step_') ||
+        (state.guideKeepaliveCount || 0) >= LIVE_GUIDE_KEEPALIVE_MAX
+      ) {
+        this.clearGuideKeepalive(state);
+        return;
+      }
+      if (state.userSpeechActive || state.isGreetingInProgress) return;
+      try {
+        // 20ms silent PCM frame prevents Gemini's 2-min idle close while learner reads Onboarding Intro Guide
+        const silentKeepalive = Buffer.alloc(640);
+        state.geminiSession.sendRealtimeInput({
+          audio: {
+            data: silentKeepalive.toString('base64'),
+            mimeType: 'audio/pcm;rate=16000',
+          },
+        });
+        state.guideKeepaliveCount = (state.guideKeepaliveCount || 0) + 1;
+        this.addSessionLog(state, 'guide_idle_keepalive', `#${state.guideKeepaliveCount}`);
+      } catch {
+        this.clearGuideKeepalive(state);
+      }
+    }, LIVE_GUIDE_KEEPALIVE_MS);
+    state.guideKeepaliveTimer.unref?.();
+  }
+
   // ─── SESSION LOGGING ─────────────────────────────────────────────────────────
 
   private addSessionLog(state: ClientSessionState, event: string, detail?: string) {
@@ -853,6 +987,59 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  /**
+   * Sends the goodbye notice to Gemini once per call, whether the client cue or the
+   * server fallback timer gets here first. The reason is decided on the server:
+   * a user who tapped "end call" gets a plain goodbye, a call capped by the minute balance
+   * gets the "minutes are over" goodbye, and otherwise the picked duration has finished.
+   */
+  private dispatchWrapupNotice(state: ClientSessionState, source: 'client' | 'server_timer') {
+    state.isTimeWrapupTriggered = true;
+    if (state.wrapupTimer) {
+      clearTimeout(state.wrapupTimer);
+      state.wrapupTimer = null;
+    }
+    if (state.wrapupNoticeSent) {
+      this.logger.log(`[${state.sessionId}] ⏰ Wrap-up notice already sent; ignoring duplicate (${source})`);
+      return;
+    }
+    if (!state.geminiSession || !state.isConnectedToGemini) return;
+
+    try {
+      const dto = state.dto || ({} as CreateSessionTokenDto);
+      const isIntro = dto.isIntroCall === true;
+      const userEnded =
+        state.disconnectReason === 'user_ended_call' || state.disconnectReason === 'user_force_ended';
+      const reason = userEnded ? 'user_ended' : state.wrapupReason || 'time_up';
+      const wrapupNotice = isIntro
+        ? `[SYSTEM TIME NOTICE - INTRO CALL WRAP-UP]: The introductory chat time is up. In your very next spoken turn: keep it short (under 20 seconds) and deliver this uplifting wrap-up and premium conversion pitch STRICTLY in spoken Sinhala-English mix (NEVER in 100% English): warmly praise the student for speaking with you today ("Awesome job today! ඔයා හරිම ලස්සනට කතා කළා."), invite them in Sinhala to buy our Premium plan today to unlock unlimited daily calls, deep grammar coaching, and interview practice ("Maya එක්ක daily practice කරලා English 100% fluent කරගන්න පුළුවන්. Unlimited practice calls, deep grammar coaching, interview practice වගේ තව ගොඩක් දේවල් unlock කරගන්න අපේ Premium plan එක අදම buy කරන්න!"), say goodbye ("See you soon!"), and call tool conclude_call.`
+        : this.sessionsService.buildWrapupNotice({
+            reason,
+            dto,
+            planTier: state.planTier,
+            sessionMinutes: (state.requestedDurationSec || Number(dto.durationSeconds) || 300) / 60,
+          });
+
+      if (state.userSpeechActive) {
+        try {
+          state.geminiSession.sendRealtimeInput({ activityEnd: {} });
+        } catch {}
+        state.userSpeechActive = false;
+      }
+      state.geminiSession.sendClientContent({
+        turns: [{ role: 'user', parts: [{ text: wrapupNotice }] }],
+        turnComplete: true,
+      });
+      state.wrapupNoticeSent = true;
+      this.addSessionLog(state, 'wrapup_notice_sent', `${isIntro ? 'intro' : reason} via ${source}`);
+      this.logger.log(
+        `[${state.sessionId}] ⏰ Wrap-up notice dispatched to Gemini Live (reason: ${isIntro ? 'intro' : reason}, via: ${source})`,
+      );
+    } catch (e: any) {
+      this.logger.warn(`[${state.sessionId}] Failed to send wrap-up notice to Gemini: ${e?.message}`);
+    }
+  }
+
   // ─── MESSAGE HANDLERS ────────────────────────────────────────────────────────
 
   private async handleClientMessage(client: WebSocket, message: any) {
@@ -871,6 +1058,12 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         if (typeof message.micMuted === 'boolean') state.micMuted = message.micMuted;
         if (typeof message.hasUserSpoken === 'boolean') state.hasUserSpoken = message.hasUserSpoken;
         if (message.guideStatus) state.guideStatus = message.guideStatus;
+        this.syncGuideKeepalive(client, state);
+        // The browser refused to play Maya's voice (iPhone Safari with no tap since a page
+        // refresh, or an iOS interruption), and when it came back. Shown in the admin timeline.
+        if (message.audioOutput === 'blocked' || message.audioOutput === 'resumed') {
+          this.addSessionLog(state, `client_audio_${message.audioOutput}`);
+        }
         this.addSessionLog(
           state,
           'session_meta_update',
@@ -930,6 +1123,10 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 dto.userName = profile.display_name;
               }
             }
+            state.planTier = (profile?.plan_tier || 'starter').toLowerCase();
+            if (!dto.isIntroCall && typeof profile?.minutes_balance === 'number') {
+              state.minutesBalanceSec = Math.max(0, profile.minutes_balance) * 60;
+            }
             if (!dto.isIntroCall && (profile.minutes_balance ?? 0) <= 0) {
               this.logger.warn(`[${state.sessionId}] ⛔ Blocking live session for user ${userId}: 0 minutes remaining`);
               this.safeSendToClient(
@@ -975,7 +1172,13 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           clearTimeout(state.maxDurationTimer);
         }
         const requestedSec = Number(dto.durationSeconds) || 300;
-        const maxAllowedMs = Math.min(requestedSec + 90, 1800) * 1000;
+        // Cap the call at the student's minute balance: if it runs out before the picked duration,
+        // Maya says the "minutes are over" goodbye 20 s early so the farewell fits inside paid time.
+        state.requestedDurationSec = requestedSec;
+        const limit = computeSessionLimit(requestedSec, dto.isIntroCall ? undefined : state.minutesBalanceSec);
+        state.wrapupReason = limit.reason;
+        state.sessionLimitSec = limit.limitSec;
+        const maxAllowedMs = Math.min(state.sessionLimitSec + 90, 1800) * 1000;
         state.maxDurationTimer = setTimeout(() => {
           this.logger.warn(`[${state.sessionId}] ⏰ Server max session duration (${Math.round(maxAllowedMs / 1000)}s) reached - closing live session`);
           try {
@@ -1072,9 +1275,15 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         // With manual VAD (disabled server VAD), audioStreamEnd is NOT used.
         // Instead, activityEnd marks stream interruption per Gemini docs.
         try {
+          state.pendingStartAudioChunks = [];
+          if (state.speechOpenTimer) {
+            clearTimeout(state.speechOpenTimer);
+            state.speechOpenTimer = null;
+          }
           if (state.userSpeechActive) {
             state.geminiSession?.sendRealtimeInput({ activityEnd: {} });
             state.userSpeechActive = false;
+            state.lastActivityEndAt = Date.now();
             this.logger.debug(`[${state.sessionId}] 🛑 activityEnd sent (mic off/paused)`);
             this.addSessionLog(state, 'activity_end_mic_pause');
           }
@@ -1087,41 +1296,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       case 'time_wrapup_cue': {
         this.logger.log(`[${state.sessionId}] ⏰ Time wrapup cue received from client`);
         this.addSessionLog(state, 'time_wrapup_cue');
-        state.isTimeWrapupTriggered = true;
-        if (state.geminiSession && state.isConnectedToGemini) {
-          try {
-            const isIntro = state.dto?.isIntroCall === true;
-            const isSinhala = this.sessionsService.isSinhalaSession(state.dto || {});
-            const wrapupNotice = isIntro
-              ? `[SYSTEM TIME NOTICE - INTRO CALL WRAP-UP]: The introductory chat time is up. In your very next spoken turn: keep it short (under 20 seconds) and deliver this uplifting wrap-up and premium conversion pitch STRICTLY in spoken Sinhala-English mix (NEVER in 100% English): warmly praise the student for speaking with you today ("Awesome job today! ඔයා හරිම ලස්සනට කතා කළා."), invite them in Sinhala to buy our Premium plan today to unlock unlimited daily calls, deep grammar coaching, and interview practice ("Maya එක්ක daily practice කරලා English 100% fluent කරගන්න පුළුවන්. Unlimited practice calls, deep grammar coaching, interview practice වගේ තව ගොඩක් දේවල් unlock කරගන්න අපේ Premium plan එක අදම buy කරන්න!"), say goodbye ("See you soon!"), and call tool conclude_call.`
-              : isSinhala
-                ? `[SYSTEM TIME NOTICE: The practice session time has ended. Right now, in your current spoken turn, wrap up naturally: share 1 short encouraging observation about how they did today, thank them warmly, speak your cheerful goodbye aloud, and then call conclude_call. Keep your farewell brief (under 15 seconds of speech).]`
-                : `[SYSTEM TIME NOTICE: The practice session time has ended. Right now, in your current spoken turn, wrap up naturally: share 1 short encouraging observation about how they did today, thank them warmly, speak your cheerful goodbye aloud, and then call conclude_call. Keep your farewell brief (under 15 seconds of speech).]`;
-
-            if (state.userSpeechActive) {
-              try {
-                state.geminiSession.sendRealtimeInput({ activityEnd: {} });
-              } catch {}
-              state.userSpeechActive = false;
-            }
-            state.geminiSession.sendClientContent({
-              turns: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: wrapupNotice,
-                    },
-                  ],
-                },
-              ],
-              turnComplete: true,
-            });
-            this.logger.log(`[${state.sessionId}] ⏰ Time wrapup cue dispatched to Gemini Live (isIntro: ${isIntro})`);
-          } catch (e: any) {
-            this.logger.warn(`[${state.sessionId}] Failed to send time wrapup cue to Gemini: ${e?.message}`);
-          }
-        }
+        this.dispatchWrapupNotice(state, 'client');
         break;
       }
 
@@ -1219,7 +1394,6 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     if (buffer && buffer.length > 0) {
       state.receivedUserAudio = true;
-      state.currentUserTurnAudioChunks.push(buffer);
     }
 
     if (!state.geminiSession || !state.isConnectedToGemini) return;
@@ -1227,18 +1401,71 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (state.isGreetingInProgress) {
       // Opening turn greeting is in progress. Suppress user mic audio and activityStart
       // so ambient noise or early mic streaming does not cancel/interrupt Maya's initial greeting.
+      state.pendingStartAudioChunks = [];
       return;
     }
 
     try {
-      // Manual VAD: signal activityStart on the first chunk of a new speech burst.
-      // Gemini will not process audio until it receives this signal.
+      // Manual VAD onset hysteresis: buffer initial chunks and only emit activityStart once sustained
+      // speech is confirmed (3 chunks normally, 5 chunks while awaiting reply / within post-end cooldown).
       if (!state.userSpeechActive) {
+        if (!buffer || buffer.length === 0) return;
+        state.pendingStartAudioChunks.push(buffer);
+        const inPostEndCooldown = Boolean(
+          state.lastActivityEndAt && Date.now() - state.lastActivityEndAt < LIVE_POST_END_COOLDOWN_MS,
+        );
+        const requiredChunks =
+          state.awaitingGeminiResponse || inPostEndCooldown
+            ? LIVE_COOLDOWN_MIN_CHUNKS
+            : LIVE_ACTIVITY_MIN_CHUNKS;
+
+        if (state.pendingStartAudioChunks.length < requiredChunks) {
+          return;
+        }
+
+        // Genuine sustained speech started: cancel any stale response watchdog from a prior turn
+        this.clearResponseWatchdogTimers(state);
+        state.toolCallInCurrentTurn = false;
+        state.turnWatchdogNudged = false;
         state.userSpeechActive = true;
+        state.activityStartAt = Date.now();
         state.geminiSession.sendRealtimeInput({ activityStart: {} });
-        this.logger.debug(`[${state.sessionId}] 🎙️ activityStart sent - user speech burst began`);
-        this.addSessionLog(state, 'activity_start');
+        this.addSessionLog(
+          state,
+          'activity_start',
+          `chunks=${state.pendingStartAudioChunks.length}${inPostEndCooldown ? ',cooldown' : ''}`,
+        );
+
+        const queuedChunks = state.pendingStartAudioChunks;
+        state.pendingStartAudioChunks = [];
+        for (const queued of queuedChunks) {
+          state.currentUserTurnAudioChunks.push(queued);
+          state.geminiSession.sendRealtimeInput({
+            audio: {
+              data: queued.toString('base64'),
+              mimeType: 'audio/pcm;rate=16000',
+            },
+          });
+        }
+
+        // Guard against a noisy mic pinning hangover open indefinitely
+        if (state.speechOpenTimer) {
+          clearTimeout(state.speechOpenTimer);
+        }
+        state.speechOpenTimer = setTimeout(() => {
+          state.speechOpenTimer = null;
+          if (state.userSpeechActive && state.isConnectedToGemini && state.geminiSession) {
+            this.logger.warn(`[${state.sessionId}] ⏱️ Max open utterance (${LIVE_MAX_OPEN_UTTERANCE_MS}ms) reached — forcing activityEnd`);
+            this.addSessionLog(state, 'max_open_utterance_end');
+            void this.handleEndOfTurn(state);
+          }
+        }, LIVE_MAX_OPEN_UTTERANCE_MS);
+        state.speechOpenTimer.unref?.();
+        return;
       }
+
+      if (!buffer || buffer.length === 0) return;
+      state.currentUserTurnAudioChunks.push(buffer);
 
       // Stream raw 16kHz PCM audio chunk to Gemini
       state.geminiSession.sendRealtimeInput({
@@ -1253,42 +1480,153 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  private armResponseWatchdogs(state: ClientSessionState) {
+    this.clearResponseWatchdogTimers(state);
+
+    state.turnNudgeTimer = setTimeout(() => {
+      state.turnNudgeTimer = null;
+      if (
+        !state.isConnectedToGemini ||
+        !state.geminiSession ||
+        state.userSpeechActive ||
+        state.hasModelSpokenThisTurn ||
+        !state.awaitingGeminiResponse ||
+        state.toolCallInCurrentTurn
+      ) {
+        return;
+      }
+
+      const turnAudioBytes = state.currentUserTurnAudioChunks.reduce((sum, c) => sum + c.length, 0);
+      const hasTranscript = Boolean((state.userTranscriptAccumulator || state.lastStudentTranscript).trim());
+
+      // If less than ~280ms of audio arrived and nothing was transcribed, it was noise/breath:
+      // close cleanly with 0 extra Gemini output tokens instead of forcing a reply.
+      if (!hasTranscript && turnAudioBytes < LIVE_MIN_RESCUE_AUDIO_BYTES) {
+        this.addSessionLog(state, 'turn_watchdog_short_discard', `${turnAudioBytes}B`);
+        this.clearResponseWatchdogTimers(state);
+        state.awaitingGeminiResponse = false;
+        state.turnEndTimestamp = null;
+        state.userTranscriptAccumulator = '';
+        state.lastStudentTranscript = '';
+        state.currentUserTurnAudioChunks = [];
+        this.safeSendToClient(state, JSON.stringify({ type: 'silent_turn' }));
+        return;
+      }
+
+      if (state.turnWatchdogNudged) return;
+      state.turnWatchdogNudged = true;
+      this.logger.warn(
+        `[${state.sessionId}] ⏱️ [Turn Watchdog] No Gemini audio after ${LIVE_TURN_NUDGE_MS}ms (${turnAudioBytes}B, transcript=${hasTranscript}) -> sending nudge`,
+      );
+      this.addSessionLog(state, 'turn_watchdog_nudge', `${turnAudioBytes}B`);
+      try {
+        state.geminiSession.sendClientContent({
+          turns: [
+            {
+              role: 'user',
+              parts: [{ text: 'Respond briefly in one natural spoken sentence to what the student just said.' }],
+            },
+          ],
+          turnComplete: true,
+        });
+      } catch (nudgeErr: any) {
+        this.logger.warn(`[${state.sessionId}] Turn watchdog nudge error: ${nudgeErr?.message}`);
+      }
+    }, LIVE_TURN_NUDGE_MS);
+    state.turnNudgeTimer.unref?.();
+
+    state.turnTimeoutTimer = setTimeout(() => {
+      state.turnTimeoutTimer = null;
+      if (
+        !state.isConnectedToGemini ||
+        state.userSpeechActive ||
+        state.hasModelSpokenThisTurn ||
+        !state.awaitingGeminiResponse
+      ) {
+        return;
+      }
+
+      state.consecutiveTurnTimeouts = (state.consecutiveTurnTimeouts || 0) + 1;
+      this.logger.error(
+        `[${state.sessionId}] ❌ [Turn Watchdog] Turn response timed out after ${LIVE_TURN_TIMEOUT_MS}ms (consecutive=${state.consecutiveTurnTimeouts}, nudged=${Boolean(state.turnWatchdogNudged)}, toolActive=${Boolean(state.toolCallInCurrentTurn)})`,
+      );
+      this.addSessionLog(state, 'turn_response_timeout', `consecutive=${state.consecutiveTurnTimeouts}`);
+
+      this.clearResponseWatchdogTimers(state);
+      state.awaitingGeminiResponse = false;
+      state.turnEndTimestamp = null;
+      state.toolCallInCurrentTurn = false;
+      state.turnWatchdogNudged = false;
+      state.userTranscriptAccumulator = '';
+      state.lastStudentTranscript = '';
+      state.currentUserTurnAudioChunks = [];
+      this.safeSendToClient(state, JSON.stringify({ type: 'turn_timeout' }));
+
+      if (state.consecutiveTurnTimeouts >= 2 && state.geminiSession) {
+        this.logger.warn(`[${state.sessionId}] 🔌 Closing unresponsive Gemini upstream session after 2 consecutive ${LIVE_TURN_TIMEOUT_MS}ms timeouts`);
+        this.addSessionLog(state, 'turn_timeout_close_upstream');
+        try {
+          state.geminiSession.close?.();
+        } catch {}
+      }
+    }, LIVE_TURN_TIMEOUT_MS);
+    state.turnTimeoutTimer.unref?.();
+  }
+
   private async handleEndOfTurn(state: ClientSessionState) {
+    if (state.speechOpenTimer) {
+      clearTimeout(state.speechOpenTimer);
+      state.speechOpenTimer = null;
+    }
+
     if (!state.geminiSession || !state.isConnectedToGemini) return;
 
     if (state.isGreetingInProgress) {
+      state.pendingStartAudioChunks = [];
       this.logger.debug(`[${state.sessionId}] Suppressing handleEndOfTurn during opening greeting`);
       return;
     }
 
     try {
-      this.logger.log(`[${state.sessionId}] 🚀 Turn Complete: Sending activityEnd to Gemini Live`);
+      // Sub-threshold noise burst (< LIVE_ACTIVITY_MIN_CHUNKS / cooldown threshold):
+      // never opened activityStart on Gemini, so drop cleanly with zero token cost and reset client UI.
+      if (!state.userSpeechActive) {
+        const droppedChunks = state.pendingStartAudioChunks.length;
+        if (droppedChunks > 0) {
+          this.addSessionLog(state, 'onset_burst_discarded', `chunks=${droppedChunks}`);
+          state.pendingStartAudioChunks = [];
+        }
+        if (!state.awaitingGeminiResponse) {
+          this.safeSendToClient(state, JSON.stringify({ type: 'silent_turn' }));
+        }
+        return;
+      }
 
       // Manual VAD: signal activityEnd so Gemini immediately processes all accumulated audio.
-      // This replaces the old approach of sending silence frames + clientContent.turnComplete
-      // which only affected text turns and was invisible to Gemini's audio pipeline.
-      if (state.userSpeechActive) {
-        // Trailing silence padding: 150ms of 16kHz 16-bit PCM (4800 bytes) ensures the final phonemes
-        // of user speech are not clipped by the activityEnd boundary.
-        const trailingSilence = Buffer.alloc(4800);
-        try {
-          state.geminiSession.sendRealtimeInput({
-            audio: {
-              data: trailingSilence.toString('base64'),
-              mimeType: 'audio/pcm;rate=16000',
-            },
-          });
-        } catch {}
+      // Trailing silence padding: 80ms of 16kHz 16-bit PCM (2560 bytes) ensures final phonemes
+      // are not clipped while minimizing per-turn latency.
+      const trailingSilence = Buffer.alloc(2560);
+      try {
+        state.geminiSession.sendRealtimeInput({
+          audio: {
+            data: trailingSilence.toString('base64'),
+            mimeType: 'audio/pcm;rate=16000',
+          },
+        });
+      } catch {}
 
-        state.geminiSession.sendRealtimeInput({ activityEnd: {} });
-        state.userSpeechActive = false;
-        this.logger.debug(`[${state.sessionId}] 🛑 activityEnd sent - user speech burst ended`);
-        this.addSessionLog(state, 'activity_end_turn');
+      state.geminiSession.sendRealtimeInput({ activityEnd: {} });
+      state.userSpeechActive = false;
+      state.lastActivityEndAt = Date.now();
+      this.logger.debug(`[${state.sessionId}] 🛑 activityEnd sent - user speech burst ended`);
+      this.addSessionLog(state, 'activity_end_turn');
 
-        // Start latency measurement: record when we sent activityEnd
-        state.turnEndTimestamp = Date.now();
-        state.awaitingGeminiResponse = true;
-      }
+      // Start latency measurement & arm regular-turn response watchdog (> p99)
+      state.turnEndTimestamp = Date.now();
+      state.awaitingGeminiResponse = true;
+      state.toolCallInCurrentTurn = false;
+      state.turnWatchdogNudged = false;
+      this.armResponseWatchdogs(state);
     } catch (err: any) {
       this.logger.error(`[${state.sessionId}] handleEndOfTurn error: ${err?.message}`);
       this.addSessionLog(state, 'end_of_turn_error', err?.message);
@@ -1407,9 +1745,9 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           },
           outputAudioTranscription: {},
           contextWindowCompression: {
-            triggerTokens: '6000',
+            triggerTokens: '16000',
             slidingWindow: {
-              targetTokens: '3000',
+              targetTokens: '8000',
             },
           },
         },
@@ -1434,6 +1772,11 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           onclose: (e: any) => {
             this.logger.log(`[${state.sessionId}] Gemini Live closed: ${e?.reason || 'Normal'}`);
             state.isConnectedToGemini = false;
+            state.awaitingGeminiResponse = false;
+            state.userSpeechActive = false;
+            state.pendingStartAudioChunks = [];
+            this.clearTurnTimers(state);
+            this.clearGuideKeepalive(state);
             this.addSessionLog(state, 'gemini_closed', e?.reason || 'Normal');
             this.safeSendToClient(state, JSON.stringify({
               type: 'closed',
@@ -1465,7 +1808,25 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         model: this.liveModel,
         voiceName,
         uplinkOpus: !!state.uplinkOpusDecoder,
+        sessionLimitSeconds: state.sessionLimitSec,
+        wrapupReason: state.wrapupReason,
       }));
+
+      // Server-side fallback for the goodbye. The client normally sends time_wrapup_cue when its
+      // countdown hits 0; this fires 5 s later only if that cue never arrived (lost, old or tampered
+      // client). Counted from the first connect so a reconnect does not restart the clock.
+      // Intro calls keep their client-driven timing (the intro guide shifts it).
+      if (!dto.isIntroCall && state.sessionLimitSec && !state.wrapupNoticeSent) {
+        if (state.wrapupTimer) clearTimeout(state.wrapupTimer);
+        const elapsedMs = state.connectedAt ? Date.now() - state.connectedAt : 0;
+        const delayMs = Math.max(0, (state.sessionLimitSec + 5) * 1000 - elapsedMs);
+        state.wrapupTimer = setTimeout(() => {
+          state.wrapupTimer = null;
+          if (state.wrapupNoticeSent || this.isSocketGone(client)) return;
+          this.logger.warn(`[${state.sessionId}] ⏰ Client wrap-up cue missing; server timer sending goodbye notice`);
+          this.dispatchWrapupNotice(state, 'server_timer');
+        }, delayMs);
+      }
 
       // If roadmap curriculum session with practice points (and not in custom scenario mode), proactively prime Task 0 on client
       if (!dto.scenarioPrompt && dto.practicePoints && dto.practicePoints.length > 0) {
@@ -1504,9 +1865,8 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           ? `[ACTING & PROSODY DIRECTIVE: Perform this opening line with 100% vocal emotion (${scenarioEmotion || 'Angry, impatient, sharp, fast pace'}). Do NOT sound like a polite AI assistant. Speak immediately in character!]`
           : `[SYSTEM VOICE DIRECTIVE: Speak your response aloud using natural voice output.]`;
 
-        // Wait 160ms after setupComplete so Gemini's initial `sessionResumptionUpdate` (+1ms) packet
-        // settles before sending `sendClientContent`. Sending at +0ms races with sessionResumptionUpdate
-        // and causes Gemini to buffer the prompt without triggering audio synthesis until the user speaks.
+        // Wait 100ms after setupComplete so Gemini's initial `sessionResumptionUpdate` (+1ms) packet
+        // settles before sending `sendClientContent`, while keeping opening startup snappy.
         setTimeout(() => {
           if (!state.isConnectedToGemini || !state.geminiSession) return;
 
@@ -1542,7 +1902,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             this.logger.warn(`[${state.sessionId}] Greeting sendClientContent error: ${sendErr?.message}`);
           }
 
-          // Fast 2.3s auto-retry nudge: if Gemini buffered the greeting without emitting audio chunks,
+          // Fast 1.5s auto-retry nudge: if Gemini buffered the greeting without emitting audio chunks,
           // re-trigger turnComplete so Maya speaks immediately without waiting for the user to speak first.
           setTimeout(() => {
             if (
@@ -1552,7 +1912,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
               state.geminiSession
             ) {
               this.logger.warn(
-                `[${state.sessionId}] 🔄 [Greeting Auto-Retry] 0 audio chunks after 2.3s — sending wakeup nudge to Gemini Live`,
+                `[${state.sessionId}] 🔄 [Greeting Auto-Retry] 0 audio chunks after 1.5s — sending wakeup nudge to Gemini Live`,
               );
               this.addSessionLog(state, 'greeting_auto_retry_nudge');
               try {
@@ -1570,25 +1930,33 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 this.logger.warn(`[${state.sessionId}] Greeting auto-retry error: ${retryErr?.message}`);
               }
             }
-          }, 2300);
+          }, 1500);
 
-          // Safety watchdog: after 8s, unlock audio input even if Gemini drops the turn
+          // Safety watchdog: unlock audio input at 8s if no greeting audio arrived, or 15s if still streaming
+          const unlockGreetingGate = (reasonLabel: string) => {
+            if (!state.isGreetingInProgress) return;
+            this.logger.warn(
+              `[${state.sessionId}] ⚠️ [Greeting Watchdog] Expired (${reasonLabel}) - unlocking user audio gate\n` +
+              `   Audio chunks received: ${state.greetingAudioChunksReceived} (${(state.greetingAudioBytesReceived / 1024).toFixed(1)} KB)\n` +
+              `   Total packets received: ${state.greetingPacketCount}\n` +
+              `   Raw packet timeline:\n` +
+              (state.greetingRawEvents.length > 0
+                ? state.greetingRawEvents.map((e) => `      - ${e}`).join('\n')
+                : '      (no Gemini packets received during greeting window)'),
+            );
+            state.isGreetingInProgress = false;
+            state.awaitingGeminiResponse = false;
+          };
+
           setTimeout(() => {
-            if (state.isGreetingInProgress) {
-              this.logger.warn(
-                `[${state.sessionId}] ⚠️ [Greeting Watchdog] Expired (8s) - unlocking user audio gate\n` +
-                `   Audio chunks received: ${state.greetingAudioChunksReceived} (${(state.greetingAudioBytesReceived / 1024).toFixed(1)} KB)\n` +
-                `   Total packets received: ${state.greetingPacketCount}\n` +
-                `   Raw packet timeline:\n` +
-                (state.greetingRawEvents.length > 0
-                  ? state.greetingRawEvents.map((e) => `      - ${e}`).join('\n')
-                  : '      (no Gemini packets received during greeting window)'),
-              );
-              state.isGreetingInProgress = false;
-              state.awaitingGeminiResponse = false;
+            if (!state.isGreetingInProgress) return;
+            if (state.greetingAudioChunksReceived === 0) {
+              unlockGreetingGate('8s, no audio');
+            } else {
+              setTimeout(() => unlockGreetingGate('15s'), 7000);
             }
           }, 8000);
-        }, 160);
+        }, 100);
       } else if (hasExistingInCallTurns && !state.hasDispatchedGreeting) {
         state.hasDispatchedGreeting = true;
         state.isGreetingInProgress = false;
@@ -1627,8 +1995,12 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.safeSendToClient(state, JSON.stringify({ type: 'audio_opus', data: b64 }));
       return;
     }
+    state.modelTurnPacketCount = (state.modelTurnPacketCount || 0) + 1;
     state.opusBatch.push(b64);
-    if (state.opusBatch.length >= LiveGateway.OPUS_BATCH_PACKETS) this.flushOpusBatch(state);
+    // Flush the first 4 packets (0..80ms) immediately for zero-batching turn start,
+    // then batch steady-state frames for WebSocket efficiency.
+    const batchLimit = state.modelTurnPacketCount <= 4 ? 1 : LiveGateway.OPUS_BATCH_PACKETS;
+    if (state.opusBatch.length >= batchLimit) this.flushOpusBatch(state);
   }
 
   private flushOpusBatch(state: ClientSessionState): void {
@@ -1736,6 +2108,11 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             }
           }
 
+          this.clearResponseWatchdogTimers(state);
+          state.toolCallInCurrentTurn = false;
+          state.turnWatchdogNudged = false;
+          state.consecutiveTurnTimeouts = 0;
+
           // Latency measurement: first audio chunk after activityEnd
           if (state.awaitingGeminiResponse && state.turnEndTimestamp) {
             const latencyMs = Date.now() - state.turnEndTimestamp;
@@ -1744,7 +2121,11 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
             const severity = latencyMs > 8000 ? '🔴' : latencyMs > 3000 ? '🟡' : '🟢';
             this.logger.log(`[${state.sessionId}] ${severity} Turn latency: ${latencyMs}ms (Gemini thinking time)`);
-            this.addSessionLog(state, 'turn_latency', `${latencyMs}ms`);
+            this.addSessionLog(
+              state,
+              'turn_latency',
+              latencyMs > 3000 ? `${latencyMs}ms (thoughts=${state.totalThoughtsTokens})` : `${latencyMs}ms`,
+            );
 
             // Forward latency measurement to client
             this.safeSendToClient(state, JSON.stringify({
@@ -1799,13 +2180,20 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.logger.log(`[${state.sessionId}] 📝 [Greeting Transcript Chunk]: "${text}"`);
       }
 
+      this.clearResponseWatchdogTimers(state);
+      state.consecutiveTurnTimeouts = 0;
+
       // Also count as first response if we were awaiting
       if (state.awaitingGeminiResponse && state.turnEndTimestamp) {
         const latencyMs = Date.now() - state.turnEndTimestamp;
         state.turnLatencies.push(latencyMs);
         state.awaitingGeminiResponse = false;
         this.logger.log(`[${state.sessionId}] Turn latency (transcript): ${latencyMs}ms`);
-        this.addSessionLog(state, 'turn_latency_transcript', `${latencyMs}ms`);
+        this.addSessionLog(
+          state,
+          'turn_latency_transcript',
+          latencyMs > 3000 ? `${latencyMs}ms (thoughts=${state.totalThoughtsTokens})` : `${latencyMs}ms`,
+        );
 
         this.safeSendToClient(state, JSON.stringify({
           type: 'latency',
@@ -1964,23 +2352,43 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         }
         this.sessionsService.setAuthoritativeTurns(state.sessionId, state.authoritativeTurns);
 
-        // Turn fully complete: clear accumulators for the next conversational exchange
+        // Turn fully complete: clear accumulators & response watchdogs for the next conversational exchange
+        this.clearResponseWatchdogTimers(state);
+        state.awaitingGeminiResponse = false;
+        state.turnEndTimestamp = null;
+        state.toolCallInCurrentTurn = false;
+        state.turnWatchdogNudged = false;
         state.userTranscriptAccumulator = '';
         state.lastStudentTranscript = '';
         state.modelTranscriptAccumulator = '';
         state.currentUserTurnAudioChunks = [];
         state.hasModelSpokenThisTurn = false;
+        state.modelTurnPacketCount = 0;
         state.practiceTaskToolCalledThisTurn = false;
         this.safeSendToClient(state, JSON.stringify({
           type: 'turn_complete',
           userText: userText || undefined,
           modelText: modelText || undefined,
         }));
+      } else if (!isGreetingTurn && !state.toolCallInCurrentTurn && state.turnWatchdogNudged) {
+        // Watchdog nudge already ran and Gemini still returned an empty turnComplete:
+        // recover UI immediately so the student is not left waiting for 12s timeout.
+        this.clearResponseWatchdogTimers(state);
+        state.awaitingGeminiResponse = false;
+        state.turnEndTimestamp = null;
+        state.turnWatchdogNudged = false;
+        state.userTranscriptAccumulator = '';
+        state.lastStudentTranscript = '';
+        state.modelTranscriptAccumulator = '';
+        state.currentUserTurnAudioChunks = [];
+        state.hasModelSpokenThisTurn = false;
+        state.modelTurnPacketCount = 0;
+        this.addSessionLog(state, 'silent_turn_after_nudge', `user="${userText?.slice(0, 80)}"`);
+        this.safeSendToClient(state, JSON.stringify({
+          type: 'silent_turn',
+        }));
       } else {
         // Intermediate turn completion (e.g. handshake/tool call/user acoustic closure)
-        this.logger.log(
-          `[${state.sessionId}] ⏳ [Turn Handshake Completed] Student transcription accumulated: "${userText || '(awaiting recognition)'}". Model audio generation in progress...`
-        );
         this.addSessionLog(state, 'turn_handshake', `user="${userText?.slice(0, 80)}"`);
         this.safeSendToClient(state, JSON.stringify({
           type: 'turn_handshake',
@@ -1994,12 +2402,16 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.logger.warn(`[${state.sessionId}] 🛡️ Shielded: ignoring interruption during opening greeting generation`);
         return;
       }
-      this.logger.log(`[${state.sessionId}] ⚡ [Interrupted] User voice interrupted model response`);
       // Barge-in: never deliver audio that was still waiting in the batch
+      this.clearResponseWatchdogTimers(state);
       state.opusBatch = [];
       state.modelTranscriptAccumulator = '';
       state.hasModelSpokenThisTurn = false;
+      state.modelTurnPacketCount = 0;
       state.awaitingGeminiResponse = false;
+      state.turnEndTimestamp = null;
+      state.toolCallInCurrentTurn = false;
+      state.turnWatchdogNudged = false;
       this.addSessionLog(state, 'model_interrupted');
       this.safeSendToClient(state, JSON.stringify({
         type: 'interrupted',
@@ -2008,6 +2420,17 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     // 5. Function Calling / Tools
     if (response.toolCall?.functionCalls) {
+      const fcs = response.toolCall.functionCalls as any[];
+      const hasBlockingCall = fcs.some(
+        (fc: any) => fc?.name !== 'record_test_score' && fc?.name !== 'set_active_practice_task',
+      );
+      if (hasBlockingCall) {
+        state.toolCallInCurrentTurn = true;
+        if (state.turnNudgeTimer) {
+          clearTimeout(state.turnNudgeTimer);
+          state.turnNudgeTimer = null;
+        }
+      }
       const functionResponses: any[] = [];
       const isSinhala = this.sessionsService.isSinhalaSession(state.dto || {});
       const isDeepGuidance = isSinhala && state.dto?.sinhalaStyle === 'deep_guidance';
@@ -2205,6 +2628,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           functionResponses.push({
             name: fc.name,
             id: fc.id,
+            scheduling: FunctionResponseScheduling.SILENT,
             response: {
               result: 'task_card_displayed',
             },
@@ -2236,6 +2660,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           functionResponses.push({
             name: fc.name,
             id: fc.id,
+            scheduling: FunctionResponseScheduling.SILENT,
             response: {
               result: 'test_score_recorded',
             },
@@ -2286,6 +2711,10 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       if (typeof session.sendToolResponse === 'function') {
         session.sendToolResponse({ functionResponses });
+      }
+      if (hasBlockingCall && !state.hasModelSpokenThisTurn && state.awaitingGeminiResponse) {
+        state.toolCallInCurrentTurn = false;
+        this.armResponseWatchdogs(state);
       }
     }
 

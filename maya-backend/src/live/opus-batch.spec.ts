@@ -20,16 +20,19 @@ describe('LiveGateway Opus batching', () => {
     expect(sent[0]).toEqual({ type: 'audio_opus', data: pkt(1).toString('base64') });
   });
 
-  it('batching clients get 3 packets per message, in order, and the rest on flush', () => {
+  it('batching clients get immediate first-4 turn-start packets, then 3 packets per message, in order, and the rest on flush', () => {
     const { gw, state, sent } = harness(true);
-    for (let i = 1; i <= 7; i++) gw.queueOpusPacket(state, pkt(i));
-    expect(sent).toHaveLength(2);
-    expect(sent[0].packets).toEqual([1, 2, 3].map((n) => pkt(n).toString('base64')));
-    expect(sent[1].packets).toEqual([4, 5, 6].map((n) => pkt(n).toString('base64')));
+    for (let i = 1; i <= 8; i++) gw.queueOpusPacket(state, pkt(i));
+    expect(sent).toHaveLength(5);
+    expect(sent[0].packets).toEqual([pkt(1).toString('base64')]);
+    expect(sent[1].packets).toEqual([pkt(2).toString('base64')]);
+    expect(sent[2].packets).toEqual([pkt(3).toString('base64')]);
+    expect(sent[3].packets).toEqual([pkt(4).toString('base64')]);
+    expect(sent[4].packets).toEqual([5, 6, 7].map((n) => pkt(n).toString('base64')));
     gw.flushOpusBatch(state); // end of model turn
-    expect(sent).toHaveLength(3);
-    expect(sent[2].packets).toEqual([pkt(7).toString('base64')]);
+    expect(sent).toHaveLength(6);
+    expect(sent[5].packets).toEqual([pkt(8).toString('base64')]);
     gw.flushOpusBatch(state); // nothing left: no empty message
-    expect(sent).toHaveLength(3);
+    expect(sent).toHaveLength(6);
   });
 });

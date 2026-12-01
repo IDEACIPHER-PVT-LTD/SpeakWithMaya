@@ -1589,9 +1589,9 @@ export class AuthService {
               updated_at: new Date().toISOString(),
             })
             .eq('id', userId)
-            .then(() => {});
+            .then(() => { });
         }
-      } catch {}
+      } catch { }
     }
 
     // Auto-expire trialing Pro Pass if 3 days have elapsed
@@ -1621,7 +1621,7 @@ export class AuthService {
             updated_at: new Date().toISOString(),
           })
           .eq('id', userId)
-          .then(() => {});
+          .then(() => { });
       }
     }
 
@@ -2224,9 +2224,9 @@ export class AuthService {
         : Promise.resolve({ data: [], error: null } as any),
       ids.length
         ? this.supabase
-            .from('subscriptions')
-            .select('id, user_id, plan_tier, status, amount_lkr, next_billing_date, payhere_subscription_id, updated_at')
-            .in('user_id', ids)
+          .from('subscriptions')
+          .select('id, user_id, plan_tier, status, amount_lkr, next_billing_date, payhere_subscription_id, updated_at')
+          .in('user_id', ids)
         : Promise.resolve({ data: [] } as any),
       this.supabase
         .from('phone_verifications')
@@ -2295,9 +2295,9 @@ export class AuthService {
               date === todayKey
                 ? 'Today'
                 : new Date(`${date}T12:00:00+05:30`).toLocaleDateString('en-US', {
-                    weekday: 'short',
-                    timeZone: 'Asia/Colombo',
-                  });
+                  weekday: 'short',
+                  timeZone: 'Asia/Colombo',
+                });
             return { date, label, count: Number(r.count || 0) };
           });
         const registrationTrend = trend(data.registrations);
@@ -3756,7 +3756,7 @@ export class AuthService {
         title: 'Maya is Tuning Up!',
         message: "We are currently conducting scheduled improvements to ensure your English speaking coach is smoother, faster, and always reliable. We'll be back online soon!",
       },
-   
+
     };
   }
 
@@ -4623,7 +4623,7 @@ export class AuthService {
           updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
         };
       })
-;
+      ;
 
     return {
       stats: {
@@ -4728,7 +4728,7 @@ export class AuthService {
           createdAt: row.created_at || row.start_time || new Date().toISOString(),
         };
       })
-;
+      ;
 
     const totalReviews = allRows.length;
     const avgRating = totalReviews > 0 ? Number((totalScore / totalReviews).toFixed(1)) : 0;
@@ -4809,7 +4809,7 @@ export class AuthService {
 
       // If stale cache hit exists, serve it instantly and rebuild in the background
       if (cached) {
-        startRebuild().catch(() => {});
+        startRebuild().catch(() => { });
         return this.formatLeaderboardResponse(cached.data.rankedEntries, cached.data.totalParticipants, userId, limit);
       }
 
@@ -5139,7 +5139,7 @@ export class AuthService {
         .eq('id', normalizedPromo)
         .maybeSingle();
       if (dbCampaign) campaign = dbCampaign;
-    } catch {}
+    } catch { }
 
     if (!campaign) {
       campaign = this.localCampaigns.find((c) => c.id === normalizedPromo);
@@ -5224,7 +5224,7 @@ export class AuthService {
         .eq('id', normalizedPromo)
         .maybeSingle();
       if (dbCamp) campaign = dbCamp;
-    } catch {}
+    } catch { }
 
     if (!campaign) {
       campaign = this.localCampaigns.find((c) => c.id === normalizedPromo);
@@ -6020,7 +6020,7 @@ export class AuthService {
       u.searchParams.set('r', tokenByPhone.get(phone)!);
       return u.toString();
     };
-    const untracked = { linkFor: () => base.toString(), finish: async () => {} };
+    const untracked = { linkFor: () => base.toString(), finish: async () => { } };
     if (!this.supabase) return untracked;
 
 

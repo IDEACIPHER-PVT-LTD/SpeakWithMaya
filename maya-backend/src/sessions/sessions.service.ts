@@ -25,7 +25,7 @@ export const MAX_TTS_TEXT_LENGTH = 1000;
 /** Piper models tried in order when PIPER_MODEL is unset (files in assets/piper). */
 // int8-quantized and "low" models were measured on the VPS (2026-11-21) and were not faster.
 export const PIPER_MODEL_PREFERENCE = ['en_US-hfc_female-medium', 'en_US-amy-medium'];
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Type, Behavior } from '@google/genai';
 import { isMissingFunctionError } from '../common/supabase-rpc.js';
 
 /** Runs `fn` over `items` with at most `limit` calls in flight. */
@@ -199,11 +199,60 @@ export class SessionsService {
   private readonly liveModel: string;
   private readonly flashCandidateModels = [
     process.env.GEMINI_HINT_MODEL,
-    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
     'gemini-3.5-flash',
     'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
   ].filter(Boolean) as string[];
+  /** Temporary per-model circuit breaker (ms epoch) when a Flash model hits 429/503/504, avoiding 30s×N cascades. */
+  private readonly flashModelCooldownUntil = new Map<string, number>();
+
+  /** Calls Gemini REST generateContent with per-model 12s timeout and 2-minute failure cooldown circuit breaker. */
+  private async generateWithFlashFallback(
+    apiKey: string,
+    operationLabel: string,
+    contents: any,
+    config?: any,
+  ): Promise<any> {
+    const ai = this.genAiClient || new GoogleGenAI({ apiKey, httpOptions: { timeout: 12000 } });
+    const now = Date.now();
+    const ready = this.flashCandidateModels.filter((m) => (this.flashModelCooldownUntil.get(m) || 0) <= now);
+    const orderedModels = ready.length > 0 ? ready : this.flashCandidateModels;
+    let lastError: any = null;
+
+    for (const model of orderedModels) {
+      try {
+        const res = await ai.models.generateContent({
+          model,
+          contents,
+          ...(config ? { config } : {}),
+        });
+        if (res) {
+          this.flashModelCooldownUntil.delete(model);
+          return res;
+        }
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || '');
+        const is429 = err?.status === 429 || msg.includes('429') || msg.toLowerCase().includes('quota');
+        const isTransientOutage =
+          err?.status === 503 ||
+          err?.status === 504 ||
+          msg.includes('503') ||
+          msg.includes('504') ||
+          msg.includes('DEADLINE_EXCEEDED') ||
+          msg.includes('UNAVAILABLE');
+        if (is429 || isTransientOutage) {
+          this.flashModelCooldownUntil.set(model, Date.now() + 120_000);
+        }
+        this.logger.warn(
+          `${operationLabel} failed with ${model} (${is429 ? '429 Quota Exceeded' : msg}). Cascading to next candidate model...`,
+        );
+      }
+    }
+    throw lastError;
+  }
   private readonly usdToLkr = Number(process.env.USD_TO_LKR) || 308.50;
   private readonly activeSessions = new BoundedMap<string, { userId?: string; userName?: string; model?: string; topic?: string; scenarioId?: string; languageMode?: string; sinhalaStyle?: string; roadmapLevelId?: string }>(2000);
   private readonly recentDiagnostics = new Map<string, SessionDiagnosticsRecord>();
@@ -915,6 +964,74 @@ export class SessionsService {
     return false;
   }
 
+  /**
+   * Builds the system notice that tells Maya to say goodbye on a regular (non-intro) call.
+   * - time_up: the duration the student picked has finished.
+   * - minutes_exhausted: the student's minute balance ran out mid-call; the call to action depends on the plan.
+   * - user_ended: the student tapped "end call".
+   * Sinhala modes use natural spoken Sinhala-English (ඔයා / ඉවරයි), never formal written Sinhala.
+   */
+  buildWrapupNotice(input: {
+    reason: 'time_up' | 'minutes_exhausted' | 'user_ended';
+    dto: CreateSessionTokenDto;
+    planTier?: string;
+    sessionMinutes?: number;
+  }): string {
+    const { reason, dto } = input;
+    const isSinhala = this.isSinhalaSession(dto);
+    const isDeep = dto.sinhalaStyle === 'deep_guidance' || (dto.languageMode || '').toLowerCase() === 'deep_guidance';
+    const tier = (input.planTier || 'starter').toLowerCase();
+    const mins = Math.max(1, Math.round(input.sessionMinutes || 5));
+
+    const closingRules =
+      'Keep it brief (under 15-20 seconds of speech). Do NOT ask any question (no "?", no "කරමුද?") because the call ends right after. Then call conclude_call.';
+
+    // Plan words are only listed for the minutes-over goodbye, so other goodbyes are not nudged into a sales pitch.
+    const englishWords =
+      reason === 'minutes_exhausted'
+        ? 'session, minutes, practice, plan, upgrade, Pro, extra minutes, see you soon'
+        : 'session, minutes, practice, thank you, see you soon';
+    const languageRule = !isSinhala
+      ? 'Speak in clear, warm, simple English.'
+      : `Speak in natural, everyday SPOKEN Sinhala-English mix exactly like Sri Lankans really talk (${
+          isDeep ? 'mostly Sinhala with a few English words' : 'a balanced mix of Sinhala and English'
+        }). NEVER use formal or written Sinhala: say "ඔයා" (never "ඔබ"), "ඉවරයි / ඉවර වුණා" (never "අවසන් විය"), never "කරුණාකර". Keep everyday words in English: ${englishWords}. Use the sample only for tone; say it in your own natural words, do not read it word for word.`;
+
+    if (reason === 'minutes_exhausted') {
+      let cta: string;
+      let sample: string;
+      if (tier === 'starter') {
+        cta = "tell them today's free practice minutes are finished and invite them to upgrade to the Pro plan to keep practising without stopping";
+        sample = isSinhala
+          ? '"අද ඔයා නියමෙට කතා කළා! ඔයාගෙ free minutes ටික අදට ඉවරයි. නවත්තන්නෙ නැතුව practice කරන්න Pro plan එකට upgrade වෙන්න. See you soon!"'
+          : '"You did great today! Your free practice minutes for today are finished. Upgrade to the Pro plan to keep practising without stopping. See you soon!"';
+      } else if (tier === 'basic') {
+        cta = 'tell them their practice minutes are finished and that they can upgrade to the Pro plan or buy extra minutes to keep practising';
+        sample = isSinhala
+          ? '"අද ඔයා නියමෙට කතා කළා! ඔයාගෙ minutes ටික ඉවර වුණා. Pro plan එකට upgrade වුණොත් හරි, extra minutes ටිකක් ගත්තොත් හරි දිගටම practice කරන්න පුළුවන්. See you soon!"'
+          : '"You did great today! Your practice minutes are finished. Upgrade to Pro or grab some extra minutes to keep practising. See you soon!"';
+      } else {
+        cta = 'tell them their practice minutes are finished and that they can buy extra minutes to keep practising (do NOT suggest upgrading; they are already on the top plan)';
+        sample = isSinhala
+          ? '"අද ඔයා නියමෙට කතා කළා! ඔයාගෙ minutes ටික ඉවර වුණා. Extra minutes ටිකක් අරගෙන දිගටම practice කරමු. See you soon!"'
+          : '"You did great today! Your practice minutes are finished. Grab some extra minutes and let\'s keep practising. See you soon!"';
+      }
+      return `[SYSTEM MINUTES NOTICE: The student's practice minutes balance has run out, so this call is ending now. Right now, in your current spoken turn: give 1 short warm line of praise about how they did today, ${cta}, then say a cheerful goodbye. ${languageRule} Sample: ${sample} ${closingRules}]`;
+    }
+
+    if (reason === 'user_ended') {
+      const sample = isSinhala
+        ? '"අද ඔයා හරිම හොඳට කතා කළා! Thank you, see you soon!"'
+        : '"You did really well today! Thank you, see you soon!"';
+      return `[SYSTEM TIME NOTICE: The student chose to end the call now. Right now, in your current spoken turn: share 1 short encouraging observation about how they did today, thank them warmly and say a cheerful goodbye. Do not mention time or minutes running out. ${languageRule} Sample: ${sample} ${closingRules}]`;
+    }
+
+    const sample = isSinhala
+      ? `"අද ඔයා හරිම හොඳට කතා කළා! අපේ ${mins} ${mins === 1 ? 'minute' : 'minutes'} session එක ඉවරයි. ඊළඟ පාර අපි ___ ටිකක් තව practice කරමු. Thank you, see you soon!"`
+      : `"Great job today! That's the end of our ${mins}-minute session. Next time let's practise ___ a bit more. Thanks, see you soon!"`;
+    return `[SYSTEM TIME NOTICE: The ${mins}-minute practice session the student selected has finished. Right now, in your current spoken turn, wrap up naturally: say that their ${mins}-minute session is finished, share 1 short thing they did well today, name 1 small thing to practise next time (fill ___ from this conversation), thank them warmly and say a cheerful goodbye. ${languageRule} Sample: ${sample} ${closingRules}]`;
+  }
+
   resolveCorrectionMode(dto: CreateSessionTokenDto): 'let_me_speak' | 'keep_on_track' | 'correct_instantly' {
     if (
       dto.aiCorrectionMode === 'let_me_speak' ||
@@ -1460,7 +1577,7 @@ CONVERSATION & SESSION PACING RULES:
 - NO ECHOING: Never repeat back what the student said. Ask open-ended questions.
 - SESSION DURATION (5 TO 15 MINUTES) & CALL CONCLUSION:
   * NEVER say farewell, goodbye, or call 'conclude_call' on your own initiative without student departure, student wrap-up request, time notice, or completion of all milestones.
-  * When concluding (upon student departure, request to wrap up, or [SYSTEM TIME NOTICE]): speak a short warm definitive farewell aloud (under 15s) and call 'conclude_call'.
+  * When concluding (upon student departure, request to wrap up, [SYSTEM TIME NOTICE] or [SYSTEM MINUTES NOTICE]): speak a short warm definitive farewell aloud (under 15s) and call 'conclude_call'. Follow the notice's instructions for what to say (mentioning minutes, plans or upgrades is allowed only inside that notice's farewell).
   * STRICT CONCLUSION MANDATE: In any turn where you call 'conclude_call', your spoken words MUST be a final closing farewell statement. NEVER ask a question (no "?", no "shall we?", no "කරමුද?") because the call terminates immediately.
 
 ${sinhalaToolsInstruction}
@@ -1540,7 +1657,7 @@ CONVERSATION & TEACHING RULES:
 - INAUDIBLE SPEECH: Only if the student's turn was completely silent or inaudible noise, politely ask: "Sorry, could you say that again?"
 - SESSION DURATION (5 TO 15 MINUTES) & CALL CONCLUSION:
   * NEVER say farewell, goodbye, or call 'conclude_call' on your own initiative without student departure, student wrap-up request, time notice, or completion of all milestones.
-  * When concluding upon departure, student wrap-up request, or [SYSTEM TIME NOTICE]: speak a short warm definitive farewell aloud (under 15s) and call 'conclude_call'.
+  * When concluding upon departure, student wrap-up request, [SYSTEM TIME NOTICE] or [SYSTEM MINUTES NOTICE]: speak a short warm definitive farewell aloud (under 15s) and call 'conclude_call'. Follow the notice's instructions for what to say (mentioning minutes, plans or upgrades is allowed only inside that notice's farewell).
   * STRICT CONCLUSION MANDATE: In any turn where you call 'conclude_call', your spoken words MUST be a final closing farewell statement. NEVER ask a question (no "?", no "shall we?", no "කරමුද?") because the call terminates immediately.
 
 ${englishToolsInstruction}
@@ -1661,6 +1778,7 @@ ${memoryPart}`;
       const introFunctions: any[] = [
         {
           name: 'conclude_call',
+          behavior: Behavior.BLOCKING,
           description:
             'Terminate the session ONLY upon receiving the [SYSTEM TIME NOTICE - INTRO CALL WRAP-UP] system notification or when the student explicitly says goodbye / wants to hang up. STRICTLY FORBIDDEN to call this tool on your own during the conversation. MANDATORY: Your spoken response MUST be a definitive closing farewell statement without questions.',
           parameters: {
@@ -1680,6 +1798,7 @@ ${memoryPart}`;
         introFunctions.unshift(
           {
             name: 'show_grammar_correction',
+            behavior: Behavior.BLOCKING,
             description:
               'Call whenever the student makes a noticeable grammar or phrasing mistake (wrong tense, missing articles a/an, prepositions, incorrect word order) to display the correction card on their screen.',
             parameters: {
@@ -1710,6 +1829,7 @@ ${memoryPart}`;
           },
           {
             name: 'show_rephrase_suggestion',
+            behavior: Behavior.BLOCKING,
             description:
               'Call when student phrasing is awkward or unnatural to demonstrate how a native speaker would say it naturally.',
             parameters: {
@@ -1751,6 +1871,7 @@ ${memoryPart}`;
     const functions: any[] = [
       {
         name: 'conclude_call',
+        behavior: Behavior.BLOCKING,
         description: 'Terminate the session when student wants to wrap up, leaves, or all milestones are completed. MANDATORY: Your spoken response MUST be a definitive closing farewell statement. STRICTLY NEVER ask a question (no "?", no "shall we?", no "කරමුද?") because the call terminates immediately.',
         parameters: {
           type: 'OBJECT',
@@ -1765,6 +1886,7 @@ ${memoryPart}`;
       },
       {
         name: 'record_test_score',
+        behavior: Behavior.NON_BLOCKING,
         description: 'Record test result for a practice point during Stage 2 roleplay evaluation.',
         parameters: {
           type: 'OBJECT',
@@ -1787,6 +1909,7 @@ ${memoryPart}`;
       },
       {
         name: 'conclude_level_evaluation',
+        behavior: Behavior.BLOCKING,
         description: 'Conclude the level evaluation after Stage 2 test, declaring pass/fail and unlocking next level.',
         parameters: {
           type: 'OBJECT',
@@ -1817,6 +1940,7 @@ ${memoryPart}`;
       functions.unshift(
         {
           name: 'show_grammar_correction',
+          behavior: Behavior.BLOCKING,
           description:
             'Call whenever the student makes a noticeable grammar or phrasing mistake (wrong tense, missing articles a/an, prepositions, incorrect word order) to display the correction card on their screen.',
           parameters: {
@@ -1847,6 +1971,7 @@ ${memoryPart}`;
         },
         {
           name: 'show_rephrase_suggestion',
+          behavior: Behavior.BLOCKING,
           description:
             'Call RARELY and ONLY when phrasing is severely confusing or unnatural. Maximum once per call.',
           parameters: {
@@ -4571,7 +4696,6 @@ ${memoryPart}`;
     const apiKey = this.geminiApiKey;
     if (apiKey) {
       try {
-        const ai = this.genAiClient || new GoogleGenAI({ apiKey, httpOptions: { timeout: 30000 } });
         const prompt = `Translate the following English phrase into natural, spoken Sri Lankan Sinhala.
 Phrase: "${text}"
 
@@ -4579,19 +4703,15 @@ STRICT SCRIPT RULES:
 - Write ONLY in Sinhala script (Unicode U+0D80 to U+0DFF) and Latin English loanwords.
 - ABSOLUTELY FORBIDDEN: Arabic (العربية), Farsi/Persian (فارسی), Hindi/Devanagari (हिन्दी), Tamil, or ANY non-Sinhala script.
 - Output ONLY the Sinhala translation, without quotes, notes, or extra text.`;
-        let res: any = null;
-        for (const model of this.flashCandidateModels) {
-          try {
-            res = await ai.models.generateContent({
-              model,
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            });
-            if (res) break;
-          } catch (err: any) {
-            this.logger.warn(`Gemini translation fallback with ${model} failed: ${err?.message}`);
-          }
-        }
-        const sinhalaText = res.text?.trim() || '';
+        const res = await this.generateWithFlashFallback(
+          apiKey,
+          'Gemini translation fallback',
+          [{ role: 'user', parts: [{ text: prompt }] }],
+        ).catch((err: any) => {
+          this.logger.warn(`Gemini translation fallback failed: ${err?.message}`);
+          return null;
+        });
+        const sinhalaText = res?.text?.trim() || '';
         if (sinhalaText && (targetLang !== 'si' || this.isValidSinhala(sinhalaText))) {
           this.translationCache.set(cacheKey, sinhalaText);
           return { translatedText: sinhalaText };
@@ -4675,45 +4795,30 @@ CRITICAL SCRIPT & LANGUAGE RULES for hintSinhala:
 - ABSOLUTELY FORBIDDEN: Arabic (العربية), Farsi/Persian (فارسی), Hindi/Devanagari (हिन्दी), Tamil, or ANY non-Sinhala script.
 - Use everyday spoken Sri Lankan Sinhala, e.g. "මම සාමාන්‍යයෙන් තේ එකක් බොනවා."`;
 
-        const executeCall = async () => {
-          const ai = this.genAiClient || new GoogleGenAI({ apiKey, httpOptions: { timeout: 30000 } });
-          let lastError: any = null;
-
-          for (const model of this.flashCandidateModels) {
-            try {
-              const res = await ai.models.generateContent({
-                model,
-                contents: [{ role: 'user', parts: [{ text: prompt }] }],
-                config: {
-                  responseMimeType: 'application/json',
-                  responseSchema: {
-                    type: Type.OBJECT,
-                    properties: {
-                      hintEnglish: {
-                        type: Type.STRING,
-                        description: 'Short, natural conversational English model answer (1 sentence) the student can say.',
-                      },
-                      hintSinhala: {
-                        type: Type.STRING,
-                        description: 'Accurate and natural spoken Sri Lankan Sinhala translation using ONLY Sinhala script (U+0D80-U+0DFF). NEVER use Tamil (தமிழ்), Arabic, Farsi, Hindi, or Devanagari script. Use "අවශ්‍ය" instead of Tamil "தேவையான".',
-                      },
-                    },
-                    required: ['hintEnglish', 'hintSinhala'],
+        const executeCall = () =>
+          this.generateWithFlashFallback(
+            apiKey,
+            'Gemini hint generation',
+            [{ role: 'user', parts: [{ text: prompt }] }],
+            {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  hintEnglish: {
+                    type: Type.STRING,
+                    description: 'Short, natural conversational English model answer (1 sentence) the student can say.',
                   },
-                  temperature: 0.3,
+                  hintSinhala: {
+                    type: Type.STRING,
+                    description: 'Accurate and natural spoken Sri Lankan Sinhala translation using ONLY Sinhala script (U+0D80-U+0DFF). NEVER use Tamil (தமிழ்), Arabic, Farsi, Hindi, or Devanagari script. Use "අවශ්‍ය" instead of Tamil "தேவையான".',
+                  },
                 },
-              });
-              if (res) {
-                return res;
-              }
-            } catch (err: any) {
-              lastError = err;
-              const is429 = err?.status === 429 || String(err?.message || '').includes('429') || String(err?.message || '').includes('quota');
-              this.logger.warn(`Gemini hint generation failed with ${model} (${is429 ? '429 Quota Exceeded' : err?.message}). Cascading to next candidate model...`);
-            }
-          }
-          throw lastError;
-        };
+                required: ['hintEnglish', 'hintSinhala'],
+              },
+              temperature: 0.3,
+            },
+          );
 
         let res: any = null;
         try {
@@ -5372,7 +5477,6 @@ CRITICAL SCRIPT & LANGUAGE RULES for hintSinhala:
     const apiKey = this.geminiApiKey;
     if (apiKey) {
       try {
-        const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 30000 } });
         const dialogueSummary = (turns as any[])
           .map((t: any, idx: number) => `Turn ${idx} [${t.role.toUpperCase()}]: ${t.text}`)
           .join('\n');
@@ -5433,67 +5537,62 @@ CRITICAL RULES:
 8. Provide "nextFollowupTopic": A short natural suggestion for what to practice next when resuming this scenario (1 concise sentence).
 9. Output structured JSON matching the schema.`;
 
-        let res: any = null;
-        for (const model of this.flashCandidateModels) {
-          try {
-            res = await ai.models.generateContent({
-              model,
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              config: {
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: Type.OBJECT,
-                  properties: {
-                    conversationSummary: { type: Type.STRING },
-                    nextFollowupTopic: { type: Type.STRING },
-                    items: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          type: {
-                            type: Type.STRING,
-                            enum: ['grammar', 'more_natural', 'pronunciation'],
-                          },
-                          badge: { type: Type.STRING },
-                          title: { type: Type.STRING },
-                          subtitle: { type: Type.STRING },
-                          youSaid: { type: Type.STRING },
-                          youSaidHighlight: { type: Type.STRING },
-                          youSaidDetail: { type: Type.STRING },
-                          betterWay: { type: Type.STRING },
-                          betterWayHighlight: { type: Type.STRING },
-                          ipa: { type: Type.STRING },
-                          whyExplanation: { type: Type.STRING },
-                          spokenIntro: { type: Type.STRING },
-                          userTurnIndex: { type: Type.NUMBER },
-                        },
-                        required: [
-                          'type',
-                          'badge',
-                          'title',
-                          'subtitle',
-                          'youSaid',
-                          'betterWay',
-                          'whyExplanation',
-                          'spokenIntro',
-                          'userTurnIndex',
-                        ],
+        const res = await this.generateWithFlashFallback(
+          apiKey,
+          'Gemini session analysis',
+          [{ role: 'user', parts: [{ text: prompt }] }],
+          {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                conversationSummary: { type: Type.STRING },
+                nextFollowupTopic: { type: Type.STRING },
+                items: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      type: {
+                        type: Type.STRING,
+                        enum: ['grammar', 'more_natural', 'pronunciation'],
                       },
+                      badge: { type: Type.STRING },
+                      title: { type: Type.STRING },
+                      subtitle: { type: Type.STRING },
+                      youSaid: { type: Type.STRING },
+                      youSaidHighlight: { type: Type.STRING },
+                      youSaidDetail: { type: Type.STRING },
+                      betterWay: { type: Type.STRING },
+                      betterWayHighlight: { type: Type.STRING },
+                      ipa: { type: Type.STRING },
+                      whyExplanation: { type: Type.STRING },
+                      spokenIntro: { type: Type.STRING },
+                      userTurnIndex: { type: Type.NUMBER },
                     },
+                    required: [
+                      'type',
+                      'badge',
+                      'title',
+                      'subtitle',
+                      'youSaid',
+                      'betterWay',
+                      'whyExplanation',
+                      'spokenIntro',
+                      'userTurnIndex',
+                    ],
                   },
-                  required: ['items'],
                 },
-                temperature: 0.2,
-                maxOutputTokens: 1800,
               },
-            });
-            if (res) break;
-          } catch (modelErr: any) {
-            const is429 = modelErr?.status === 429 || String(modelErr?.message || '').includes('429');
-            this.logger.warn(`Gemini session analysis failed with ${model} (${is429 ? '429 Quota Exceeded' : modelErr?.message}). Cascading to next model...`);
-          }
-        }
+              required: ['items'],
+            },
+            temperature: 0.2,
+            maxOutputTokens: 1800,
+          },
+        ).catch((err: any) => {
+          this.logger.warn(`Gemini session analysis failed across all candidate models: ${err?.message || err}`);
+          return null;
+        });
 
         const effectiveSessionId = dto.sessionId || this.lastSavedSessionId || '';
         const validSessionId = toValidUuid(effectiveSessionId);
@@ -5510,7 +5609,7 @@ CRITICAL RULES:
           modelAudioUrl = modelAudioUrl.replace(/cl+fjfhdsjwkzgxwoolgp/g, 'clfjfhdsjwkzgxwoolgp');
         }
 
-        const jsonText = res.text?.trim() || '';
+        const jsonText = res?.text?.trim() || '';
         if (jsonText) {
           const parsed = JSON.parse(jsonText);
           const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
