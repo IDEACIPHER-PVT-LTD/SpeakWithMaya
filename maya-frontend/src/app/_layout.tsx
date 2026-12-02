@@ -189,8 +189,8 @@ export default function RootLayout() {
   // Seamless transition: ONLY dismiss the pre-bundle HTML loader once React has committed the active screen
   useEffect(() => {
     if (isAppFullyReady) {
-      SplashScreen.hideAsync().catch(() => {});
       if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        SplashScreen.hideAsync().catch(() => {});
         const dismiss = () => {
           if ((window as any).__dismissAppLoader) {
             (window as any).__dismissAppLoader();

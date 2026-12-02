@@ -159,269 +159,223 @@ export default function RootHtml({ children }: PropsWithChildren) {
                 pointer-events: auto;
                 user-select: none;
                 -webkit-user-select: none;
-                font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+                font-family: "Inter", "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
               }
-              .bg-orb-top {
-                position: absolute;
-                top: -120px;
-                width: 320px;
-                height: 320px;
-                border-radius: 50%;
-                background-color: #F0F7FF;
-                opacity: 0.7;
-                pointer-events: none;
-              }
-              .bg-orb-bottom {
-                position: absolute;
-                bottom: -140px;
-                width: 300px;
-                height: 300px;
-                border-radius: 50%;
-                background-color: #F8FAFC;
-                opacity: 0.9;
-                pointer-events: none;
-              }
-              .loader-card {
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                justify-content: center;
-                padding: 32px 24px;
+              .maya-boot-grid {
                 width: 100%;
-                max-width: 380px;
-                box-sizing: border-box;
-                text-align: center;
-                margin: auto;
-                position: relative;
-                z-index: 2;
-                animation: mayaCardEnter 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-              }
-              .avatar-area {
-                width: 144px;
-                height: 144px;
-                position: relative;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                margin-bottom: 22px;
-              }
-              .ambient-glow {
-                position: absolute;
-                width: 120px;
-                height: 120px;
-                border-radius: 50%;
-                background-color: #EFF6FF;
-                pointer-events: none;
-              }
-              .inner-ring-border {
-                position: absolute;
-                width: 108px;
-                height: 108px;
-                border-radius: 50%;
-                border: 1px solid #DBEAFE;
-                box-sizing: border-box;
-                pointer-events: none;
-              }
-              .pulse-aura {
-                position: absolute;
-                width: 98px;
-                height: 98px;
-                border-radius: 50%;
-                background-color: #0057FF;
-                opacity: 0;
-                will-change: transform, opacity;
-                pointer-events: none;
-              }
-              .pulse-aura-1 {
-                animation: mayaPulse1 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-              }
-              .pulse-aura-2 {
-                animation: mayaPulse2 2.4s cubic-bezier(0.22, 1, 0.36, 1) 1.2s infinite;
-              }
-              .avatar-wrapper {
-                width: 96px;
-                height: 96px;
-                border-radius: 50%;
-                padding: 3.5px;
-                background-color: #FFFFFF;
-                z-index: 2;
-                position: relative;
-                box-shadow: 0 14px 36px rgba(0, 87, 255, 0.20);
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                animation: mayaFloat 3.2s ease-in-out infinite;
-                will-change: transform;
-                box-sizing: border-box;
-              }
-              .avatar-img {
-                width: 100%;
+                max-width: 1120px;
                 height: 100%;
-                border-radius: 50%;
-                object-fit: cover;
-                display: block;
-                -webkit-user-drag: none;
-              }
-              .online-badge {
-                position: absolute;
-                bottom: 3px;
-                right: 3px;
-                width: 16px;
-                height: 16px;
-                border-radius: 50%;
-                background-color: #10B981;
-                border: 2.5px solid #FFFFFF;
+                padding: 40px 48px;
                 box-sizing: border-box;
+                display: flex;
+                flex-direction: row;
+                align-items: center;
+                justify-content: space-between;
+                gap: 32px;
+                position: relative;
               }
-              .brand-section {
+              .maya-boot-left {
+                flex: 1;
                 display: flex;
                 flex-direction: column;
-                align-items: center;
-                margin-bottom: 32px;
+                justify-content: center;
+                align-items: flex-start;
+                text-align: left;
               }
-              .brand-title {
-                font-size: 26px;
+              .maya-boot-wordmark {
+                font-family: "Outfit", sans-serif;
                 font-weight: 800;
+                font-size: 46px;
+                line-height: 1.1;
+                letter-spacing: -0.8px;
                 color: #0F172A;
-                letter-spacing: -0.7px;
-                line-height: 1.2;
                 margin-bottom: 8px;
               }
-              .brand-title span {
-                color: #0057FF;
+              .maya-boot-wordmark span {
+                color: #0D4EFD;
               }
-              .tagline-pill {
-                background-color: #F8FAFC;
-                border: 1px solid #E2E8F0;
-                padding: 5px 14px;
-                border-radius: 20px;
-              }
-              .brand-tagline {
-                font-size: 12px;
+              .maya-boot-tagline {
+                font-size: 16px;
                 font-weight: 500;
                 color: #64748B;
-                letter-spacing: 0.3px;
-                line-height: 1.3;
+                margin-bottom: 34px;
               }
-              .status-container {
+              .maya-boot-loader-row {
                 display: flex;
-                flex-direction: column;
                 align-items: center;
-                width: 100%;
               }
-              .voice-status-pill {
+              .maya-boot-star {
+                width: 34px;
+                height: 34px;
+                border-radius: 50%;
+                background: #F59E0B;
+                border: 2px solid #FEF3C7;
+                box-shadow: 0 4px 12px rgba(245, 158, 11, 0.32);
                 display: flex;
-                flex-direction: row;
                 align-items: center;
                 justify-content: center;
-                background-color: #F8FAFC;
-                padding: 7px 14px;
-                border-radius: 16px;
-                margin-bottom: 12px;
-                gap: 8px;
+                z-index: 2;
+                margin-right: -10px;
+                flex-shrink: 0;
               }
-              .wave-row {
-                display: flex;
-                flex-direction: row;
-                align-items: center;
-                height: 14px;
-                gap: 2.5px;
-              }
-              .wave-bar {
-                width: 2.5px;
-                height: 13px;
-                border-radius: 1.5px;
-                background-color: #0057FF;
-                will-change: transform;
-              }
-              .wave-1 { animation: mayaWave 0.72s ease-in-out infinite; }
-              .wave-2 { animation: mayaWave 0.56s ease-in-out 0.15s infinite; }
-              .wave-3 { animation: mayaWave 0.84s ease-in-out 0.3s infinite; }
-              .wave-4 { animation: mayaWave 0.64s ease-in-out 0.1s infinite; }
-              .loading-msg {
-                font-size: 12.5px;
-                font-weight: 500;
-                color: #475569;
-                letter-spacing: 0.1px;
-              }
-              .progress-track {
-                width: 164px;
-                height: 3.5px;
-                border-radius: 2px;
-                background-color: #F1F5F9;
+              .maya-boot-track {
+                width: 260px;
+                height: 10px;
+                border-radius: 999px;
+                background: #E2E8F0;
                 overflow: hidden;
-                position: relative;
               }
-              .progress-bar {
-                position: absolute;
-                left: 0;
-                top: 0;
-                bottom: 0;
-                width: 60px;
-                border-radius: 2px;
-                background-color: #0057FF;
-                will-change: transform;
-                animation: mayaProgress 1.35s cubic-bezier(0.4, 0.0, 0.2, 1) infinite;
+              .maya-boot-bar {
+                width: 72px;
+                height: 100%;
+                border-radius: 999px;
+                background: #0D4EFD;
+                animation: mayaProgress 1.4s ease-in-out infinite;
+              }
+              .maya-boot-status {
+                margin-top: 12px;
+                font-size: 12.5px;
+                color: #64748B;
+                min-height: 18px;
               }
               .loader-retry-box {
                 display: none;
                 flex-direction: column;
-                align-items: center;
-                margin-top: 18px;
+                align-items: flex-start;
                 gap: 10px;
-              }
-              .loader-retry-btn {
-                appearance: none;
-                border: none;
-                background-color: #0057FF;
-                color: #FFFFFF;
-                font-family: inherit;
-                font-size: 13px;
-                font-weight: 600;
-                padding: 10px 20px;
-                border-radius: 999px;
-                cursor: pointer;
-                box-shadow: 0 6px 18px rgba(0, 87, 255, 0.24);
-                transition: transform 0.15s ease, background-color 0.15s ease;
-              }
-              .loader-retry-btn:hover {
-                background-color: #0046CC;
-              }
-              .loader-retry-btn:active {
-                transform: scale(0.97);
+                margin-top: 14px;
               }
               .loader-retry-sub {
-                font-size: 11.5px;
+                font-size: 13px;
                 color: #64748B;
-                max-width: 260px;
+                max-width: 300px;
                 line-height: 1.4;
               }
-              @keyframes mayaCardEnter {
-                0% { opacity: 0; transform: scale(0.96); }
-                100% { opacity: 1; transform: scale(1); }
+              .loader-retry-btn {
+                border: none;
+                border-radius: 999px;
+                padding: 10px 20px;
+                background: #0D4EFD;
+                color: #FFFFFF;
+                font-family: "Inter", sans-serif;
+                font-weight: 600;
+                font-size: 13.5px;
+                cursor: pointer;
               }
-              @keyframes mayaFloat {
-                0%, 100% { transform: translateY(0px) scale(1); }
-                50% { transform: translateY(-7px) scale(1.025); }
+              .maya-boot-footer {
+                position: absolute;
+                bottom: 36px;
+                left: 48px;
+                font-size: 12px;
+                color: #64748B;
+                letter-spacing: 0.3px;
               }
-              @keyframes mayaPulse1 {
-                0% { transform: scale(0.9); opacity: 0; }
-                25% { opacity: 0.24; }
-                100% { transform: scale(1.6); opacity: 0; }
+              .maya-boot-right {
+                position: relative;
+                width: 420px;
+                height: min(680px, 88dvh);
+                display: flex;
+                align-items: flex-end;
+                justify-content: center;
+                flex-shrink: 0;
               }
-              @keyframes mayaPulse2 {
-                0% { transform: scale(0.9); opacity: 0; }
-                25% { opacity: 0.18; }
-                100% { transform: scale(1.6); opacity: 0; }
+              .maya-boot-disc {
+                position: absolute;
+                width: 340px;
+                height: 340px;
+                border-radius: 50%;
+                background: #E8EEFF;
+                bottom: 72px;
               }
-              @keyframes mayaWave {
-                0%, 100% { transform: scaleY(0.35); }
-                50% { transform: scaleY(1); }
+              .maya-boot-cutout-wrap {
+                position: relative;
+                width: 360px;
+                height: 100%;
+                max-height: 614px;
+                display: flex;
+                align-items: flex-end;
+                overflow: hidden;
+              }
+              .maya-boot-cutout {
+                width: 100%;
+                height: 100%;
+                object-fit: contain;
+                object-position: bottom center;
+              }
+              .maya-boot-fade {
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                height: 22%;
+                background: linear-gradient(to bottom, rgba(255,255,255,0), #FFFFFF);
+                pointer-events: none;
+              }
+              .maya-boot-chip {
+                position: absolute;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                background: #FFFFFF;
+                border: 1px solid #E2E8F0;
+                border-radius: 999px;
+                padding: 7px 14px 7px 8px;
+                box-shadow: 0 6px 14px rgba(15, 23, 42, 0.08);
+                font-size: 14px;
+                font-weight: 600;
+                color: #0F172A;
+                animation: mayaBob 2.6s ease-in-out infinite alternate;
+              }
+              .maya-boot-chip-xp { left: 0; top: 42%; }
+              .maya-boot-chip-streak { right: 12px; top: 6%; animation-delay: 0.4s; }
+              .maya-boot-chip-icon {
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+              }
+              @media (max-width: 767px) {
+                .maya-boot-grid {
+                  flex-direction: column;
+                  justify-content: space-between;
+                  padding: 36px 20px 56px;
+                  gap: 8px;
+                }
+                .maya-boot-left {
+                  flex: 0 0 auto;
+                  align-items: center;
+                  text-align: center;
+                }
+                .maya-boot-wordmark { font-size: 28px; }
+                .maya-boot-tagline { font-size: 13px; margin-bottom: 16px; }
+                .maya-boot-track { width: 220px; }
+                .loader-retry-box { align-items: center; }
+                .maya-boot-right {
+                  width: 100%;
+                  max-width: 360px;
+                  flex: 1;
+                  height: auto;
+                  max-height: 62dvh;
+                }
+                .maya-boot-disc { width: 280px; height: 280px; bottom: 24px; }
+                .maya-boot-cutout-wrap { width: 300px; max-height: 58dvh; }
+                .maya-boot-chip {
+                  font-size: 13px;
+                  padding: 6px 12px 6px 7px;
+                }
+                .maya-boot-chip-xp { left: 4px; top: 40%; }
+                .maya-boot-chip-streak { right: 4px; top: 4%; }
+                .maya-boot-footer { left: 0; right: 0; bottom: 22px; text-align: center; }
+              }
+              @keyframes mayaBob {
+                0% { transform: translateY(0); }
+                100% { transform: translateY(-6px); }
               }
               @keyframes mayaProgress {
-                0% { transform: translateX(-70px) scaleX(0.6); }
-                50% { transform: translateX(52px) scaleX(1.45); }
-                100% { transform: translateX(175px) scaleX(0.6); }
+                0% { transform: translateX(-72px); }
+                100% { transform: translateX(260px); }
               }
             `,
           }}
@@ -441,54 +395,27 @@ export default function RootHtml({ children }: PropsWithChildren) {
           role="progressbar"
           aria-label="Loading SpeakwithMaya..."
         >
-          <div className="bg-orb-top" />
-          <div className="bg-orb-bottom" />
-
-          <div className="loader-card">
-            <div className="avatar-area">
-              <div className="ambient-glow" />
-              <div className="inner-ring-border" />
-              <div className="pulse-aura pulse-aura-1" />
-              <div className="pulse-aura pulse-aura-2" />
-              <div className="avatar-wrapper">
-                <img
-                  src="/maya-avatar.png"
-                  alt="Maya AI"
-                  className="avatar-img"
-                  decoding="async"
-                  fetchPriority="high"
-                />
-                <div className="online-badge" />
-              </div>
-            </div>
-
-            <div className="brand-section">
-              <div className="brand-title">
+          <div className="maya-boot-grid">
+            <div className="maya-boot-left">
+              <div className="maya-boot-wordmark">
                 Speakwith<span>Maya</span>
               </div>
-              <div className="tagline-pill">
-                <div className="brand-tagline">
-                  Practice &nbsp;·&nbsp; Improve &nbsp;·&nbsp; Be Confident
-                </div>
+              <div className="maya-boot-tagline">
+                Practice &nbsp;·&nbsp; Improve &nbsp;·&nbsp; Be Confident
               </div>
-            </div>
 
-            <div className="status-container">
-              <div className="voice-status-pill">
-                <div className="wave-row">
-                  <div className="wave-bar wave-1" />
-                  <div className="wave-bar wave-2" />
-                  <div className="wave-bar wave-3" />
-                  <div className="wave-bar wave-4" />
+              <div className="maya-boot-loader-row">
+                <div className="maya-boot-star" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="#FFFFFF">
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
                 </div>
-                <div id="app-loader-status-text" className="loading-msg">
-                  Loading SpeakwithMaya...
+                <div className="maya-boot-track">
+                  <div className="maya-boot-bar" />
                 </div>
               </div>
 
-              <div className="progress-track">
-                <div className="progress-bar" />
-              </div>
+              <div id="app-loader-status-text" className="maya-boot-status" />
 
               <div id="app-loader-retry-box" className="loader-retry-box">
                 <div className="loader-retry-sub">
@@ -503,6 +430,40 @@ export default function RootHtml({ children }: PropsWithChildren) {
                 </button>
               </div>
             </div>
+
+            <div className="maya-boot-right">
+              <div className="maya-boot-disc" />
+              <div className="maya-boot-cutout-wrap">
+                <img
+                  src="/maya-cutout.png"
+                  alt="Maya AI"
+                  className="maya-boot-cutout"
+                  decoding="async"
+                  fetchPriority="high"
+                />
+                <div className="maya-boot-fade" />
+              </div>
+
+              <div className="maya-boot-chip maya-boot-chip-xp">
+                <div className="maya-boot-chip-icon" style={{ background: '#FEF3C7' }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="#F59E0B">
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                </div>
+                <span>+10 XP</span>
+              </div>
+
+              <div className="maya-boot-chip maya-boot-chip-streak">
+                <div className="maya-boot-chip-icon" style={{ background: '#FFEDD5' }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="#F97316">
+                    <path d="M13.5 2c.3 2.5-.9 4.5-2.5 6-.9.8-1.5 1.9-1.5 3.1 0 1.2.6 2.3 1.6 2.9-.2-1 .3-2.1 1.2-2.7.9-.6 1.5-1.5 1.7-2.6 1.8 1.4 3 3.6 3 6.1 0 3.9-3.1 7.2-7 7.2s-7-3.3-7-7.2c0-4.2 3.1-7.8 6.5-10.3C11.1 3.3 12.4 2.5 13.5 2z" />
+                  </svg>
+                </div>
+                <span>7 day streak</span>
+              </div>
+            </div>
+
+            <div className="maya-boot-footer">AI English Speaking Coach</div>
           </div>
         </div>
 

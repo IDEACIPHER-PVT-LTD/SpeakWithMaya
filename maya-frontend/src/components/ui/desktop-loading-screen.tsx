@@ -1,392 +1,471 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  View,
-  Text,
-  Image,
-  StyleSheet,
   Animated,
   Easing,
+  Image,
   Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
 } from 'react-native';
-import { fontStyle, Fonts } from '@/theme/fonts';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { Ionicons } from '@expo/vector-icons';
+import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { fontStyle } from '@/theme/fonts';
+
+const MAYA_CUTOUT = require('@/assets/images/maya-cutout.png');
 
 interface DesktopLoadingScreenProps {
   message?: string;
 }
 
 /**
- * Branded loading/splash screen shown on ALL web screen sizes
- * while fonts load and the app initializes.
- * (Named DesktopLoadingScreen for backwards compat - renders on mobile web too.)
+ * Branded loading screen shown on Web while fonts load and the app initializes.
+ * Desktop/tablet (>=768px) uses a two-column split matching the Maya mascot splash;
+ * mobile web (<768px) stacks cleanly.
  */
 export function DesktopLoadingScreen({
-  message = 'Loading SpeakwithMaya...',
+  message: _message = 'Loading SpeakwithMaya...',
 }: DesktopLoadingScreenProps) {
-  // Animation values
-  const floatAnim = useRef(new Animated.Value(0)).current;
-  const pulseAnim = useRef(new Animated.Value(0)).current;
-  const barProgress = useRef(new Animated.Value(0)).current;
-  const fadeAnim = useRef(new Animated.Value(1)).current;
+  const { isPhone } = useBreakpoint();
+  const { width, height } = useWindowDimensions();
+  const useNative = Platform.OS !== 'web';
+
+  const enterAnim = useRef(new Animated.Value(0)).current;
+  const barAnim = useRef(new Animated.Value(0)).current;
+  const bobAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    Animated.timing(enterAnim, {
+      toValue: 1,
+      duration: 550,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: useNative,
+    }).start();
 
-    // Floating avatar levitation
-    const floatLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(floatAnim, {
-          toValue: -6,
-          duration: 1200,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(floatAnim, {
-          toValue: 0,
-          duration: 1200,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ])
-    );
-
-    // Pulsing aura ring
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 1800,
-          easing: Easing.out(Easing.ease),
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0,
-          duration: 0,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ])
-    );
-
-    // Indeterminate progress bar
     const barLoop = Animated.loop(
       Animated.sequence([
-        Animated.timing(barProgress, {
+        Animated.timing(barAnim, {
           toValue: 1,
           duration: 1400,
           easing: Easing.inOut(Easing.quad),
-          useNativeDriver: Platform.OS !== 'web',
+          useNativeDriver: useNative,
         }),
-        Animated.timing(barProgress, {
+        Animated.timing(barAnim, {
           toValue: 0,
           duration: 0,
-          useNativeDriver: Platform.OS !== 'web',
+          useNativeDriver: useNative,
         }),
-      ])
+      ]),
     );
 
-    floatLoop.start();
-    pulseLoop.start();
+    const bobLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(bobAnim, {
+          toValue: 1,
+          duration: 2400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: useNative,
+        }),
+        Animated.timing(bobAnim, {
+          toValue: 0,
+          duration: 2400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: useNative,
+        }),
+      ]),
+    );
+
     barLoop.start();
-
+    bobLoop.start();
     return () => {
-      floatLoop.stop();
-      pulseLoop.stop();
       barLoop.stop();
+      bobLoop.stop();
     };
-  }, []);
+  }, [enterAnim, barAnim, bobAnim, useNative]);
 
-  const pulseScale = pulseAnim.interpolate({
+  const contentOpacity = enterAnim;
+  const mayaTranslateY = enterAnim.interpolate({ inputRange: [0, 1], outputRange: [28, 0] });
+  const chipBobY = bobAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -6] });
+
+  const trackWidth = isPhone ? Math.min(240, width - 80) : 260;
+  const barTranslateX = barAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.45],
+    outputRange: [-70, trackWidth],
   });
 
-  const pulseOpacity = pulseAnim.interpolate({
-    inputRange: [0, 0.4, 1],
-    outputRange: [0.4, 0.2, 0],
-  });
-
-  const barTranslateX = barProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-60, 220],
-  });
-
-  return (
-    <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
-      <View style={styles.bgOrbTop} pointerEvents="none" />
-      <View style={styles.bgOrbBottom} pointerEvents="none" />
-
-      <View style={styles.card}>
-        {/* Central Avatar with Breathing Halo (Top, matching +html.tsx) */}
-        <View style={styles.avatarArea}>
-          <View style={styles.ambientGlow} />
-          <View style={styles.innerRingBorder} />
-          <Animated.View
-            style={[
-              styles.pulseAura,
-              {
-                transform: [{ scale: pulseScale }],
-                opacity: pulseOpacity,
-              },
-            ]}
-          />
-          <Animated.View
-            style={[
-              styles.avatarWrapper,
-              {
-                transform: [{ translateY: floatAnim }],
-              },
-            ]}
-          >
-            <Image
-              source={
-                Platform.OS === 'web'
-                  ? { uri: '/maya-avatar.png' }
-                  : require('@/assets/images/maya-avatar.png')
-              }
-              style={styles.avatarImage}
-              resizeMode="cover"
-            />
-            <View style={styles.onlineBadge} />
-          </Animated.View>
-        </View>
-
-        {/* Brand Header */}
-        <View style={styles.brandRow}>
-          <Text style={styles.brandTitle}>
-            Speakwith<Text style={styles.brandAccent}>Maya</Text>
-          </Text>
-          <View style={styles.taglinePill}>
-            <Text style={styles.brandTagline}>
-              Practice  ·  Improve  ·  Be Confident
-            </Text>
-          </View>
-        </View>
-
-        {/* Voice Status Pill + Sleek Indeterminate Progress Bar */}
-        <View style={styles.statusContainer}>
-          <View style={styles.voiceStatusPill}>
-            <View style={styles.waveRow}>
-              <View style={[styles.waveBar, { height: 7 }]} />
-              <View style={[styles.waveBar, { height: 13 }]} />
-              <View style={[styles.waveBar, { height: 9 }]} />
-              <View style={[styles.waveBar, { height: 12 }]} />
+  if (isPhone) {
+    const discSize = Math.min(280, width * 0.72);
+    const stageW = Math.min(360, width - 24);
+    const stageH = Math.min(500, Math.round(height * 0.58));
+    const mayaH = Math.round(stageH * 0.94);
+    const mayaW = Math.round(mayaH * (640 / 1092));
+    return (
+      <View style={styles.container}>
+        <Animated.View style={[styles.mobileWrap, { opacity: contentOpacity }]}>
+          <View style={styles.mobileHeader}>
+            <View style={styles.wordmarkRow}>
+              <Text style={[styles.wordmarkInk, { fontSize: 28 }]}>Speakwith</Text>
+              <Text style={[styles.wordmarkBlue, { fontSize: 28 }]}>Maya</Text>
             </View>
-            <Text style={styles.loadingMessage}>{message}</Text>
+            <Text style={[styles.tagline, { fontSize: 13, marginBottom: 18 }]}>
+              Practice · Improve · Be Confident
+            </Text>
+            <View style={styles.loaderRow}>
+              <View style={styles.starBadge}>
+                <Ionicons name="star" size={16} color="#FFFFFF" />
+              </View>
+              <View style={[styles.track, { width: trackWidth }]}>
+                <Animated.View style={[styles.bar, { transform: [{ translateX: barTranslateX }] }]} />
+              </View>
+            </View>
           </View>
 
-          <View style={styles.progressBarTrack}>
-            <Animated.View
+          <View style={[styles.mobileStage, { width: stageW, height: stageH }]}>
+            <View
               style={[
-                styles.progressBarFill,
+                styles.disc,
                 {
-                  transform: [{ translateX: barTranslateX }],
+                  width: discSize,
+                  height: discSize,
+                  borderRadius: discSize / 2,
+                  bottom: Math.round(stageH * 0.06),
                 },
               ]}
             />
+            <Animated.View
+              style={[
+                styles.mayaWrap,
+                { width: mayaW, height: mayaH, transform: [{ translateY: mayaTranslateY }] },
+              ]}
+            >
+              <Image source={MAYA_CUTOUT} style={styles.mayaImage} resizeMode="contain" />
+              <View style={styles.bottomFade} pointerEvents="none">
+                <Svg width="100%" height="100%" preserveAspectRatio="none">
+                  <Defs>
+                    <LinearGradient id="webMobileFade" x1="0" y1="0" x2="0" y2="1">
+                      <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
+                      <Stop offset="1" stopColor="#FFFFFF" stopOpacity="1" />
+                    </LinearGradient>
+                  </Defs>
+                  <Rect x="0" y="0" width="100%" height="100%" fill="url(#webMobileFade)" />
+                </Svg>
+              </View>
+            </Animated.View>
+
+            <Animated.View
+              style={[
+                styles.chip,
+                {
+                  left: 4,
+                  top: Math.round(stageH * 0.4),
+                  transform: [{ translateY: chipBobY }],
+                },
+              ]}
+            >
+              <View style={[styles.chipIconCircle, { backgroundColor: '#FEF3C7' }]}>
+                <Ionicons name="star" size={14} color="#F59E0B" />
+              </View>
+              <Text style={styles.chipText}>+10 XP</Text>
+            </Animated.View>
+
+            <Animated.View
+              style={[
+                styles.chip,
+                {
+                  right: 4,
+                  top: Math.round(stageH * 0.04),
+                  transform: [{ translateY: chipBobY }],
+                },
+              ]}
+            >
+              <View style={[styles.chipIconCircle, { backgroundColor: '#FFEDD5' }]}>
+                <Ionicons name="flame" size={14} color="#F97316" />
+              </View>
+              <Text style={styles.chipText}>7 day streak</Text>
+            </Animated.View>
           </View>
-        </View>
+
+          <Text style={styles.footerText}>AI English Speaking Coach</Text>
+        </Animated.View>
       </View>
-    </Animated.View>
+    );
+  }
+
+  // Desktop / Tablet (>=768px): 2-column split matching reference
+  const stageHeight = Math.min(720, Math.max(520, height * 0.88));
+  const mayaH = Math.round(stageHeight * 0.92);
+  const mayaW = Math.round(mayaH * (640 / 1092));
+  const discSize = Math.round(mayaW * 0.94);
+
+  return (
+    <View style={styles.container}>
+      <Animated.View style={[styles.desktopGrid, { opacity: contentOpacity }]}>
+        {/* Left Column: Wordmark, Tagline, Star Progress Bar, Footer */}
+        <View style={styles.leftCol}>
+          <View style={styles.leftCenter}>
+            <View style={styles.wordmarkRow}>
+              <Text style={styles.wordmarkInk}>Speakwith</Text>
+              <Text style={styles.wordmarkBlue}>Maya</Text>
+            </View>
+            <Text style={styles.tagline}>Practice · Improve · Be Confident</Text>
+
+            <View style={styles.loaderRow}>
+              <View style={styles.starBadge}>
+                <Ionicons name="star" size={17} color="#FFFFFF" />
+              </View>
+              <View style={[styles.track, { width: trackWidth }]}>
+                <Animated.View style={[styles.bar, { transform: [{ translateX: barTranslateX }] }]} />
+              </View>
+            </View>
+          </View>
+
+          <Text style={styles.desktopFooter}>AI English Speaking Coach</Text>
+        </View>
+
+        {/* Right Column: Maya Cutout + Disc + Floating Chips */}
+        <View style={[styles.rightCol, { height: stageHeight, width: Math.max(mayaW + 100, 420) }]}>
+          <View
+            style={[
+              styles.disc,
+              {
+                width: discSize,
+                height: discSize,
+                borderRadius: discSize / 2,
+                bottom: Math.round(mayaH * 0.12),
+              },
+            ]}
+          />
+
+          <Animated.View
+            style={[
+              styles.mayaWrap,
+              {
+                width: mayaW,
+                height: mayaH,
+                transform: [{ translateY: mayaTranslateY }],
+              },
+            ]}
+          >
+            <Image source={MAYA_CUTOUT} style={styles.mayaImage} resizeMode="contain" />
+            <View style={styles.bottomFade} pointerEvents="none">
+              <Svg width="100%" height="100%" preserveAspectRatio="none">
+                <Defs>
+                  <LinearGradient id="webDesktopFade" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
+                    <Stop offset="1" stopColor="#FFFFFF" stopOpacity="1" />
+                  </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100%" height="100%" fill="url(#webDesktopFade)" />
+              </Svg>
+            </View>
+          </Animated.View>
+
+          {/* +10 XP Chip above her open hand */}
+          <Animated.View
+            style={[
+              styles.chip,
+              {
+                left: 0,
+                top: Math.round(stageHeight * 0.42),
+                transform: [{ translateY: chipBobY }],
+              },
+            ]}
+          >
+            <View style={[styles.chipIconCircle, { backgroundColor: '#FEF3C7' }]}>
+              <Ionicons name="star" size={14} color="#F59E0B" />
+            </View>
+            <Text style={styles.chipText}>+10 XP</Text>
+          </Animated.View>
+
+          {/* 7 day streak Chip above her head */}
+          <Animated.View
+            style={[
+              styles.chip,
+              {
+                right: 12,
+                top: Math.round(stageHeight * 0.06),
+                transform: [{ translateY: chipBobY }],
+              },
+            ]}
+          >
+            <View style={[styles.chipIconCircle, { backgroundColor: '#FFEDD5' }]}>
+              <Ionicons name="flame" size={14} color="#F97316" />
+            </View>
+            <Text style={styles.chipText}>7 day streak</Text>
+          </Animated.View>
+        </View>
+      </Animated.View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    flex: 1,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-    zIndex: 9999,
-    ...(Platform.OS === 'web'
-      ? ({
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          width: '100vw',
-          height: '100dvh',
-          minHeight: '-webkit-fill-available',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-        } as any)
-      : {}),
   },
-  bgOrbTop: {
-    position: 'absolute',
-    top: -120,
-    width: 320,
-    height: 320,
-    borderRadius: 160,
-    backgroundColor: '#F0F7FF',
-    opacity: 0.7,
-  },
-  bgOrbBottom: {
-    position: 'absolute',
-    bottom: -140,
-    width: 300,
-    height: 300,
-    borderRadius: 150,
-    backgroundColor: '#F8FAFC',
-    opacity: 0.9,
-  },
-  card: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 32,
+  desktopGrid: {
+    flex: 1,
     width: '100%',
-    maxWidth: 380,
-    zIndex: 2,
-    ...(Platform.OS === 'web' ? ({ margin: 'auto' } as any) : {}),
-  },
-  avatarArea: {
-    width: 144,
-    height: 144,
+    maxWidth: 1120,
+    paddingHorizontal: 48,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-    marginBottom: 22,
+    justifyContent: 'space-between',
   },
-  ambientGlow: {
-    position: 'absolute',
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    backgroundColor: '#EFF6FF',
-  },
-  innerRingBorder: {
-    position: 'absolute',
-    width: 108,
-    height: 108,
-    borderRadius: 54,
-    borderWidth: 1,
-    borderColor: '#DBEAFE',
-  },
-  pulseAura: {
-    position: 'absolute',
-    width: 98,
-    height: 98,
-    borderRadius: 49,
-    backgroundColor: '#0057FF',
-  },
-  avatarWrapper: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    padding: 3.5,
-    backgroundColor: '#FFFFFF',
-    zIndex: 2,
-    position: 'relative',
-    ...(Platform.OS === 'web'
-      ? ({ boxShadow: '0 14px 36px rgba(0, 87, 255, 0.20)' } as any)
-      : {
-          shadowColor: '#0057FF',
-          shadowOffset: { width: 0, height: 8 },
-          shadowOpacity: 0.2,
-          shadowRadius: 16,
-          elevation: 6,
-        }),
-  },
-  avatarImage: {
-    width: '100%',
+  leftCol: {
+    flex: 1,
     height: '100%',
-    borderRadius: 45,
+    justifyContent: 'center',
+    paddingVertical: 40,
   },
-  onlineBadge: {
-    position: 'absolute',
-    bottom: 3,
-    right: 3,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#10B981',
-    borderWidth: 2.5,
-    borderColor: '#FFFFFF',
+  leftCenter: {
+    justifyContent: 'center',
   },
-  brandRow: {
-    alignItems: 'center',
-    marginBottom: 32,
-  },
-  brandTitle: {
-    ...fontStyle('outfit', 'extraBold'),
-    fontSize: 26,
-    color: '#0F172A',
-    letterSpacing: -0.7,
-    textAlign: 'center',
+  wordmarkRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
     marginBottom: 8,
   },
-  brandAccent: {
-    color: '#0057FF',
+  wordmarkInk: {
+    ...fontStyle('outfit', 'extraBold'),
+    fontSize: 46,
+    color: '#0F172A',
+    letterSpacing: -0.8,
   },
-  taglinePill: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingVertical: 5,
-    paddingHorizontal: 14,
-    borderRadius: 20,
+  wordmarkBlue: {
+    ...fontStyle('outfit', 'extraBold'),
+    fontSize: 46,
+    color: '#0D4EFD',
+    letterSpacing: -0.8,
   },
-  brandTagline: {
-    ...fontStyle('outfit', 'medium'),
+  tagline: {
+    ...fontStyle('inter', 'medium'),
+    fontSize: 16,
+    color: '#64748B',
+    marginBottom: 34,
+  },
+  loaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  starBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F59E0B',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+    marginRight: -10,
+    borderWidth: 2,
+    borderColor: '#FEF3C7',
+    shadowColor: '#F59E0B',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  track: {
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  bar: {
+    width: 72,
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#0D4EFD',
+  },
+  desktopFooter: {
+    position: 'absolute',
+    bottom: 36,
+    left: 0,
+    ...fontStyle('inter', 'regular'),
     fontSize: 12,
     color: '#64748B',
     letterSpacing: 0.3,
-    textAlign: 'center',
   },
-  statusContainer: {
+  rightCol: {
     alignItems: 'center',
-    width: '100%',
-  },
-  voiceStatusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#F8FAFC',
-    paddingVertical: 7,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    marginBottom: 12,
-    gap: 8,
-  },
-  waveRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 14,
-    gap: 2.5,
-  },
-  waveBar: {
-    width: 2.5,
-    borderRadius: 1.5,
-    backgroundColor: '#0057FF',
-  },
-  loadingMessage: {
-    ...fontStyle('outfit', 'medium'),
-    fontSize: 12.5,
-    color: '#475569',
-    letterSpacing: 0.1,
-    textAlign: 'center',
-  },
-  progressBarTrack: {
-    width: 164,
-    height: 3.5,
-    borderRadius: 2,
-    backgroundColor: '#F1F5F9',
-    overflow: 'hidden',
+    justifyContent: 'flex-end',
     position: 'relative',
   },
-  progressBarFill: {
+  disc: {
+    position: 'absolute',
+    backgroundColor: '#E8EEFF',
+  },
+  mayaWrap: {
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  mayaImage: {
+    width: '100%',
+    height: '100%',
+  },
+  bottomFade: {
     position: 'absolute',
     left: 0,
-    top: 0,
+    right: 0,
     bottom: 0,
-    width: 60,
-    borderRadius: 2,
-    backgroundColor: '#0057FF',
+    height: '22%',
+  },
+  chip: {
+    position: 'absolute',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 999,
+    paddingVertical: 7,
+    paddingLeft: 8,
+    paddingRight: 14,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    elevation: 4,
+    zIndex: 4,
+  },
+  chipIconCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipText: {
+    ...fontStyle('inter', 'semiBold'),
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  mobileWrap: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 40,
+    paddingHorizontal: 24,
+  },
+  mobileHeader: {
+    alignItems: 'center',
+  },
+  mobileStage: {
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  footerText: {
+    ...fontStyle('inter', 'regular'),
+    fontSize: 11.5,
+    color: '#64748B',
+    letterSpacing: 0.4,
   },
 });
