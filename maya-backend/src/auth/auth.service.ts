@@ -225,6 +225,7 @@ export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly supabase: SupabaseClient;
   private readonly smsBroadcastJobs = new Map<string, BroadcastSmsJob>();
+  private profileLanguageModeMissing = false;
 
   constructor(
     private readonly configService: ConfigService,
@@ -1509,7 +1510,7 @@ export class AuthService {
    * Explicitly lists columns to avoid downloading large JSONB blobs (such as onboarding_flow).
    */
   async getProfile(userId: string): Promise<UserProfileData> {
-    const cols = [
+    const coreCols = [
       'id', 'phone_number', 'display_name', 'email', 'avatar_url', 'level',
       'goal', 'challenge', 'plan_tier', 'plan_status', 'billing_cycle',
       'monthly_minutes_allowance', 'add_on_minutes_balance', 'minutes_balance',
@@ -1517,11 +1518,12 @@ export class AuthService {
       'baseline_fluency_score', 'baseline_grammar_score', 'baseline_pronunciation_score',
       'last_active_step', 'onboarding_completed_at', 'created_at', 'updated_at',
       'telco_provider', 'telco_subscriber_id', 'telco_reference_no',
-      'active_promo_code', 'ai_correction_mode', 'language_mode'
+      'active_promo_code', 'ai_correction_mode'
       // telco_status / has_telco_subscription / is_subscription_locked / is_grace_period_active /
       // grace_period_end are computed below, not columns. Selecting them made every call fail
       // and retry with the fallback list (2 round-trips per /auth/me, and telco fields dropped).
     ].join(', ');
+    const cols = this.profileLanguageModeMissing ? coreCols : `${coreCols}, language_mode`;
 
     let { data, error }: { data: any; error: any } = await (this.supabase
       .from('profiles')
@@ -1529,7 +1531,22 @@ export class AuthService {
       .eq('id', userId)
       .maybeSingle() as any);
 
-    if (error && (error.code === 'PGRST204' || /column .* does not exist/i.test(error.message || ''))) {
+    const isMissingColumnError = (err: any) =>
+      Boolean(err && (err.code === 'PGRST204' || err.code === '42703' || /column .* does not exist/i.test(err.message || '')));
+
+    // language_mode is optional in some databases; retry with coreCols first so telco/promo columns are not dropped
+    if (isMissingColumnError(error) && !this.profileLanguageModeMissing && /language_mode/i.test(error.message || '')) {
+      this.profileLanguageModeMissing = true;
+      const retry: { data: any; error: any } = await (this.supabase
+        .from('profiles')
+        .select(coreCols)
+        .eq('id', userId)
+        .maybeSingle() as any);
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (isMissingColumnError(error)) {
       const basicCols = 'id, phone_number, display_name, email, avatar_url, level, goal, challenge, plan_tier, plan_status, billing_cycle, monthly_minutes_allowance, add_on_minutes_balance, minutes_balance, minutes_reset_at, native_language, employment_status, daily_goal_minutes, baseline_fluency_score, baseline_grammar_score, baseline_pronunciation_score, last_active_step, onboarding_completed_at, created_at, updated_at';
       const fallback: { data: any; error: any } = await (this.supabase
         .from('profiles')
