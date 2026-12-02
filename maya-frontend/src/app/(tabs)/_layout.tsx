@@ -1,11 +1,19 @@
 import { Tabs } from 'expo-router';
-import { MobileBottomTabs } from '@/components/navigation/mobile-bottom-tabs';
+import { MobileBottomTabs, type MobileBottomTabsProps } from '@/components/navigation/mobile-bottom-tabs';
+
+const SCREEN_OPTIONS = {
+  headerShown: false,
+  animation: 'none' as const,
+  // Keep screens unfrozen so Reanimated/Animated nodes never deadlock Android UI thread
+  freezeOnBlur: false,
+  // Mount each tab on first visit instead of mounting all 4 giant screens at startup
+  lazy: true,
+};
+
+const renderTabBar = (props: MobileBottomTabsProps) => <MobileBottomTabs {...props} />;
 
 /**
  * Tab navigator layout for the main app screens.
- *
- * This replaces the old architecture where each tab was a separate Stack screen
- * navigated via `router.replace()`, causing full unmount/remount on every tab press.
  *
  * With this <Tabs> layout:
  * - All four screens stay mounted in memory after first render
@@ -16,14 +24,8 @@ import { MobileBottomTabs } from '@/components/navigation/mobile-bottom-tabs';
 export default function TabsLayout() {
   return (
     <Tabs
-      tabBar={(props) => <MobileBottomTabs {...props} />}
-      screenOptions={{
-        headerShown: false,
-        // Keep screens mounted without freezing so tab switching is instantaneous
-        freezeOnBlur: false,
-        // Pre-mount all tabs to eliminate cold-start lag when first switching tabs
-        lazy: false,
-      }}
+      tabBar={renderTabBar}
+      screenOptions={SCREEN_OPTIONS}
     >
       <Tabs.Screen
         name="dashboard"

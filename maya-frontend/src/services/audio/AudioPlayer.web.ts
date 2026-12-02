@@ -1,5 +1,10 @@
 import { IAudioPlayer, AudioPlayerCallbacks } from './AudioPlayer';
 import { analyserLevel } from './voice-meter';
+import {
+  ensureWorkletModule,
+  getSharedAudioContext,
+  resumeAudio as resumeSharedAudio,
+} from './web-audio-session';
 
 export class WebAudioPlayer implements IAudioPlayer {
   private audioCtx: AudioContext | null = null;
@@ -13,46 +18,24 @@ export class WebAudioPlayer implements IAudioPlayer {
   async init(callbacks?: AudioPlayerCallbacks): Promise<void> {
     this.callbacks = callbacks;
 
-    const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
-    this.audioCtx = new AudioCtxClass();
-    console.log('[WebAudioPlayer] 🔊 AudioContext created, initial state:', this.audioCtx.state);
+    // A reconnect calls init() again without stop(): drop the previous node so two players
+    // never feed the speakers at once.
+    this.disconnectNodes();
 
-    if (this.audioCtx.state === 'suspended') {
-      try {
-        await this.audioCtx.resume();
-        console.log('[WebAudioPlayer] 🔊 AudioContext resumed during init, state:', this.audioCtx.state);
-      } catch (e: any) {
-        console.warn('[WebAudioPlayer] ⚠️ AudioContext suspended on init (waiting for user gesture):', e?.message);
-      }
+    // The one shared context, started inside the tap that began the call (web-audio-session).
+    // A context created here, after the connect wait or on a reconnect, is one iOS keeps muted.
+    const audioCtx = getSharedAudioContext();
+    if (!audioCtx) throw new Error('Web Audio is not supported in this browser.');
+    this.audioCtx = audioCtx;
+    console.log('[WebAudioPlayer] 🔊 Using shared AudioContext, state:', audioCtx.state);
+    if (audioCtx.state !== 'running') {
+      // Not awaited: when the browser refuses (page refreshed, no tap yet) this never settles.
+      audioCtx.resume().catch(() => {});
     }
 
-    // iOS Safari WebAudio unlock: play 1-sample silent buffer directly to destination
-    try {
-      const silentBuffer = this.audioCtx.createBuffer(1, 1, 24000);
-      const source = this.audioCtx.createBufferSource();
-      source.buffer = silentBuffer;
-      source.connect(this.audioCtx.destination);
-      source.start(0);
-    } catch {}
+    await ensureWorkletModule(audioCtx, '/audio-player-processor.js');
 
-    // Global interaction listener to immediately un-suspend AudioContext on user touch/click
-    if (typeof window !== 'undefined') {
-      const unlockAudio = () => {
-        if (this.audioCtx && (this.audioCtx.state === 'suspended' || (this.audioCtx as any).state === 'interrupted')) {
-          this.audioCtx.resume().then(() => {
-            console.log('[WebAudioPlayer] 🔊 AudioContext resumed via user touch/click, state:', this.audioCtx?.state);
-          }).catch(() => {});
-        }
-      };
-      window.addEventListener('touchstart', unlockAudio, { passive: true });
-      window.addEventListener('touchend', unlockAudio, { passive: true });
-      window.addEventListener('click', unlockAudio, { passive: true });
-      window.addEventListener('pointerdown', unlockAudio, { passive: true });
-    }
-
-    await this.audioCtx.audioWorklet.addModule('/audio-player-processor.js');
-
-    this.playerNode = new AudioWorkletNode(this.audioCtx, 'pcm-player-processor');
+    this.playerNode = new AudioWorkletNode(audioCtx, 'pcm-player-processor');
     this.playerNode.port.onmessage = (event) => {
       const msg = event.data;
       if (msg && msg.state) {
@@ -84,23 +67,22 @@ export class WebAudioPlayer implements IAudioPlayer {
   }
 
   async resume(): Promise<void> {
-    if (this.audioCtx && (this.audioCtx.state === 'suspended' || (this.audioCtx as any).state === 'interrupted')) {
-      try {
-        await this.audioCtx.resume();
-        console.log('[WebAudioPlayer] AudioContext resumed successfully, state:', this.audioCtx.state);
-      } catch (e) {
-        console.warn('[WebAudioPlayer] Failed to resume AudioContext:', e);
-      }
+    const running = await resumeSharedAudio();
+    console.log('[WebAudioPlayer] AudioContext resume requested, running:', running);
+  }
+
+  /** Restarts the context when the browser paused it ('suspended', or iOS 'interrupted'). */
+  private ensureRunning(): void {
+    const c = this.audioCtx;
+    if (c && c.state !== 'running' && c.state !== 'closed') {
+      c.resume().catch(() => {});
     }
   }
 
   playPcmChunk(base64Pcm: string): void {
     if (!this.playerNode || !base64Pcm) return;
 
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      console.warn('[WebAudioPlayer] ⚠️ AudioContext is suspended while playPcmChunk called! Auto-resuming...');
-      this.audioCtx.resume().catch(() => {});
-    }
+    this.ensureRunning();
 
     try {
       // Decode base64 to binary byte string
@@ -138,10 +120,7 @@ export class WebAudioPlayer implements IAudioPlayer {
   playFloat32Chunk(samples: Float32Array): void {
     if (!this.playerNode || !samples || samples.length === 0) return;
 
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      console.warn('[WebAudioPlayer] ⚠️ AudioContext is suspended while playFloat32Chunk called! Auto-resuming...');
-      this.audioCtx.resume().catch(() => {});
-    }
+    this.ensureRunning();
 
     try {
       // Calculate RMS for visual volume feedback
@@ -183,22 +162,28 @@ export class WebAudioPlayer implements IAudioPlayer {
     this.callbacks?.onVolumeChange?.(0);
   }
 
-  async stop(): Promise<void> {
-    this.clear();
-
+  private disconnectNodes(): void {
     if (this.playerNode) {
       try {
+        this.playerNode.port.onmessage = null;
         this.playerNode.disconnect();
       } catch {}
       this.playerNode = null;
     }
-
-    if (this.audioCtx) {
+    if (this.analyser) {
       try {
-        await this.audioCtx.close();
+        this.analyser.disconnect();
       } catch {}
-      this.audioCtx = null;
+      this.analyser = null;
     }
+  }
+
+  async stop(): Promise<void> {
+    this.clear();
+    this.disconnectNodes();
+    // The shared context stays open: the next call (or a reconnect) reuses it, so it never has
+    // to be unlocked again without a tap. Closing it is what used to leave iOS calls silent.
+    this.audioCtx = null;
   }
 
   isPlaying(): boolean {

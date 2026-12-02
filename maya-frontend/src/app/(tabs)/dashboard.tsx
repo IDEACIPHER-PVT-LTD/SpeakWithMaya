@@ -10,6 +10,9 @@ import {
   RefreshControl,
   useWindowDimensions,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
+
+const WAVE_ANIMATED = require('@/assets/images/wave-animated.webp');
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
@@ -264,7 +267,27 @@ const ScenarioTile = React.memo(function ScenarioTile({
   );
 });
 
-export default function DashboardScreen() {
+function DashboardTourController({
+  tourReadyBase,
+  lang,
+  name,
+  onFinishPrimary,
+}: {
+  tourReadyBase: boolean;
+  lang: ReturnType<typeof resolveTourLanguage>;
+  name: string;
+  onFinishPrimary: () => void;
+}) {
+  const isFocused = useIsFocused();
+  useFirstVisitTour(DASHBOARD_WELCOME_TOUR, isFocused && tourReadyBase, {
+    lang,
+    vars: { name },
+    onFinishPrimary,
+  });
+  return null;
+}
+
+function DashboardScreen() {
   const params = useLocalSearchParams<{
     name?: string;
     pro?: string;
@@ -273,8 +296,7 @@ export default function DashboardScreen() {
 
   const store = useOnboardingStore();
   const stats = useUserStats();
-  const isFocused = useIsFocused();
-  const xpCelebration = useXpCelebration(stats.xpSnapshot, stats.refreshStats, isFocused);
+  const xpCelebration = useXpCelebration(stats.xpSnapshot, stats.refreshStats, true);
   const xpGainSignal = useMemo(() => xpDockSignal(xpCelebration), [xpCelebration.runId, xpCelebration.gain]);
   const user = store.user;
   const displayName = stats.displayName || params.name || '';
@@ -562,22 +584,24 @@ export default function DashboardScreen() {
       nextFollowup: isResumingSession ? activeConversation?.nextFollowup : undefined,
     });
 
-    CallSessionStore.startCall({
-      durationSeconds: config.durationSeconds,
-      durationMinutes: config.durationMinutes,
-      languageMode: config.languageMode,
-      sinhalaStyle: config.sinhalaStyle || (config.languageMode === 'sinhala' ? 'balanced' : undefined),
-      aiSuggestions: config.aiSuggestions,
-      aiCorrectionMode: config.aiCorrectionsMode === 'instant'
-        ? 'correct_instantly'
-        : config.aiCorrectionsMode === 'end_review'
-          ? 'let_me_speak'
-          : 'keep_on_track',
-      topic: effectiveTopic,
-      scenarioId: effectiveScenarioId,
-      scenarioTitle: effectiveScenarioTitle,
-      memory: resumeMemory,
-      userName: user?.displayName || store.name || 'Learner',
+    requestAnimationFrame(() => {
+      CallSessionStore.startCall({
+        durationSeconds: config.durationSeconds,
+        durationMinutes: config.durationMinutes,
+        languageMode: config.languageMode,
+        sinhalaStyle: config.sinhalaStyle || (config.languageMode === 'sinhala' ? 'balanced' : undefined),
+        aiSuggestions: config.aiSuggestions,
+        aiCorrectionMode: config.aiCorrectionsMode === 'instant'
+          ? 'correct_instantly'
+          : config.aiCorrectionsMode === 'end_review'
+            ? 'let_me_speak'
+            : 'keep_on_track',
+        topic: effectiveTopic,
+        scenarioId: effectiveScenarioId,
+        scenarioTitle: effectiveScenarioTitle,
+        memory: resumeMemory,
+        userName: user?.displayName || store.name || 'Learner',
+      });
     });
   };
 
@@ -636,7 +660,6 @@ export default function DashboardScreen() {
   const scenariosTourRef = useTourTarget('dashboard.scenarios', { scrollKey: 'dashboard' });
   const talkTimeTourRef = useTourTarget('dashboard.talkTime', { scrollKey: 'dashboard', enabled: !isDesktop });
   const tourReady =
-    isFocused &&
     resumeChecked &&
     Boolean(user) &&
     activePopup === null &&
@@ -644,11 +667,6 @@ export default function DashboardScreen() {
     !showProPassExpired &&
     !isResumingSession &&
     xpCelebration.progress === undefined;
-  useFirstVisitTour(DASHBOARD_WELCOME_TOUR, tourReady, {
-    lang: resolveTourLanguage(user?.nativeLanguage ?? store.nativeLanguage),
-    vars: { name: displayName },
-    onFinishPrimary: () => handleStartTalking(),
-  });
 
   // Pull to refresh (phones): re-sync minutes, plan and profile without leaving the screen
   const onRefresh = useCallback(async () => {
@@ -689,6 +707,12 @@ export default function DashboardScreen() {
         {/* ==================================================================== */}
         {/* MAIN CONTAINER WITH FIXED MOBILE TOP BAR */}
         {/* ==================================================================== */}
+        <DashboardTourController
+          tourReadyBase={tourReady}
+          lang={resolveTourLanguage(user?.nativeLanguage ?? store.nativeLanguage)}
+          name={displayName}
+          onFinishPrimary={handleStartTalking}
+        />
         <View style={styles.mainContainer}>
           {/* MOBILE FIXED TOP BAR (PINNED) */}
           <MobileTopBar
@@ -698,6 +722,7 @@ export default function DashboardScreen() {
             xpLabel={xpCelebration.xpLabel ?? stats.xpLabel}
             progress={xpCelebration.progress ?? stats.progress}
             xpGain={xpGainSignal}
+            loading={stats.isStatsLoading && !xpCelebration.xpLabel}
           />
 
           {/* DESKTOP FIXED TOP BAR (PINNED) */}
@@ -755,9 +780,12 @@ export default function DashboardScreen() {
               {/* GREETING ON MOBILE */}
               {!isDesktop && (
                 <View style={styles.mobileGreetingSection}>
-                  <Text style={styles.greetingTitleMobile}>
-                    Hello, {displayName}! 👋
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <Text style={styles.greetingTitleMobile}>
+                      Hello, {displayName}!{' '}
+                    </Text>
+                    <ExpoImage source={WAVE_ANIMATED} style={{ width: 26, height: 26 }} contentFit="contain" autoplay />
+                  </View>
                   <Text style={styles.greetingSubtitleMobile}>
                     Ready to practice English today?
                   </Text>
@@ -940,13 +968,21 @@ export default function DashboardScreen() {
               {/* MOBILE: Talk Time Card */}
               {!isDesktop && (() => {
                 const isInactiveMobile = Boolean(stats.isSubscriptionLocked || stats.isTelcoUnsubscribed);
+                const isEndedMobile = !isInactiveMobile && isTimeExpired;
+                const lowThreshold = totalMinutes <= 5 ? 1 : Math.max(2, totalMinutes * 0.2);
+                const isLowMobile =
+                  !isInactiveMobile &&
+                  !isEndedMobile &&
+                  minutesBalance > 0 &&
+                  minutesBalance <= lowThreshold;
+                const fillColor = isEndedMobile ? '#EF4444' : isLowMobile ? '#F59E0B' : '#2B5BFF';
                 return (
                   <View
                     ref={talkTimeTourRef}
                     collapsable={false}
                     style={[
                       styles.talkTimeCardMobile,
-                      isInactiveMobile && styles.talkTimeCardMobileInactive,
+                      (isInactiveMobile || isEndedMobile) && styles.talkTimeCardMobileInactive,
                     ]}
                   >
                     <View style={styles.talkTimeHeader}>
@@ -957,7 +993,13 @@ export default function DashboardScreen() {
                           <Text style={styles.inactiveResetTextMobile}>Inactive</Text>
                         </View>
                       ) : (
-                        <Text style={styles.talkTimeReset}>
+                        <Text
+                          style={[
+                            styles.talkTimeReset,
+                            isEndedMobile && { color: '#DC2626' },
+                            isLowMobile && { color: '#D97706' },
+                          ]}
+                        >
                           {resetsInText}
                         </Text>
                       )}
@@ -966,7 +1008,8 @@ export default function DashboardScreen() {
                     <Text
                       style={[
                         styles.talkTimeMinutes,
-                        isInactiveMobile && styles.talkTimeMinutesInactive,
+                        (isInactiveMobile || isEndedMobile) && styles.talkTimeMinutesInactive,
+                        isLowMobile && { color: '#B45309' },
                       ]}
                     >
                       {isInactiveMobile ? '00' : String(usedMinutes).padStart(2, '0')}{' '}
@@ -982,11 +1025,12 @@ export default function DashboardScreen() {
                           isInactiveMobile
                             ? { width: '0%', backgroundColor: '#CBD5E1' }
                             : {
-                              width: `${Math.min(
-                                100,
-                                Math.round((usedMinutes / Math.max(1, totalMinutes)) * 100)
-                              )}%`,
-                            },
+                                width: `${Math.min(
+                                  100,
+                                  Math.round((usedMinutes / Math.max(1, totalMinutes)) * 100),
+                                )}%`,
+                                backgroundColor: fillColor,
+                              },
                         ]}
                       />
                     </View>
@@ -1976,3 +2020,5 @@ const styles = StyleSheet.create({
     color: '#0052FF',
   },
 });
+
+export default React.memo(DashboardScreen);

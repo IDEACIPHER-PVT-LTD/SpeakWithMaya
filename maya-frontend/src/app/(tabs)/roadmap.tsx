@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 
 // import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle, Line, SvgXml, Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
 import { Feather } from '@expo/vector-icons';
@@ -136,7 +136,7 @@ function getInitialMilestones(owner: string): MilestoneItem[] {
     : [];
 }
 
-export default function RoadmapScreen() {
+function RoadmapScreen() {
   const params = useLocalSearchParams<{ name?: string }>();
   const stats = useUserStats();
   const displayName = stats.displayName || params.name || 'Learner';
@@ -1400,6 +1400,8 @@ function ActiveBeaconHalo({
   const bounceAnim = React.useRef(new Animated.Value(0)).current;
   const nodeBreathAnim = React.useRef(new Animated.Value(1)).current;
 
+  const navigation = useNavigation();
+
   React.useEffect(() => {
     // Primary radar ring
     const rippleLoop = Animated.loop(
@@ -1465,22 +1467,33 @@ function ActiveBeaconHalo({
       ])
     );
 
-    rippleLoop.start();
-    if (!showStartBadge) {
-      ripple2Loop.start();
-      breathLoop.start();
-    }
-    if (showStartBadge) {
-      bounceLoop.start();
-    }
-
-    return () => {
+    const startLoops = () => {
+      rippleLoop.start();
+      if (!showStartBadge) {
+        ripple2Loop.start();
+        breathLoop.start();
+      }
+      if (showStartBadge) {
+        bounceLoop.start();
+      }
+    };
+    const stopLoops = () => {
       rippleLoop.stop();
       ripple2Loop.stop();
       bounceLoop.stop();
       breathLoop.stop();
     };
-  }, [showStartBadge]);
+
+    if (navigation.isFocused()) startLoops();
+    const unsubFocus = navigation.addListener('focus', startLoops);
+    const unsubBlur = navigation.addListener('blur', stopLoops);
+
+    return () => {
+      unsubFocus();
+      unsubBlur();
+      stopLoops();
+    };
+  }, [showStartBadge, navigation]);
 
   const rippleScale = rippleAnim.interpolate({
     inputRange: [0, 1],
@@ -1820,7 +1833,7 @@ function MilestoneCardDesktop({
   });
 
   const renderNodeContent = (isPressed: boolean) => (
-    <View
+    <Animated.View
       style={[
         styles.haloCircleDesktop,
         isAvailable && (Platform.OS === 'web'
@@ -1863,7 +1876,7 @@ function MilestoneCardDesktop({
           <RoadmapCheckIcon size={22} />
         </Animated.View>
       )}
-    </View>
+    </Animated.View>
   );
 
   return (
@@ -1992,7 +2005,7 @@ function MilestoneCardMobile({
   });
 
   const renderNodeContent = (isPressed: boolean) => (
-    <View
+    <Animated.View
       style={[
         styles.haloCircleMobile,
         isAvailable && (Platform.OS === 'web'
@@ -2035,7 +2048,7 @@ function MilestoneCardMobile({
           <RoadmapCheckIcon size={18} />
         </Animated.View>
       )}
-    </View>
+    </Animated.View>
   );
 
   return (
@@ -2712,3 +2725,5 @@ scrollTopCircleBtnPressed: {
   transform: [{ scale: 0.94 }],
 },
 });
+
+export default React.memo(RoadmapScreen);

@@ -58,9 +58,13 @@ export interface LiveTransportCallbacks {
   onOpen?: () => void;
   onAudioChunk?: (base64Pcm: string) => void;
   onAudioSamples?: (samples: Float32Array) => void;
+  /** 24 kHz 16-bit PCM decoded from the binary ADPCM downlink (native clients). */
+  onAudioPcm16?: (pcm: Int16Array) => void;
   onOutputTranscript?: (text: string) => void;
   onInputTranscript?: (text: string) => void;
   onTurnComplete?: (data?: { userText?: string; modelText?: string }) => void;
+  onSilentTurn?: () => void;
+  onTurnTimeout?: () => void;
   onInterrupted?: () => void;
   onGrammarCorrection?: (correction: GrammarCorrectionPayload) => void;
   onRephraseSuggestion?: (suggestion: RephraseSuggestionPayload) => void;
@@ -84,6 +88,11 @@ export interface LiveTransportCallbacks {
   onClose?: (code: number, reason: string) => void;
   onSlowConnection?: (bufferedKB: number) => void;
   onLatencyUpdate?: (latencyMs: number, avgLatencyMs: number) => void;
+  /**
+   * Server-decided call length: the picked duration, or less when the minute balance runs out first.
+   * reason 'minutes_exhausted' means Maya will say the "minutes are over" goodbye.
+   */
+  onSessionLimit?: (limitSeconds: number, reason: 'time_up' | 'minutes_exhausted') => void;
   onNetworkQualityChange?: (quality: 'good' | 'fair' | 'poor', rttMs: number) => void;
 }
 

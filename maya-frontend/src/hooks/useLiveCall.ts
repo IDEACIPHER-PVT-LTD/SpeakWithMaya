@@ -1,12 +1,19 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { notifyStatsChanged } from '@/services/stats-events';
-import { setMayaVoiceLevelSource } from '@/services/audio/voice-meter';
+import { setMayaVoiceLevelSource, setUserVoiceLevelSource } from '@/services/audio/voice-meter';
 import { publishCallXpResult, resetCallXpResult } from '@/services/call-xp-result';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { router } from 'expo-router';
 import { createAudioCapture } from '@/services/audio/AudioCapture';
 import { createAudioPlayer } from '@/services/audio/AudioPlayer';
+import {
+  isAudioRunning,
+  onAudioRunningChange,
+  primeAudioFromGesture,
+  resumeAudio as resumeSharedAudio,
+} from '@/services/audio/web-audio-session';
 import { SpeechSyncTimeline } from '@/utils/speech-sync';
+import { AUDIO_DEBUG, traceCallback } from '@/utils/audio-debug';
 import {
   LiveTransport,
   ILiveTransport,
@@ -99,6 +106,17 @@ interface UseLiveCallOptions {
 /** Buffered greeting audio needed before the call screen appears (see greetingReady). */
 const GREETING_READY_MS = 400;
 
+/** One chunk of Maya's audio in whichever downlink format the transport delivered. */
+type ModelAudioItem =
+  | { type: 'samples'; data: Float32Array } // Opus-decoded (web), 24 kHz
+  | { type: 'chunk'; data: string } // base64 PCM16 (legacy), 24 kHz
+  | { type: 'pcm16'; data: Int16Array }; // ADPCM-decoded (native), 24 kHz
+
+function modelAudioDurationSec(item: ModelAudioItem): number {
+  if (item.type === 'chunk') return Math.floor((item.data.length * 3) / 4) / 48000;
+  return item.data.length / 24000;
+}
+
 export function useLiveCall(options: UseLiveCallOptions = {}) {
   const [status, setStatus] = useState<CallStatus>('idle');
   const [secondsElapsed, setSecondsElapsed] = useState<number>(0);
@@ -111,13 +129,98 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const [tokens, setTokens] = useState({ textIn: 0, audioIn: 0, audioOut: 0, textOut: 0, thoughtsTokens: 0, total: 0, costLkr: 0 });
   const [userVolume, setUserVolume] = useState<number>(0);
   const [modelVolume, setModelVolume] = useState<number>(0);
+  /**
+   * Voice levels without re-rendering. Every userVolume/modelVolume state change re-rendered the
+   * whole call screen (40-240ms each in dev, several times a second), which froze captions. On
+   * native, state now only changes when someone starts/stops speaking; visuals read the live
+   * levels (voice-meter sources) or subscribe here. Web keeps the per-update state (smooth there).
+   */
+  const userLevelRef = useRef<number>(0); // raw mic level, every mic callback
+  const voiceLevelsRef = useRef({ user: 0, model: 0 }); // throttled levels for subscribers
+  const voiceLevelListenersRef = useRef(new Set<() => void>());
+  const notifyVoiceLevels = () => {
+    if (voiceLevelListenersRef.current.size === 0) return;
+    traceCallback('call.notifyVoiceLevels', () => {
+      voiceLevelListenersRef.current.forEach((fn) => {
+        try {
+          fn();
+        } catch {}
+      });
+    });
+  };
+  // Hysteresis for the native "is speaking" state: on at once, off only after this much quiet.
+  // Speech dips below the threshold between syllables; without the hold each dip flipped state
+  // and re-rendered the whole call screen (~12-15 renders/s while the learner talked).
+  const VOICE_OFF_HOLD_MS = 350;
+  const userActiveRef = useRef(false);
+  const modelActiveRef = useRef(false);
+  const userOffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modelOffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setVoiceActive = (
+    vol: number,
+    threshold: number,
+    activeRef: { current: boolean },
+    timerRef: { current: ReturnType<typeof setTimeout> | null },
+    setState: (v: number) => void,
+  ) => {
+    if (vol > threshold) {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (!activeRef.current) {
+        activeRef.current = true;
+        setState(vol);
+      }
+      return;
+    }
+    if (!activeRef.current || timerRef.current) return;
+    // vol === 0 means blocked/reset (mute, Maya talking, call end): turn off immediately
+    if (vol === 0 && threshold > 0.03) {
+      activeRef.current = false;
+      setState(0);
+      return;
+    }
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      activeRef.current = false;
+      setState(0);
+    }, VOICE_OFF_HOLD_MS);
+  };
+  const updateUserVolume = (vol: number) => {
+    voiceLevelsRef.current.user = vol;
+    notifyVoiceLevels();
+    if (Platform.OS === 'web') setUserVolume(vol);
+    else setVoiceActive(vol, 0.02, userActiveRef, userOffTimerRef, setUserVolume);
+  };
+  const updateModelVolume = (vol: number) => {
+    voiceLevelsRef.current.model = vol;
+    notifyVoiceLevels();
+    if (Platform.OS === 'web') setModelVolume(vol);
+    else setVoiceActive(vol, 0.04, modelActiveRef, modelOffTimerRef, setModelVolume);
+  };
+  const subscribeVoiceLevels = useCallback((fn: () => void) => {
+    voiceLevelListenersRef.current.add(fn);
+    return () => {
+      voiceLevelListenersRef.current.delete(fn);
+    };
+  }, []);
+  const getVoiceLevels = useCallback(() => voiceLevelsRef.current, []);
   const [isPermissionModalVisible, setIsPermissionModalVisible] = useState<boolean>(false);
   const [permissionErrorType, setPermissionErrorType] = useState<MicPermissionErrorType>(null);
   const [missionReport, setMissionReport] = useState<MissionReportData | null>(null);
   const [isSlowResponse, setIsSlowResponse] = useState<boolean>(false);
   const [lastTurnLatencyMs, setLastTurnLatencyMs] = useState<number | null>(null);
+  // Server-decided call length (capped by the minute balance) and why the call will end on its own
+  const [sessionLimitSeconds, setSessionLimitSeconds] = useState<number | null>(null);
+  const [wrapupReason, setWrapupReason] = useState<'time_up' | 'minutes_exhausted'>('time_up');
   const [networkQuality, setNetworkQuality] = useState<'good' | 'fair' | 'poor'>('good');
   const [networkRttMs, setNetworkRttMs] = useState<number>(0);
+  // True while the browser refuses to play Maya's voice (iPhone Safari after a page refresh, i.e.
+  // no tap yet). Her audio stays queued and the call screen asks for one tap (unlockAudio).
+  const [audioBlocked, setAudioBlocked] = useState<boolean>(false);
+  const audioBlockedRef = useRef<boolean>(false);
+  const audioBlockCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Connection gate and greeting audio hold
   const [isConnected, setIsConnected] = useState<boolean>(false);
@@ -138,9 +241,33 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const isInitialGreetingHeldRef = useRef<boolean>(true);
   const isInitialGreetingTurnCompleteRef = useRef<boolean>(false);
   const initialGreetingBufferRef = useRef<
-    Array<{ type: 'samples'; data: Float32Array } | { type: 'chunk'; data: string }>
+    Array<ModelAudioItem>
   >([]);
   const initialGreetingTranscriptRef = useRef<string>('');
+
+  /**
+   * While the held greeting is being handed to the player in slices, newer audio waits here so the
+   * order is kept. null when no release is in progress.
+   */
+  const releaseQueueRef = useRef<ModelAudioItem[] | null>(null);
+  /** Seconds of audio in releaseQueueRef: counted as "not heard yet" by the caption clock. */
+  const releaseQueueSecRef = useRef<number>(0);
+
+  /** Hands one chunk to the player in its own format (no base64 round trip for decoded audio). */
+  const playModelAudioItem = (item: ModelAudioItem) => {
+    const player = playerRef.current;
+    if (item.type === 'chunk') {
+      player.playPcmChunk(item.data);
+    } else if (item.type === 'samples') {
+      player.playFloat32Chunk?.(item.data);
+    } else if (player.playPcm16Chunk) {
+      player.playPcm16Chunk(item.data);
+    } else {
+      const f32 = new Float32Array(item.data.length);
+      for (let i = 0; i < f32.length; i++) f32[i] = item.data[i] / 32768;
+      player.playFloat32Chunk?.(f32);
+    }
+  };
   const greetingAudioChunksCountRef = useRef<number>(0);
   const greetingAudioBytesCountRef = useRef<number>(0);
 
@@ -199,6 +326,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const isModelSpeakingRef = useRef<boolean>(false);
   const isFirstGreetingPendingRef = useRef<boolean>(false);
   const echoHangoverUntilRef = useRef<number>(0);
+  const replyCooldownUntilRef = useRef<number>(0);
   const lastUserVolUpdateRef = useRef<number>(0);
   const lastUserVolValueRef = useRef<number>(0);
   const lastModelVolUpdateRef = useRef<number>(0);
@@ -279,6 +407,41 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     };
   }, []);
 
+  // Clears pending response timers & "Maya is thinking..." state
+  const clearThinkingIndicators = useCallback((_reason: string, keepCooldown: boolean = false) => {
+    const now = Date.now();
+    if (responseTimeoutRef.current) {
+      clearTimeout(responseTimeoutRef.current);
+      responseTimeoutRef.current = null;
+    }
+    if (turnStartTimeRef.current) {
+      const elapsed = now - turnStartTimeRef.current;
+      setLastTurnLatencyMs(elapsed);
+      turnStartTimeRef.current = null;
+    }
+    if (!keepCooldown) {
+      replyCooldownUntilRef.current = 0;
+    }
+    setIsSlowResponse(false);
+    setIsAwaitingReply(false);
+  }, []);
+
+  // Native (iOS & Android): release any open speech burst if user switches away mid-turn
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' && !hasFinishedRef.current && statusRef.current !== 'ended') {
+        clearThinkingIndicators('app_background');
+        userChunksSentRef.current = 0;
+        currentUserTurnPcmChunksRef.current = [];
+        transportRef.current?.sendAudioStreamEnd?.();
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [clearThinkingIndicators]);
+
   // Register mic suppressor: mutes mic capture & VAD whenever UI sounds (e.g. Hint button chime) play
   useEffect(() => {
     const unregister = registerMicSuppressor((durationMs: number) => {
@@ -300,36 +463,40 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       }
       if (!timerRef.current) {
         timerRef.current = setInterval(() => {
-          if (sessionStartTimeRef.current === null) return;
-          const actualElapsed = Math.floor((Date.now() - sessionStartTimeRef.current) / 1000);
-          secondsElapsedRef.current = actualElapsed;
-          setSecondsElapsed(actualElapsed);
-
-          // Check curriculum pacing: at ~45% of session time, if second objective hasn't started, prompt Maya
-          const totalDuration = optionsRef.current.durationSeconds || 300;
-          const curriculumObjectives =
-            optionsRef.current.learningObjectives ||
-            optionsRef.current.guidedPrompt?.learningObjectives ||
-            [];
-          if (
-            !hasSentMidSessionCueRef.current &&
-            curriculumObjectives.length > 1 &&
-            actualElapsed >= Math.floor(totalDuration * 0.45)
-          ) {
-            const secondObj = curriculumObjectives[1];
-            const isRecorded =
-              recordedObjectivesRef.current.has(secondObj.id) ||
-              recordedObjectivesRef.current.has(secondObj.id.toLowerCase()) ||
-              recordedObjectivesRef.current.has(secondObj.title) ||
-              recordedObjectivesRef.current.has(secondObj.title.toLowerCase());
-            if (!isRecorded) {
-              hasSentMidSessionCueRef.current = true;
-              console.log(
-                `[useLiveCall] 🎯 Mid-session threshold reached (${actualElapsed}s/${totalDuration}s) -> sending curriculum pacing cue for "${secondObj.title}"`,
-              );
-              transportRef.current.sendCurriculumPacingCue?.(secondObj.id, secondObj.title);
+          traceCallback('call.sessionTimer', () => {
+            if (sessionStartTimeRef.current === null) return;
+            const actualElapsed = Math.floor((Date.now() - sessionStartTimeRef.current) / 1000);
+            if (actualElapsed !== secondsElapsedRef.current) {
+              secondsElapsedRef.current = actualElapsed;
+              setSecondsElapsed(actualElapsed);
             }
-          }
+
+            // Check curriculum pacing: at ~45% of session time, if second objective hasn't started, prompt Maya
+            const totalDuration = optionsRef.current.durationSeconds || 300;
+            const curriculumObjectives =
+              optionsRef.current.learningObjectives ||
+              optionsRef.current.guidedPrompt?.learningObjectives ||
+              [];
+            if (
+              !hasSentMidSessionCueRef.current &&
+              curriculumObjectives.length > 1 &&
+              actualElapsed >= Math.floor(totalDuration * 0.45)
+            ) {
+              const secondObj = curriculumObjectives[1];
+              const isRecorded =
+                recordedObjectivesRef.current.has(secondObj.id) ||
+                recordedObjectivesRef.current.has(secondObj.id.toLowerCase()) ||
+                recordedObjectivesRef.current.has(secondObj.title) ||
+                recordedObjectivesRef.current.has(secondObj.title.toLowerCase());
+              if (!isRecorded) {
+                hasSentMidSessionCueRef.current = true;
+                console.log(
+                  `[useLiveCall] 🎯 Mid-session threshold reached (${actualElapsed}s/${totalDuration}s) -> sending curriculum pacing cue for "${secondObj.title}"`,
+                );
+                transportRef.current.sendCurriculumPacingCue?.(secondObj.id, secondObj.title);
+              }
+            }
+          });
         }, 500);
       }
     } else {
@@ -351,20 +518,79 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     };
   }, [status]);
 
+  // Audio unblocked (tap, or iOS ended an interruption): hide the tap prompt; queued audio plays.
+  useEffect(() => {
+    const unsubscribe = onAudioRunningChange((running) => {
+      if (!running) return;
+      if (audioBlockCheckRef.current) {
+        clearTimeout(audioBlockCheckRef.current);
+        audioBlockCheckRef.current = null;
+      }
+      if (audioBlockedRef.current) {
+        audioBlockedRef.current = false;
+        setAudioBlocked(false);
+        transportRef.current?.sendSessionMeta?.({ audioOutput: 'resumed' });
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (audioBlockCheckRef.current) clearTimeout(audioBlockCheckRef.current);
+    };
+  }, []);
+
+  /**
+   * Called when Maya's audio arrives. If the browser is not playing (no tap since a page
+   * refresh, or iOS paused it), give the automatic restart a moment, then show the tap prompt
+   * and record it in the session log. Before, this case looked like Maya "speaking" in silence.
+   */
+  const checkAudioOutput = useCallback(() => {
+    if (isAudioRunning() || audioBlockedRef.current || audioBlockCheckRef.current) return;
+    audioBlockCheckRef.current = setTimeout(() => {
+      audioBlockCheckRef.current = null;
+      if (isAudioRunning() || audioBlockedRef.current) return;
+      console.warn('[useLiveCall] 🔇 Browser is not playing audio (needs a tap) -> showing tap prompt');
+      audioBlockedRef.current = true;
+      setAudioBlocked(true);
+      transportRef.current?.sendSessionMeta?.({ audioOutput: 'blocked' });
+    }, 1200);
+  }, []);
+
+  /** Run from the tap on the prompt: the resume has to start inside the tap for iOS to allow it. */
+  const unlockAudio = useCallback(() => {
+    void resumeSharedAudio().then((running) => {
+      if (running && audioBlockedRef.current) {
+        audioBlockedRef.current = false;
+        setAudioBlocked(false);
+      }
+    });
+  }, []);
+
   // Speaking Watchdog: prevents Maya from ever being frozen in 'speaking' with user mic muted
   useEffect(() => {
     if (status === 'speaking' || isModelSpeakingRef.current) {
       const interval = setInterval(() => {
-        const now = Date.now();
-        const timeSinceLastChunk = now - lastModelAudioChunkTimeRef.current;
-        if (timeSinceLastChunk > 3500 && modelVolume === 0 && !playerRef.current.isPlaying()) {
-          console.warn('[useLiveCall] ⚠️ Model speaking watchdog elapsed: no audio received for 3.5s -> auto-recovering to listening');
-          isModelSpeakingRef.current = false;
-          isFirstGreetingPendingRef.current = false;
-          playerRef.current.clear();
-          speechSyncRef.current.interrupt();
-          setStatus('listening');
-        }
+        traceCallback('call.watchdog', () => {
+          const now = Date.now();
+          const timeSinceLastChunk = now - lastModelAudioChunkTimeRef.current;
+          // Not while audio is blocked: Maya's voice is waiting for the learner's tap and must
+          // not be thrown away (the call screen shows the tap prompt instead).
+          if (
+            isModelSpeakingRef.current &&
+            timeSinceLastChunk > 3500 &&
+            modelVolume === 0 &&
+            !playerRef.current.isPlaying() &&
+            !audioBlockedRef.current
+          ) {
+            console.warn(
+              `[useLiveCall] ⚠️ Model speaking watchdog elapsed: no audio received for 3.5s -> auto-recovering to listening (status=${status}, modelSpeakingRef=${isModelSpeakingRef.current}, modelVol=${modelVolume})`,
+            );
+            isModelSpeakingRef.current = false;
+            isFirstGreetingPendingRef.current = false;
+            speechSyncRef.current.interrupt(); // before clear(): freeze captions where the voice stopped
+            playerRef.current.clear();
+            setStatus('listening');
+          }
+        });
       }, 1000);
       return () => clearInterval(interval);
     }
@@ -380,10 +606,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     }
 
     reconnectAttemptsRef.current += 1;
-    const delay = Math.min(1000 * Math.pow(1.5, reconnectAttemptsRef.current - 1), 5000);
-    console.log(
-      `[useLiveCall] Network interrupted. Reconnecting in ${Math.round(delay)}ms (attempt ${reconnectAttemptsRef.current}/5, hasResumeHandle=${!!resumptionHandleRef.current})...`,
-    );
+    const delay = Math.min(350 * Math.pow(1.6, reconnectAttemptsRef.current - 1), 3500);
     setStatus('reconnecting');
 
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
@@ -400,6 +623,15 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   }, []);
 
   const startCall = useCallback(async (isReconnect: boolean = false) => {
+    // Diagnostics: time each start step (await time includes any JS stall that happened meanwhile)
+    const startT0 = Date.now();
+    let stepT = startT0;
+    const mark = (step: string) => {
+      if (!AUDIO_DEBUG) return;
+      const now = Date.now();
+      console.log(`[StartTiming] ${step}: ${now - stepT}ms (total ${now - startT0}ms)`);
+      stepT = now;
+    };
     try {
       if (isReconnect) {
         setStatus('reconnecting');
@@ -442,6 +674,9 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
         initialGreetingTranscriptRef.current = '';
         greetingAudioChunksCountRef.current = 0;
         greetingAudioBytesCountRef.current = 0;
+        replyCooldownUntilRef.current = 0;
+        setIsAwaitingReply(false);
+        setIsSlowResponse(false);
         setIsConnected(false);
         setTimeout(() => {
           if (isFirstGreetingPendingRef.current && !isInitialGreetingHeldRef.current && !playerRef.current.isPlaying()) {
@@ -457,7 +692,21 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
 
       // Voice-synced visuals (glow, orb) read Maya's live playback loudness every frame
       setMayaVoiceLevelSource(() => playerRef.current?.getOutputLevel?.() ?? 0);
+      setUserVoiceLevelSource(() => userLevelRef.current);
 
+      // Native: captions follow the player's real position. ExoPlayer/AVPlayer start each track
+      // later than the modelled clock assumes, so captions drifted from the voice. Web keeps the
+      // modelled clock (it matches Web Audio scheduling exactly).
+      speechSyncRef.current.setPlaybackSource(
+        Platform.OS === 'web'
+          ? null
+          : () => {
+              const pending = playerRef.current?.getPendingSec?.();
+              return typeof pending === 'number' ? pending + releaseQueueSecRef.current : null;
+            },
+      );
+
+      mark('state reset');
       // 1. Initialize Audio Player
       await playerRef.current.init({
         onPlaybackStateChange: (pState: 'idle' | 'speaking') => {
@@ -473,9 +722,9 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
               isFirstGreetingPendingRef.current = false;
             }
 
-            // Echo hangover: give phone speaker 300ms to silence and room reverb to decay
-            echoHangoverUntilRef.current = Date.now() + 300;
-            setModelVolume(0);
+            // Echo hangover: give speaker 200ms (after player idle debounce) to prevent acoustic tail pickup
+            echoHangoverUntilRef.current = Date.now() + 200;
+            updateModelVolume(0);
 
             // If session conclusion was requested AND Maya has actually delivered her farewell audio, cleanly end call
             if (isConcludingRef.current && hasSpokenFarewellRef.current) {
@@ -502,12 +751,13 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           ) {
             lastModelVolUpdateRef.current = now;
             lastModelVolValueRef.current = vol;
-            setModelVolume(vol);
+            updateModelVolume(vol);
           }
         },
         onError: (err: Error) => console.error('[AudioPlayer Error]:', err),
       });
 
+      mark('audio player init');
       // 2. Acquire and start Microphone Capture BEFORE connecting to Gemini Live!
       // This ensures we NEVER connect to Gemini or start consuming tokens until the user has granted microphone permission.
       await captureRef.current.start({
@@ -533,11 +783,12 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             (!USE_SERVER_LIVE && statusRef.current === 'reconnecting') ||
             statusRef.current === 'ended' ||
             isFirstGreetingPendingRef.current ||
-            Date.now() < echoHangoverUntilRef.current
+            Date.now() < echoHangoverUntilRef.current ||
+            Date.now() < replyCooldownUntilRef.current
           );
         },
         onAudioData: (pcm16: ArrayBuffer) => {
-          // Half-duplex acoustic echo gate: clamp mic while model is actively outputting audio, farewell concluding, reconnecting, awaiting greeting, or UI sound/hangover active
+          // Half-duplex acoustic echo gate: clamp mic while model is actively outputting audio, cooldown/hangover active, farewell concluding, or awaiting greeting
           const isBlocked =
             isMutedRef.current ||
             isConcludingRef.current ||
@@ -546,7 +797,8 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             statusRef.current === 'ended' ||
             isFirstGreetingPendingRef.current ||
             isModelSpeakingRef.current ||
-            Date.now() < echoHangoverUntilRef.current;
+            Date.now() < echoHangoverUntilRef.current ||
+            Date.now() < replyCooldownUntilRef.current;
 
           // Server transport buffers speech while offline and replays it after reconnect
           if (!isBlocked && (USE_SERVER_LIVE || transportRef.current.isConnected())) {
@@ -558,7 +810,9 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           }
         },
         onVoiceEnd: () => {
-          // When client-side VAD detects end of speech, explicitly signal turn completion to Gemini Live
+          // Never leave an open activityStart turn stranded if chunks were already sent before mute/cooldown/playback-edge
+          const now = Date.now();
+          const sentChunks = userChunksSentRef.current;
           const isBlocked =
             isMutedRef.current ||
             isConcludingRef.current ||
@@ -567,10 +821,17 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             statusRef.current === 'ended' ||
             isFirstGreetingPendingRef.current ||
             isModelSpeakingRef.current ||
-            Date.now() < echoHangoverUntilRef.current;
+            now < echoHangoverUntilRef.current ||
+            now < replyCooldownUntilRef.current;
 
-          // Require >= 4 chunks (~320ms of genuine speech) so small noise spikes don't trigger turn completion
-          if (!isBlocked && userChunksSentRef.current >= 4 && (USE_SERVER_LIVE || transportRef.current.isConnected())) {
+          const transportReady = USE_SERVER_LIVE || transportRef.current.isConnected();
+          const shouldCompleteTurn =
+            sentChunks >= 4 &&
+            transportReady &&
+            (!isBlocked || (!isModelSpeakingRef.current && statusRef.current !== 'ended'));
+
+          // Require >= 4 chunks (~320-400ms of genuine speech) so small noise spikes don't trigger turn completion
+          if (shouldCompleteTurn) {
             if (currentUserTurnPcmChunksRef.current.length > 0) {
               const wavUrl = createWavBlobUrlFromPcm(currentUserTurnPcmChunksRef.current, 16000);
               lastUserTurnAudioUrlRef.current = wavUrl;
@@ -579,15 +840,20 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             transportRef.current.sendEndOfTurn();
             userChunksSentRef.current = 0;
 
+            // Protect post-activityEnd tool-call / thinking window (900ms) from spurious noise-floor barge-ins
+            replyCooldownUntilRef.current = now + 900;
+
             // Start round-trip timer for turn response: if no response in 5s, show "thinking" indicator
-            turnStartTimeRef.current = Date.now();
+            turnStartTimeRef.current = now;
             setIsAwaitingReply(true);
             if (responseTimeoutRef.current) clearTimeout(responseTimeoutRef.current);
             responseTimeoutRef.current = setTimeout(() => {
-              console.warn('[useLiveCall] ⚠️ Response delay > 5s - Maya is still thinking');
               setIsSlowResponse(true);
             }, 5000);
           } else {
+            if (sentChunks > 0 && transportReady) {
+              transportRef.current.sendAudioStreamEnd?.();
+            }
             // Discard transient mic click or throat clear without signaling turn complete
             currentUserTurnPcmChunksRef.current = [];
             userChunksSentRef.current = 0;
@@ -602,6 +868,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             Date.now() < echoHangoverUntilRef.current;
 
           const currentVol = isBlocked ? 0 : vol;
+          userLevelRef.current = currentVol;
           const now = Date.now();
           if (
             (currentVol === 0 && lastUserVolValueRef.current !== 0) ||
@@ -609,12 +876,13 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           ) {
             lastUserVolUpdateRef.current = now;
             lastUserVolValueRef.current = currentVol;
-            setUserVolume(currentVol);
+            updateUserVolume(currentVol);
           }
         },
         onError: (err: Error) => console.error('[AudioCapture Error]:', err),
       });
 
+      mark('microphone start');
       // Microphone initialized successfully -> dismiss permission modal
       micPermissionRef.current = 'granted';
       setIsPermissionModalVisible(false);
@@ -687,6 +955,61 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           `session-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       }
 
+      // Shared path for every downlink audio format: greeting hold, speaking state, timers, caption clock
+      const handleModelAudio = (item: ModelAudioItem, source: string) => {
+        if (hasFinishedRef.current || statusRef.current === 'ended') return;
+        const durationSec = modelAudioDurationSec(item);
+
+        if (isFirstGreetingPendingRef.current) {
+          greetingAudioChunksCountRef.current++;
+          greetingAudioBytesCountRef.current += Math.round(durationSec * 48000);
+          console.log(
+            `[useLiveCall] 🔊 [Greeting Audio Chunk #${greetingAudioChunksCountRef.current}] ${source}: ${Math.round(durationSec * 1000)}ms (held: ${isInitialGreetingHeldRef.current})`,
+          );
+        }
+
+        // If greeting chime is still playing, buffer initial greeting audio
+        if (isInitialGreetingHeldRef.current) {
+          initialGreetingBufferRef.current.push(item);
+          markGreetingBuffered(durationSec * 1000);
+          return;
+        }
+
+        isModelSpeakingRef.current = true;
+        lastModelAudioChunkTimeRef.current = Date.now();
+        userChunksSentRef.current = 0;
+        checkAudioOutput();
+
+        // Turn response arrived: clear timer and record turnaround latency
+        clearThinkingIndicators(`audio_${source}`);
+
+        mayaSpeakingSecondsRef.current += durationSec;
+
+        if (isConcludingRef.current) {
+          hasSpokenFarewellRef.current = true;
+        }
+        // While Maya is delivering her farewell speech, keep resetting the safety timeout so it never cuts her off
+        if (isConcludingRef.current && concludeTimerRef.current) {
+          clearTimeout(concludeTimerRef.current);
+          concludeTimerRef.current = setTimeout(() => {
+            if (isConcludingRef.current) {
+              console.log('[useLiveCall] Safety timeout reached for conclude_call -> ending call');
+              isConcludingRef.current = false;
+              endCallRef.current?.(true);
+            }
+          }, 12000);
+        }
+        speechSyncRef.current.onAudio(durationSec);
+        if (releaseQueueRef.current) {
+          // Greeting still being released in slices: keep this audio behind it
+          releaseQueueRef.current.push(item);
+          releaseQueueSecRef.current += durationSec;
+          return;
+        }
+        playModelAudioItem(item);
+      };
+
+      mark('session token');
       // 4. Connect Live Transport WebSocket (Direct to Google or Server-to-Server)
       transportRef.current.connect(
         {
@@ -758,116 +1081,13 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             scheduleReconnect();
           },
           onAudioSamples: (samples: Float32Array) => {
-            if (hasFinishedRef.current || statusRef.current === 'ended') return;
-
-            if (isFirstGreetingPendingRef.current) {
-              greetingAudioChunksCountRef.current++;
-              greetingAudioBytesCountRef.current += samples.length * 4;
-              console.log(
-                `[useLiveCall] 🔊 [Greeting Audio Chunk #${greetingAudioChunksCountRef.current}] Float32: ${samples.length} samples (held: ${isInitialGreetingHeldRef.current})`,
-              );
-            }
-
-            // If greeting chime is still playing, buffer initial greeting audio
-            if (isInitialGreetingHeldRef.current) {
-              initialGreetingBufferRef.current.push({ type: 'samples', data: samples });
-              markGreetingBuffered((samples.length / 24000) * 1000);
-              return;
-            }
-
-            isModelSpeakingRef.current = true;
-            lastModelAudioChunkTimeRef.current = Date.now();
-            userChunksSentRef.current = 0;
-
-            // Turn response arrived: clear timer and record turnaround latency
-            if (responseTimeoutRef.current) {
-              clearTimeout(responseTimeoutRef.current);
-              responseTimeoutRef.current = null;
-            }
-            if (turnStartTimeRef.current) {
-              const elapsed = Date.now() - turnStartTimeRef.current;
-              setLastTurnLatencyMs(elapsed);
-              turnStartTimeRef.current = null;
-            }
-            setIsSlowResponse(false);
-            setIsAwaitingReply(false);
-
-            // 24kHz Float32 mono = 24,000 samples per second
-            mayaSpeakingSecondsRef.current += (samples.length / 24000);
-
-            if (isConcludingRef.current) {
-              hasSpokenFarewellRef.current = true;
-            }
-
-            if (isConcludingRef.current && concludeTimerRef.current) {
-              clearTimeout(concludeTimerRef.current);
-              concludeTimerRef.current = setTimeout(() => {
-                if (isConcludingRef.current) {
-                  console.log('[useLiveCall] Safety timeout reached for conclude_call -> ending call');
-                  isConcludingRef.current = false;
-                  endCallRef.current?.(true);
-                }
-              }, 12000);
-            }
-            speechSyncRef.current.onAudio(samples.length / 24000);
-            playerRef.current.playFloat32Chunk?.(samples);
+            handleModelAudio({ type: 'samples', data: samples }, 'opus');
           },
           onAudioChunk: (base64) => {
-            if (hasFinishedRef.current || statusRef.current === 'ended') return;
-
-            if (isFirstGreetingPendingRef.current) {
-              greetingAudioChunksCountRef.current++;
-              greetingAudioBytesCountRef.current += Math.floor((base64.length * 3) / 4);
-              console.log(
-                `[useLiveCall] 🔊 [Greeting Audio Chunk #${greetingAudioChunksCountRef.current}] Base64 PCM: ${base64.length} chars (held: ${isInitialGreetingHeldRef.current})`,
-              );
-            }
-
-            // If greeting chime is still playing, buffer initial greeting audio
-            if (isInitialGreetingHeldRef.current) {
-              initialGreetingBufferRef.current.push({ type: 'chunk', data: base64 });
-              // 16-bit PCM at 24 kHz: bytes / 2 = samples
-              markGreetingBuffered((Math.floor((base64.length * 3) / 4) / 2 / 24000) * 1000);
-              return;
-            }
-
-            isModelSpeakingRef.current = true;
-            lastModelAudioChunkTimeRef.current = Date.now();
-            userChunksSentRef.current = 0;
-
-            if (isConcludingRef.current) {
-              hasSpokenFarewellRef.current = true;
-            }
-
-            // Turn response arrived: clear timer and record turnaround latency
-            if (responseTimeoutRef.current) {
-              clearTimeout(responseTimeoutRef.current);
-              responseTimeoutRef.current = null;
-            }
-            if (turnStartTimeRef.current) {
-              const elapsed = Date.now() - turnStartTimeRef.current;
-              setLastTurnLatencyMs(elapsed);
-              turnStartTimeRef.current = null;
-            }
-            setIsSlowResponse(false);
-            setIsAwaitingReply(false);
-
-            // 24kHz PCM 16-bit mono = 48,000 bytes per second
-            const byteLen = Math.floor((base64.length * 3) / 4);
-            mayaSpeakingSecondsRef.current += (byteLen / 48000);
-            // While Maya is delivering her farewell speech, keep resetting the safety timeout so it never cuts her off
-            if (isConcludingRef.current && concludeTimerRef.current) {
-              clearTimeout(concludeTimerRef.current);
-              concludeTimerRef.current = setTimeout(() => {
-                if (isConcludingRef.current) {
-                  console.log('[useLiveCall] Safety timeout reached for conclude_call -> ending call');
-                  isConcludingRef.current = false;
-                  endCallRef.current?.(true);
-                }
-              }, 12000);
-            }
-            speechSyncRef.current.onAudio(Math.floor((base64.length * 3) / 4) / 48000);
-            playerRef.current.playPcmChunk(base64);
+            handleModelAudio({ type: 'chunk', data: base64 }, 'pcm');
+          },
+          onAudioPcm16: (pcm: Int16Array) => {
+            handleModelAudio({ type: 'pcm16', data: pcm }, 'adpcm');
           },
           onOutputTranscript: (text) => {
             if (hasFinishedRef.current || statusRef.current === 'ended') return;
@@ -887,11 +1107,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             }
 
             isModelSpeakingRef.current = true;
-            if (responseTimeoutRef.current) {
-              clearTimeout(responseTimeoutRef.current);
-              responseTimeoutRef.current = null;
-            }
-            setIsSlowResponse(false);
+            clearThinkingIndicators('output_transcript');
             let startedNewModelTurn = false;
             if (activeRoleRef.current !== 'model') {
               startedNewModelTurn = true;
@@ -974,6 +1190,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
               return;
             }
 
+            clearThinkingIndicators('turn_complete');
             playerRef.current.flush();
             speechSyncRef.current.endTurn();
 
@@ -1043,6 +1260,22 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
               }
             }
           },
+          onSilentTurn: () => {
+            if (hasFinishedRef.current || statusRef.current === 'ended') return;
+            clearThinkingIndicators('silent_turn');
+            userChunksSentRef.current = 0;
+            isModelSpeakingRef.current = false;
+            setStatus('listening');
+          },
+          onTurnTimeout: () => {
+            if (hasFinishedRef.current || statusRef.current === 'ended') return;
+            clearThinkingIndicators('turn_timeout');
+            userChunksSentRef.current = 0;
+            isModelSpeakingRef.current = false;
+            speechSyncRef.current.interrupt(); // before clear(): freeze captions where the voice stopped
+            playerRef.current.clear();
+            setStatus('listening');
+          },
           onInterrupted: () => {
             // If concluding, ignore stray interruptions to let Maya finish her farewell completely
             if (isConcludingRef.current) {
@@ -1056,19 +1289,14 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             }
 
             // Instant barge-in: flush player buffer (< 300ms)
-            if (responseTimeoutRef.current) {
-              clearTimeout(responseTimeoutRef.current);
-              responseTimeoutRef.current = null;
-            }
-            turnStartTimeRef.current = null;
-            setIsSlowResponse(false);
+            clearThinkingIndicators('interrupted');
 
             isModelSpeakingRef.current = false;
             echoHangoverUntilRef.current = 0;
+            speechSyncRef.current.interrupt(); // before clear(): freeze captions where the voice stopped
             playerRef.current.clear();
-            speechSyncRef.current.interrupt();
             setStatus('listening');
-            setModelVolume(0);
+            updateModelVolume(0);
             if (currentModelTextRef.current.trim()) {
               const textToPush = currentModelTextRef.current.trim();
               const lastTurn = turnsRef.current[turnsRef.current.length - 1];
@@ -1239,12 +1467,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             }
           },
           onClose: (code?: number, reason?: string) => {
-            console.log('[LiveTransport Closed]:', code, reason);
-            if (responseTimeoutRef.current) {
-              clearTimeout(responseTimeoutRef.current);
-              responseTimeoutRef.current = null;
-            }
-            setIsSlowResponse(false);
+            clearThinkingIndicators('ws_close');
             const isIntentionalExit =
               hasFinishedRef.current ||
               isConcludingRef.current ||
@@ -1265,13 +1488,18 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           },
           onSlowConnection: (bufferedKB: number) => {
             console.warn(`[useLiveCall] ⚠️ Slow connection reported by transport (${bufferedKB}KB buffered)`);
-            setIsSlowResponse(true);
+            // Uplink socket congestion is a connection-quality issue, not Maya thinking.
+            setNetworkQuality('poor');
           },
           onLatencyUpdate: (turnLatencyMs: number, avgLatencyMs: number) => {
             setLastTurnLatencyMs(turnLatencyMs);
             if (turnLatencyMs > 4000) {
               console.warn(`[useLiveCall] ⏱️ High turn latency reported: ${turnLatencyMs}ms (Avg: ${avgLatencyMs}ms)`);
             }
+          },
+          onSessionLimit: (limitSeconds: number, reason: 'time_up' | 'minutes_exhausted') => {
+            setSessionLimitSeconds(limitSeconds);
+            setWrapupReason(reason);
           },
           onNetworkQualityChange: (quality: 'good' | 'fair' | 'poor', rtt: number) => {
             setNetworkQuality(quality);
@@ -1281,21 +1509,22 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             // server stall looked like a "poor network" and showed "Maya is thinking..." while
             // Maya was speaking normally. isSlowResponse is for real waits for a reply only.
             if (quality === 'poor') {
-              playerRef.current.setJitterBuffer?.(350);
-              speechSyncRef.current.setLatencyMs(410);
+              playerRef.current.setJitterBuffer?.(300);
+              speechSyncRef.current.setLatencyMs(360);
               captureRef.current.setNetworkQuality?.('poor');
             } else if (quality === 'fair') {
-              playerRef.current.setJitterBuffer?.(250);
-              speechSyncRef.current.setLatencyMs(310);
+              playerRef.current.setJitterBuffer?.(180);
+              speechSyncRef.current.setLatencyMs(240);
               captureRef.current.setNetworkQuality?.('fair');
             } else {
-              playerRef.current.setJitterBuffer?.(150);
-              speechSyncRef.current.setLatencyMs(210);
+              playerRef.current.setJitterBuffer?.(80);
+              speechSyncRef.current.setLatencyMs(140);
               captureRef.current.setNetworkQuality?.('good');
             }
           },
         },
       );
+      mark('transport connect() call');
     } catch (err: any) {
       console.error('[StartCall Error]:', err);
       // Keep status as 'connecting' so ConnectingView remains visible behind the permission popup
@@ -1335,7 +1564,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
         setIsPermissionModalVisible(true);
       }
     }
-  }, [options.topic, options.goal, options.level, isMuted]);
+  }, [options.topic, options.goal, options.level, isMuted, checkAudioOutput]);
 
   const endCall = useCallback(async (shouldNavigate: boolean = true, reason?: string) => {
     if (hasFinishedRef.current) {
@@ -1348,8 +1577,9 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     }
     setStatus('ended');
     statusRef.current = 'ended';
-    setUserVolume(0);
-    setModelVolume(0);
+    updateUserVolume(0);
+    userLevelRef.current = 0;
+    updateModelVolume(0);
     setPreviousSubtitles('');
     speechSyncRef.current.reset();
 
@@ -1361,12 +1591,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    if (responseTimeoutRef.current) {
-      clearTimeout(responseTimeoutRef.current);
-      responseTimeoutRef.current = null;
-    }
-    turnStartTimeRef.current = null;
-    setIsSlowResponse(false);
+    clearThinkingIndicators('end_call');
     reconnectAttemptsRef.current = 0;
     isConcludingRef.current = false;
     isFirstGreetingPendingRef.current = false;
@@ -1748,6 +1973,8 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       isMutedRef.current = next;
       if (next) {
         console.log('[useLiveCall] User muted mic -> sending audioStreamEnd');
+        userChunksSentRef.current = 0;
+        currentUserTurnPcmChunksRef.current = [];
         transportRef.current.sendAudioStreamEnd();
       } else {
         console.log('[useLiveCall] User unmuted mic');
@@ -1765,17 +1992,19 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   }, []);
 
   const interrupt = useCallback(() => {
-    console.log('[useLiveCall] User triggered manual interrupt');
+    clearThinkingIndicators('manual_interrupt');
     isModelSpeakingRef.current = false;
     echoHangoverUntilRef.current = 0;
+    speechSyncRef.current.interrupt(); // before clear(): freeze captions where the voice stopped
     playerRef.current.clear();
-    speechSyncRef.current.interrupt();
     transportRef.current.sendInterrupted();
     setStatus('listening');
-    setModelVolume(0);
+    updateModelVolume(0);
   }, []);
 
   const requestMicrophoneAndStart = useCallback(async () => {
+    // Runs from a tap: start audio before the first await so iOS counts it as user-started.
+    primeAudioFromGesture();
     setIsPermissionModalVisible(false);
     await startCall(false);
   }, [startCall]);
@@ -1822,13 +2051,23 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   // Release buffered greeting audio and transcript once connected chime or intro guide finishes
   // "Thinking" ends whenever Maya speaks, the call drops or ends (and never sticks > 15 s)
   useEffect(() => {
-    if (status !== 'listening') setIsAwaitingReply(false);
+    if (status !== 'listening') {
+      setIsAwaitingReply(false);
+      setIsSlowResponse(false);
+    }
   }, [status]);
   useEffect(() => {
     if (!isAwaitingReply) return;
     const t = setTimeout(() => setIsAwaitingReply(false), 15000);
     return () => clearTimeout(t);
   }, [isAwaitingReply]);
+  useEffect(() => {
+    if (!isSlowResponse) return;
+    const t = setTimeout(() => {
+      setIsSlowResponse(false);
+    }, 15000);
+    return () => clearTimeout(t);
+  }, [isSlowResponse]);
 
   const releaseGreeting = useCallback(() => {
     if (!isInitialGreetingHeldRef.current) return;
@@ -1839,11 +2078,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
 
     const syncTl = speechSyncRef.current;
     initialGreetingBufferRef.current.forEach((item) => {
-      syncTl.onAudio(
-        item.type === 'samples'
-          ? item.data.length / 24000
-          : Math.floor((item.data.length * 3) / 4) / 48000,
-      );
+      syncTl.onAudio(modelAudioDurationSec(item));
     });
 
     // Ensure WebAudio context is resumed on user gesture (e.g. "Got it" button in intro guide)
@@ -1879,27 +2114,54 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
 
     if (buffered.length > 0) {
       isModelSpeakingRef.current = true;
-      let totalSamples = 0;
-      buffered.forEach((item) => {
-        if (item.type === 'samples') {
-          totalSamples += item.data.length;
-        } else {
-          totalSamples += Math.floor((item.data.length * 3) / 8);
-        }
-      });
-      const bufferedDurationMs = Math.round((totalSamples / 24000) * 1000);
+      const bufferedDurationMs = Math.round(buffered.reduce((sec, item) => sec + modelAudioDurationSec(item), 0) * 1000);
       lastModelAudioChunkTimeRef.current = Date.now() + bufferedDurationMs;
       setStatus('speaking');
-      buffered.forEach((item) => {
-        if (item.type === 'samples') {
-          playerRef.current.playFloat32Chunk?.(item.data);
-        } else {
-          playerRef.current.playPcmChunk(item.data);
-        }
-      });
-      if (isInitialGreetingTurnCompleteRef.current) {
-        playerRef.current.flush();
-      }
+      checkAudioOutput();
+      // Hand the greeting over in ~8ms slices instead of one long loop (that froze the screen and
+      // captions for ~0.5-0.7s on Android). Audio arriving meanwhile queues behind it.
+      const releaseStartMs = Date.now();
+      const queue: ModelAudioItem[] = buffered;
+      const heldChunkCount = buffered.length;
+      releaseQueueRef.current = queue;
+      releaseQueueSecRef.current = bufferedDurationMs / 1000;
+      let slices = 0;
+      let longestSliceMs = 0;
+      const SLICE_BUDGET_MS = 8;
+      const pump = () =>
+        traceCallback('call.greetingPump', () => {
+          // Interrupted, muted out or call ended: drop the rest (clear() already stopped playback)
+          if (hasFinishedRef.current || statusRef.current === 'ended' || !isModelSpeakingRef.current) {
+            releaseQueueRef.current = null;
+            releaseQueueSecRef.current = 0;
+            return;
+          }
+          const sliceStart = Date.now();
+          slices++;
+          do {
+            const item = queue.shift();
+            if (!item) break;
+            releaseQueueSecRef.current = Math.max(0, releaseQueueSecRef.current - modelAudioDurationSec(item));
+            playModelAudioItem(item);
+          } while (queue.length > 0 && Date.now() - sliceStart < SLICE_BUDGET_MS);
+          longestSliceMs = Math.max(longestSliceMs, Date.now() - sliceStart);
+
+          if (queue.length > 0) {
+            setTimeout(pump, 0);
+            return;
+          }
+          releaseQueueRef.current = null;
+          releaseQueueSecRef.current = 0;
+          if (isInitialGreetingTurnCompleteRef.current) {
+            playerRef.current.flush();
+          }
+          if (AUDIO_DEBUG) {
+            console.log(
+              `[useLiveCall] ⏱️ [Greeting Release] Handed ${heldChunkCount} held chunks (${bufferedDurationMs}ms audio) in ${slices} slices over ${Date.now() - releaseStartMs}ms; longest JS block ${longestSliceMs}ms`,
+            );
+          }
+        });
+      pump();
     } else {
       if (isInitialGreetingTurnCompleteRef.current) {
         isFirstGreetingPendingRef.current = false;
@@ -1921,7 +2183,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
         }
       }
     }, 7000);
-  }, []);
+  }, [checkAudioOutput]);
 
   return {
     status,
@@ -1936,6 +2198,8 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     tokens,
     userVolume,
     modelVolume,
+    subscribeVoiceLevels,
+    getVoiceLevels,
     isPermissionModalVisible,
     permissionErrorType,
     setIsPermissionModalVisible,
@@ -1959,9 +2223,14 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     toggleMute,
     closeFeedbackModal,
     resumeAudio,
+    /** True while the browser blocks Maya's voice; show a tap prompt that calls unlockAudio. */
+    audioBlocked,
+    unlockAudio,
     interrupt,
     sendTimeWrapupCue,
     sendCurriculumPacingCue,
+    sessionLimitSeconds,
+    wrapupReason,
     missionReport,
     setMissionReport,
     isSlowResponse,

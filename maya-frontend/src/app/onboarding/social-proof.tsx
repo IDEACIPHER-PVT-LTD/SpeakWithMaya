@@ -37,6 +37,7 @@ import {
 import { CallSessionStore } from '@/services/store/call-session-store';
 import { authService } from '@/services/auth/auth-service';
 import { OnboardingStore } from '@/services/store/onboarding-store';
+import { primeAudioFromGesture } from '@/services/audio/web-audio-session';
 
 export default function SocialProofScreen() {
   const { isDesktop, isTablet } = useBreakpoint();
@@ -176,6 +177,9 @@ export default function SocialProofScreen() {
   };
 
   const handleStartSpeaking = () => {
+    // Start audio inside this tap: after the intro call's connect wait it is too late for
+    // iPhone Safari, which then keeps Maya's voice muted.
+    primeAudioFromGesture();
     stopMayaSocialProofPromptVoice();
     const state = OnboardingStore.getState();
     const effectiveName = (state.name || state.user?.displayName || '').trim() || 'Learner';

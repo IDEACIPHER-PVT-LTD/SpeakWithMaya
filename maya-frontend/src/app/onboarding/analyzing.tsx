@@ -10,6 +10,17 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import Svg, { Circle, Path, Defs, LinearGradient, Stop } from 'react-native-svg';
+import ReAnimated, {
+  cancelAnimation,
+  Easing as REasing,
+  useAnimatedProps,
+  useAnimatedReaction,
+  useSharedValue,
+  withSequence,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { StepSpinner } from '@/components/analysis/step-spinner';
 import { Ionicons, Feather, MaterialIcons } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
@@ -74,12 +85,60 @@ if (Platform.OS === 'web') {
   (BaseCircle as any).displayName = 'WebSafeCircle';
 }
 
-const AnimatedCircle = Animated.createAnimatedComponent(BaseCircle);
+const ReanimatedCircle = ReAnimated.createAnimatedComponent(Circle);
 
 /** Max time the analyzing screen waits for the first feedback card's opening clips. */
 const FIRST_CARD_VOICE_WAIT_MS = 8000;
 const RADIUS = 98;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+
+const ARC_PROPS = {
+  cx: '120',
+  cy: '120',
+  r: '98',
+  stroke: 'url(#arcGrad)',
+  strokeWidth: '8',
+  strokeLinecap: 'round' as const,
+  fill: 'none',
+  strokeDasharray: `${CIRCUMFERENCE} ${CIRCUMFERENCE}`,
+  transform: 'rotate(-90 120 120)',
+};
+
+/** Progress (0..1) -> which analysis step is done. Runs on the UI thread too. */
+function stepForProgress(value: number): number {
+  'worklet';
+  if (value >= 0.96) return 4;
+  if (value >= 0.72) return 3;
+  if (value >= 0.48) return 2;
+  if (value >= 0.24) return 1;
+  return 0;
+}
+
+/**
+ * Native: the ring is animated on the UI thread (Reanimated animatedProps), so JS work on this
+ * screen (analysis response, voice clip downloads) can no longer make it stutter. The old
+ * Animated.timing could not use the native driver for an SVG prop, so it ran on the JS thread.
+ */
+function NativeProgressArc({ progress }: { progress: SharedValue<number> }) {
+  const animatedProps = useAnimatedProps(() => ({
+    strokeDashoffset: CIRCUMFERENCE * (1 - progress.value),
+  }));
+  return <ReanimatedCircle {...ARC_PROPS} animatedProps={animatedProps} />;
+}
+
+/** Web: same JS-driven re-render as before (smooth in browsers). */
+function WebProgressArc({ progress }: { progress: SharedValue<number> }) {
+  const [offset, setOffset] = useState(CIRCUMFERENCE * (1 - 0.04));
+  useAnimatedReaction(
+    () => progress.value,
+    (v) => {
+      scheduleOnRN(setOffset, CIRCUMFERENCE * (1 - v));
+    },
+  );
+  return <BaseCircle {...ARC_PROPS} strokeDashoffset={offset} />;
+}
+
+const ProgressArc = Platform.OS === 'web' ? WebProgressArc : NativeProgressArc;
 
 export default function AnalyzingScreen() {
   const params = useLocalSearchParams();
@@ -90,13 +149,7 @@ export default function AnalyzingScreen() {
   const [activeStepIndex, setActiveStepIndex] = useState(0);
 
   // Circular progress fill animation (starts at ~4% and smoothly fills to 100%)
-  const progressAnim = useRef(new Animated.Value(0.04)).current;
-  const strokeDashoffset = useRef(
-    progressAnim.interpolate({
-      inputRange: [0, 1],
-      outputRange: [CIRCUMFERENCE, 0],
-    }),
-  ).current;
+  const progress = useSharedValue(0.04);
 
   // Animations for center wave bars
   const wave1Anim = useRef(new Animated.Value(0.4)).current;
@@ -120,6 +173,31 @@ export default function AnalyzingScreen() {
 
   // Staggered cascade entrance animations for the 4 step rows
   const stepFadeAnims = useRef(ANALYSIS_STEPS.map(() => new Animated.Value(0))).current;
+
+  // Step milestones: watched on the UI thread; React state changes only when a step is crossed
+  // (the old JS listener ran on every animation frame).
+  const onMilestone = (step: number) => {
+    console.log(`[AnalyzingScreen] 📍 Milestone crossed: step ${step}`);
+    setActiveStepIndex(step);
+    // Spring pop the checkmark for the just-completed step one by one!
+    if (step >= 1 && step <= 4) {
+      const completedIdx = step - 1;
+      checkPopAnims[completedIdx].setValue(0);
+      Animated.spring(checkPopAnims[completedIdx], {
+        toValue: 1,
+        friction: 4.5,
+        tension: 85,
+        useNativeDriver: Platform.OS !== 'web',
+      }).start();
+      playStepPop(completedIdx);
+    }
+  };
+  useAnimatedReaction(
+    () => stepForProgress(progress.value),
+    (step, prev) => {
+      if (prev !== null && step !== prev) scheduleOnRN(onMilestone, step);
+    },
+  );
 
   // "Processing" micro-animation for the step currently in progress: a spinning arc around its
   // icon (StepSpinner: CSS-animated <svg> on web, native-driver rotation on apps) plus a gentle
@@ -203,33 +281,26 @@ export default function AnalyzingScreen() {
     });
   };
 
-  // Waveform dancing loop
+  // Waveform dancing loop: 5 independent loops so shorter bars never freeze waiting for the
+  // longest branch in Animated.parallel.
   useEffect(() => {
-    const waveLoop = Animated.loop(
-      Animated.parallel([
+    const useNative = Platform.OS !== 'web';
+    const bars: Array<{ anim: Animated.Value; high: number; low: number; upMs: number; downMs: number }> = [
+      { anim: wave1Anim, high: 0.9, low: 0.3, upMs: 320, downMs: 340 },
+      { anim: wave2Anim, high: 1.0, low: 0.3, upMs: 320, downMs: 280 },
+      { anim: wave3Anim, high: 1.0, low: 0.4, upMs: 290, downMs: 350 },
+      { anim: wave4Anim, high: 1.0, low: 0.25, upMs: 300, downMs: 330 },
+      { anim: wave5Anim, high: 0.8, low: 0.2, upMs: 290, downMs: 340 },
+    ];
+    const waveLoops = bars.map(({ anim, high, low, upMs, downMs }) =>
+      Animated.loop(
         Animated.sequence([
-          Animated.timing(wave1Anim, { toValue: 0.9, duration: 320, useNativeDriver: Platform.OS !== 'web' }),
-          Animated.timing(wave1Anim, { toValue: 0.3, duration: 340, useNativeDriver: Platform.OS !== 'web' }),
+          Animated.timing(anim, { toValue: high, duration: upMs, easing: Easing.inOut(Easing.sin), useNativeDriver: useNative }),
+          Animated.timing(anim, { toValue: low, duration: downMs, easing: Easing.inOut(Easing.sin), useNativeDriver: useNative }),
         ]),
-        Animated.sequence([
-          Animated.timing(wave2Anim, { toValue: 0.3, duration: 280, useNativeDriver: Platform.OS !== 'web' }),
-          Animated.timing(wave2Anim, { toValue: 1.0, duration: 320, useNativeDriver: Platform.OS !== 'web' }),
-        ]),
-        Animated.sequence([
-          Animated.timing(wave3Anim, { toValue: 0.4, duration: 350, useNativeDriver: Platform.OS !== 'web' }),
-          Animated.timing(wave3Anim, { toValue: 1.0, duration: 290, useNativeDriver: Platform.OS !== 'web' }),
-        ]),
-        Animated.sequence([
-          Animated.timing(wave4Anim, { toValue: 1.0, duration: 300, useNativeDriver: Platform.OS !== 'web' }),
-          Animated.timing(wave4Anim, { toValue: 0.25, duration: 330, useNativeDriver: Platform.OS !== 'web' }),
-        ]),
-        Animated.sequence([
-          Animated.timing(wave5Anim, { toValue: 0.8, duration: 290, useNativeDriver: Platform.OS !== 'web' }),
-          Animated.timing(wave5Anim, { toValue: 0.2, duration: 340, useNativeDriver: Platform.OS !== 'web' }),
-        ]),
-      ])
+      ),
     );
-    waveLoop.start();
+    waveLoops.forEach((l) => l.start());
 
     const radarLoop = Animated.loop(
       Animated.sequence([
@@ -237,20 +308,20 @@ export default function AnalyzingScreen() {
           toValue: 1.04,
           duration: 1200,
           easing: Easing.inOut(Easing.ease),
-          useNativeDriver: Platform.OS !== 'web',
+          useNativeDriver: useNative,
         }),
         Animated.timing(radarPulseAnim, {
           toValue: 1.0,
           duration: 1200,
           easing: Easing.inOut(Easing.ease),
-          useNativeDriver: Platform.OS !== 'web',
+          useNativeDriver: useNative,
         }),
       ])
     );
     radarLoop.start();
 
     return () => {
-      waveLoop.stop();
+      waveLoops.forEach((l) => l.stop());
       radarLoop.stop();
     };
   }, []);
@@ -275,7 +346,6 @@ export default function AnalyzingScreen() {
     playScanningSound();
 
     let isCancelled = false;
-    let initialAnim: Animated.CompositeAnimation | null = null;
     let isApiDone = false;
     let hasCompleted = false;
 
@@ -291,19 +361,12 @@ export default function AnalyzingScreen() {
 
     const completeProgressTo100 = () => {
       if (isCancelled || hasCompleted) return;
-      if (initialAnim) {
-        initialAnim.stop();
-      }
-      Animated.timing(progressAnim, {
-        toValue: 1,
-        duration: 800,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }).start(({ finished }) => {
-        if (finished) {
-          finishSequence();
-        }
-      });
+      // Replaces the creeping animation; runs on the UI thread
+      progress.set(
+        withTiming(1, { duration: 800, easing: REasing.out(REasing.cubic) }, (finished) => {
+          if (finished) scheduleOnRN(finishSequence);
+        }),
+      );
     };
 
     // Parallel Gemini analysis API call
@@ -458,64 +521,25 @@ export default function AnalyzingScreen() {
       }
     }, 45000 + FIRST_CARD_VOICE_WAIT_MS);
 
-    let lastStep = 0;
-    const listenerId = progressAnim.addListener(({ value }) => {
-      let step = 0;
-      if (value >= 0.96) step = 4;
-      else if (value >= 0.72) step = 3;
-      else if (value >= 0.48) step = 2;
-      else if (value >= 0.24) step = 1;
-
-      if (step !== lastStep) {
-        console.log(`[AnalyzingScreen] 📍 Milestone crossed: step ${step} (progress: ${(value * 100).toFixed(0)}%)`);
-        lastStep = step;
-        setActiveStepIndex(step);
-
-        // Spring pop the checkmark for the just-completed step one by one!
-        if (step >= 1 && step <= 4) {
-          const completedIdx = step - 1;
-          checkPopAnims[completedIdx].setValue(0);
-          Animated.spring(checkPopAnims[completedIdx], {
-            toValue: 1,
-            friction: 4.5,
-            tension: 85,
-            useNativeDriver: Platform.OS !== 'web',
-          }).start();
-          playStepPop(completedIdx);
-        }
-      }
-    });
-
-    // Phase 1: fill quickly through the first steps, then keep creeping (never freezing, which
-    // looked stuck) toward 95% while the analysis + first-card voice load. Phase 2
-    // (completeProgressTo100) speeds the rest up to 100% as soon as everything is ready.
-    initialAnim = Animated.sequence([
-      Animated.timing(progressAnim, {
-        toValue: 0.62,
-        duration: 5500,
-        easing: Easing.bezier(0.2, 0.6, 0.3, 1),
-        useNativeDriver: false,
-      }),
-      Animated.timing(progressAnim, {
-        toValue: 0.95,
-        // ~25s so the ring keeps visibly moving while analysis runs (60s looked stuck)
-        duration: 25000,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: false,
-      }),
-    ]);
-
-    initialAnim.start(({ finished }) => {
-      if (finished && isApiDone) {
-        completeProgressTo100();
-      }
-    });
+    // Phase 1: fill through steps 1–3, then creep gently toward 78% while the analysis +
+    // first-card voice load (never looking 95% "done" while step 4 is still running). Phase 2
+    // (completeProgressTo100) finishes 78% -> 100% and checks off step 4 once ready.
+    const onCreepFinished = () => {
+      if (isApiDone) completeProgressTo100();
+    };
+    progress.set(
+      withSequence(
+        withTiming(0.5, { duration: 4500, easing: REasing.bezier(0.2, 0.6, 0.3, 1) }),
+        withTiming(0.78, { duration: 20000, easing: REasing.out(REasing.quad) }, (finished) => {
+          if (finished) scheduleOnRN(onCreepFinished);
+        }),
+      ),
+    );
 
     return () => {
       isCancelled = true;
-      if (initialAnim) initialAnim.stop();
+      cancelAnimation(progress);
       clearTimeout(safetyTimer);
-      progressAnim.removeListener(listenerId);
       stopScanningSound();
     };
   }, []);
@@ -585,18 +609,7 @@ export default function AnalyzingScreen() {
               />
 
               {/* Animated filling circular progress bar */}
-              <AnimatedCircle
-                cx="120"
-                cy="120"
-                r="98"
-                stroke="url(#arcGrad)"
-                strokeWidth="8"
-                strokeLinecap="round"
-                fill="none"
-                strokeDasharray={`${CIRCUMFERENCE} ${CIRCUMFERENCE}`}
-                strokeDashoffset={strokeDashoffset}
-                transform="rotate(-90 120 120)"
-              />
+              <ProgressArc progress={progress} />
 
               {/* Orbiting accent dots */}
               <Circle cx="85" cy="40" r="4" fill="#38BDF8" opacity={0.8} />

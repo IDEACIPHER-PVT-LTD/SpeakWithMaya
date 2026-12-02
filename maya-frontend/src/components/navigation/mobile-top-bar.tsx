@@ -62,6 +62,9 @@ export interface MobileTopBarProps {
   /** Override progress (0 - 1). Defaults to live stats.progress. */
   progress?: number;
 
+  /** Show skeleton placeholder while stats load. */
+  loading?: boolean;
+
   /** Override isPro badge. Defaults to live stats.isPro. */
   isPro?: boolean;
 
@@ -228,6 +231,7 @@ export function MobileTopBar({
   xpLabel,
   xpGain,
   progress,
+  loading,
   isPro,
   isTrialing,
   planTier,
@@ -354,6 +358,7 @@ export function MobileTopBar({
           levelLabel={resolvedLevelLabel}
           xpLabel={resolvedXpLabel}
           xpGain={xpGain}
+          loading={loading ?? (stats.isStatsLoading && !levelLabel && !xpLabel)}
           progress={resolvedProgress}
           isPro={resolvedIsPro}
           isTrialing={resolvedIsTrialing}

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Platform, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Polygon, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Polygon, RadialGradient, Rect as SvgRect, Stop } from 'react-native-svg';
 import { Image as ExpoImage } from 'expo-image';
 
 // Google Noto animated emoji (animated WebP; expo-image plays it on web, Android and iOS)
@@ -446,6 +446,53 @@ const DOCK_SIZE = 30;
  * Fire milestones then: the edges, card and title fade, the fire alone shrinks and flies to
  * Maya's avatar (`targetRef`), stays there with the streak count for a few seconds, and fades.
  */
+/**
+ * Native glow. Android has no coloured blur shadow (shadowColor/shadowRadius are iOS-only and
+ * elevation draws a grey drop shadow), so on phones the edges looked like flat bars. A gradient
+ * from the colour at the screen edge to transparent reads as a glow on both iOS and Android.
+ */
+const EDGE_GLOW = 46;
+
+function EdgeGlow({ side, color }: { side: 'left' | 'right' | 'top' | 'bottom'; color: string }) {
+  const id = `edge-${side}-${color.replace(/[^0-9a-z]/gi, '')}`;
+  const vertical = side === 'top' || side === 'bottom';
+  // Gradient runs from the screen edge (strong) inwards (transparent)
+  const from = side === 'left' ? { x1: '0', y1: '0', x2: '1', y2: '0' }
+    : side === 'right' ? { x1: '1', y1: '0', x2: '0', y2: '0' }
+    : side === 'top' ? { x1: '0', y1: '0', x2: '0', y2: '1' }
+    : { x1: '0', y1: '1', x2: '0', y2: '0' };
+  return (
+    <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox={vertical ? '0 0 10 100' : '0 0 100 10'}>
+      <Defs>
+        <SvgLinearGradient id={id} {...from}>
+          <Stop offset="0" stopColor={color} stopOpacity={0.95} />
+          <Stop offset="0.18" stopColor={color} stopOpacity={0.7} />
+          <Stop offset="0.55" stopColor={color} stopOpacity={0.22} />
+          <Stop offset="1" stopColor={color} stopOpacity={0} />
+        </SvgLinearGradient>
+      </Defs>
+      <SvgRect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+    </Svg>
+  );
+}
+
+/** Soft round glow behind the milestone emoji (web uses a CSS blur instead). */
+function CenterGlow({ color }: { color: string }) {
+  const id = `center-glow-${color.replace(/[^0-9a-z]/gi, '')}`;
+  return (
+    <Svg width={260} height={260} style={styles.centerGlowNative} pointerEvents="none">
+      <Defs>
+        <RadialGradient id={id} cx="50%" cy="50%" r="50%">
+          <Stop offset="0" stopColor={color} stopOpacity={0.55} />
+          <Stop offset="0.45" stopColor={color} stopOpacity={0.25} />
+          <Stop offset="1" stopColor={color} stopOpacity={0} />
+        </RadialGradient>
+      </Defs>
+      <Circle cx={130} cy={130} r={130} fill={`url(#${id})`} />
+    </Svg>
+  );
+}
+
 export function MilestoneOverlay({
   milestone,
   targetRef,
@@ -489,10 +536,11 @@ export function MilestoneOverlay({
           toValue: 1,
           duration: reduceMotion ? 0 : MILESTONE_FILL_MS,
           easing: Easing.in(Easing.quad),
-          useNativeDriver: false, // animates height
+          // Native: scaleY on the UI thread (was a JS-driven height, which stuttered during calls)
+          useNativeDriver: useNative,
         }),
         // Phase 2: the card bursts in
-        Animated.spring(scale, { toValue: 1, tension: 140, friction: 6, useNativeDriver: false }),
+        Animated.spring(scale, { toValue: 1, tension: 140, friction: 6, useNativeDriver: useNative }),
       ]).start();
 
       if (docksToAvatar(milestone)) {
@@ -503,10 +551,10 @@ export function MilestoneOverlay({
             measure(fireRef.current),
             measure(targetRef?.current),
           ]);
-          Animated.timing(chrome, { toValue: 0, duration: 300, useNativeDriver: false }).start();
+          Animated.timing(chrome, { toValue: 0, duration: 300, useNativeDriver: useNative }).start();
           if (!root || !fire || !target) {
             // Avatar not measurable (e.g. off screen): just fade out in place
-            Animated.timing(flyScale, { toValue: 0.4, duration: FIRE_FLY_MS, useNativeDriver: false }).start();
+            Animated.timing(flyScale, { toValue: 0.4, duration: FIRE_FLY_MS, useNativeDriver: useNative }).start();
             return;
           }
           const k = DOCK_SIZE / fire.width;
@@ -518,17 +566,17 @@ export function MilestoneOverlay({
           setDockPos({ left: tx - root.x + DOCK_SIZE - 4, top: ty - root.y + DOCK_SIZE * 0.55 });
           Animated.sequence([
             Animated.parallel([
-              Animated.timing(flyX, { toValue: dx, duration: FIRE_FLY_MS, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }),
-              Animated.timing(flyY, { toValue: dy, duration: FIRE_FLY_MS, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }),
-              Animated.timing(flyScale, { toValue: k, duration: FIRE_FLY_MS, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }),
+              Animated.timing(flyX, { toValue: dx, duration: FIRE_FLY_MS, easing: Easing.inOut(Easing.cubic), useNativeDriver: useNative }),
+              Animated.timing(flyY, { toValue: dy, duration: FIRE_FLY_MS, easing: Easing.inOut(Easing.cubic), useNativeDriver: useNative }),
+              Animated.timing(flyScale, { toValue: k, duration: FIRE_FLY_MS, easing: Easing.inOut(Easing.cubic), useNativeDriver: useNative }),
             ]),
             // Little landing bounce + the count appears
             Animated.parallel([
               Animated.sequence([
-                Animated.timing(flyScale, { toValue: k * 1.25, duration: 140, useNativeDriver: false }),
-                Animated.spring(flyScale, { toValue: k, tension: 180, friction: 6, useNativeDriver: false }),
+                Animated.timing(flyScale, { toValue: k * 1.25, duration: 140, useNativeDriver: useNative }),
+                Animated.spring(flyScale, { toValue: k, tension: 180, friction: 6, useNativeDriver: useNative }),
               ]),
-              Animated.spring(dock, { toValue: 1, tension: 160, friction: 7, useNativeDriver: false }),
+              Animated.spring(dock, { toValue: 1, tension: 160, friction: 7, useNativeDriver: useNative }),
             ]),
           ]).start();
         }, reduceMotion ? 900 : MILESTONE_MS + (isLevelMilestone(milestone) ? 500 : 0));
@@ -552,20 +600,46 @@ export function MilestoneOverlay({
   const isFire = isFireMilestone(shown);
   const isLevel = isLevelMilestone(shown);
   const docks = isFire || isLevel;
+  const edgeColor = isLevel ? '#3B82F6' : '#F97316';
 
   return (
     <Animated.View ref={rootRef} pointerEvents="none" style={[styles.milestoneLayer, { opacity: layer }]}>
       {/* Fiery edges: bottom lights first, sides climb, top lights when full */}
       <Animated.View style={[StyleSheet.absoluteFill, { opacity: chrome }]}>
-        <Animated.View style={[styles.flameEdge, isLevel && styles.levelEdge, styles.flameBottom, { opacity: bottomOpacity }]} />
-        <Animated.View style={[styles.flameEdge, isLevel && styles.levelEdge, styles.flameLeft, { height: sideHeight }]} />
-        <Animated.View style={[styles.flameEdge, isLevel && styles.levelEdge, styles.flameRight, { height: sideHeight }]} />
-        <Animated.View style={[styles.flameEdge, isLevel && styles.levelEdge, styles.flameTop, { opacity: topOpacity }]} />
+        {useNative ? (
+          <>
+            <Animated.View style={[styles.glowBottom, { opacity: bottomOpacity }]}>
+              <EdgeGlow side="bottom" color={edgeColor} />
+            </Animated.View>
+            <Animated.View style={[styles.glowLeft, { transform: [{ scaleY: fill }] }]}>
+              <EdgeGlow side="left" color={edgeColor} />
+            </Animated.View>
+            <Animated.View style={[styles.glowRight, { transform: [{ scaleY: fill }] }]}>
+              <EdgeGlow side="right" color={edgeColor} />
+            </Animated.View>
+            <Animated.View style={[styles.glowTop, { opacity: topOpacity }]}>
+              <EdgeGlow side="top" color={edgeColor} />
+            </Animated.View>
+          </>
+        ) : (
+          <>
+            <Animated.View style={[styles.flameEdge, isLevel && styles.levelEdge, styles.flameBottom, { opacity: bottomOpacity }]} />
+            <Animated.View style={[styles.flameEdge, isLevel && styles.levelEdge, styles.flameLeft, { height: sideHeight }]} />
+            <Animated.View style={[styles.flameEdge, isLevel && styles.levelEdge, styles.flameRight, { height: sideHeight }]} />
+            <Animated.View style={[styles.flameEdge, isLevel && styles.levelEdge, styles.flameTop, { opacity: topOpacity }]} />
+          </>
+        )}
       </Animated.View>
 
       <Animated.View style={[styles.milestoneCardWrap, { opacity: scale, transform: [{ scale }] }]}>
         {/* Card background + title fade separately so the fire can leave on its own */}
-        <Animated.View style={[styles.milestoneGlow, isLevel ? styles.milestoneGlowLevel : styles.milestoneGlowFire, { opacity: chrome }]} />
+        {useNative ? (
+          <Animated.View style={[styles.milestoneGlowNativeWrap, { opacity: chrome }]} pointerEvents="none">
+            <CenterGlow color={edgeColor} />
+          </Animated.View>
+        ) : (
+          <Animated.View style={[styles.milestoneGlow, isLevel ? styles.milestoneGlowLevel : styles.milestoneGlowFire, { opacity: chrome }]} />
+        )}
         {docks ? (
           <Animated.View
             ref={fireRef}
@@ -616,14 +690,16 @@ function LevelUpHexagon({ from, to, reduceMotion }: { from: number; to: number; 
   const spinIn = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current; // entrance twist
   const coin = useRef(new Animated.Value(0)).current; // 0 -> 1: coin flip (number swaps edge-on)
   const sway = useRef(new Animated.Value(0)).current; // gentle idle sway
+  // Transforms/opacity run on the UI thread on native; only the SVG ring stays JS-driven
+  const useNative = Platform.OS !== 'web';
 
   useEffect(() => {
     if (!reduceMotion) {
-      Animated.spring(spinIn, { toValue: 1, tension: 60, friction: 7, useNativeDriver: false }).start();
+      Animated.spring(spinIn, { toValue: 1, tension: 60, friction: 7, useNativeDriver: useNative }).start();
       const loop = Animated.loop(
         Animated.sequence([
-          Animated.timing(sway, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: false }),
-          Animated.timing(sway, { toValue: -1, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: false }),
+          Animated.timing(sway, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: useNative }),
+          Animated.timing(sway, { toValue: -1, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: useNative }),
         ]),
       );
       loop.start();
@@ -638,17 +714,17 @@ function LevelUpHexagon({ from, to, reduceMotion }: { from: number; to: number; 
         toValue: 1,
         duration: reduceMotion ? 0 : LEVEL_FLIP_DELAY_MS,
         easing: Easing.inOut(Easing.cubic),
-        useNativeDriver: false,
+        useNativeDriver: false, // SVG strokeDashoffset: not supported by the native driver
       }),
       Animated.parallel([
-        Animated.spring(flip, { toValue: 1, tension: 120, friction: 7, useNativeDriver: false }),
+        Animated.spring(flip, { toValue: 1, tension: 120, friction: 7, useNativeDriver: useNative }),
         Animated.timing(coin, {
           toValue: 1,
           duration: reduceMotion ? 0 : 620,
           easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: false,
+          useNativeDriver: useNative,
         }),
-        Animated.timing(burst, { toValue: 1, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+        Animated.timing(burst, { toValue: 1, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: useNative }),
       ]),
     ]).start();
   }, [ring, flip, burst, coin, reduceMotion]);
@@ -870,6 +946,13 @@ const styles = StyleSheet.create({
   levelNumberNext: { position: 'absolute' },
   dockBadgeLevel: { backgroundColor: '#2563EB' },
   flameBottom: { left: 0, right: 0, bottom: 0, height: 12 },
+  glowBottom: { position: 'absolute', left: 0, right: 0, bottom: 0, height: EDGE_GLOW },
+  glowTop: { position: 'absolute', left: 0, right: 0, top: 0, height: EDGE_GLOW },
+  // Sides grow from the bottom: scaleY around the bottom edge
+  glowLeft: { position: 'absolute', left: 0, top: 0, bottom: 0, width: EDGE_GLOW, transformOrigin: 'bottom' },
+  glowRight: { position: 'absolute', right: 0, top: 0, bottom: 0, width: EDGE_GLOW, transformOrigin: 'bottom' },
+  milestoneGlowNativeWrap: { position: 'absolute', alignSelf: 'center', top: -50, width: 260, height: 260 },
+  centerGlowNative: { position: 'absolute', top: 0, left: 0 },
   flameLeft: { left: 0, bottom: 0, width: 12 },
   flameRight: { right: 0, bottom: 0, width: 12 },
   flameTop: { left: 0, right: 0, top: 0, height: 12 },

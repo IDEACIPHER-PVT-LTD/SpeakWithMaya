@@ -13,6 +13,8 @@
 
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
 import { splitSpeechSentences, pauseAfterSentenceMs } from '@/utils/speech-sentences';
+import { writeCacheAudioFileBase64 } from '@/utils/cache-audio-file';
+import { playVoiceClip, preferredVoiceFormat, type VoiceClipHandle } from '@/utils/maya-voice-clip';
 
 type SpeakOptions = {
   rate?: number;
@@ -22,7 +24,7 @@ type SpeakOptions = {
   onError?: (err: any) => void;
 };
 
-let activeAudioElement: HTMLAudioElement | null = null;
+let activeClip: VoiceClipHandle | null = null;
 let activeOnEndCallback: (() => void) | null = null;
 let activePauseTimer: ReturnType<typeof setTimeout> | null = null;
 let currentSpeechRequestId = 0;
@@ -36,24 +38,6 @@ export function warmUpSpeechVoices(): void {}
 
 export function getBestCallirrhoeVoice(): null {
   return null;
-}
-
-let cachedFormat: 'webm' | 'wav' | null = null;
-
-/** WebM/Opus when this browser can play it, else WAV. */
-function preferredAudioFormat(): 'webm' | 'wav' {
-  if (cachedFormat) return cachedFormat;
-  let format: 'webm' | 'wav' = 'wav';
-  try {
-    if (typeof document !== 'undefined') {
-      const probe = document.createElement('audio');
-      if (probe.canPlayType?.('audio/webm; codecs="opus"')) format = 'webm';
-    }
-  } catch {
-    /* keep WAV */
-  }
-  cachedFormat = format;
-  return format;
 }
 
 /**
@@ -71,20 +55,19 @@ function fetchMayaVoiceUrl(text: string): Promise<string> {
     const res = await fetch(`${getBackendBaseUrl()}/v1/sessions/tts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice: 'Amy', format: preferredAudioFormat() }),
+      body: JSON.stringify({ text, voice: 'Amy', format: preferredVoiceFormat() }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (!data?.audioBase64) throw new Error('Empty audioBase64 from backend');
 
-    const byteCharacters = atob(data.audioBase64);
-    const byteArray = new Uint8Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) {
-      byteArray[i] = byteCharacters.charCodeAt(i);
-    }
-    const blobUrl = URL.createObjectURL(new Blob([byteArray], { type: data.mimeType || 'audio/wav' }));
-    audioBlobCache.set(text, blobUrl);
-    return blobUrl;
+    // blob: URL on web; file in the app cache on Android/iOS (RN cannot build Blobs from bytes),
+    // decoded natively there so no per-byte loop runs on the JS thread
+    const extension = String(data.mimeType || '').includes('webm') ? 'webm' : 'wav';
+    const clipUrl = writeCacheAudioFileBase64(data.audioBase64, 'tts', extension);
+    if (!clipUrl) throw new Error('Could not store voice clip');
+    audioBlobCache.set(text, clipUrl);
+    return clipUrl;
   })().finally(() => {
     inFlightVoice.delete(text);
   });
@@ -94,49 +77,35 @@ function fetchMayaVoiceUrl(text: string): Promise<string> {
 }
 
 function detachActiveAudio() {
-  if (!activeAudioElement) return;
-  try {
-    activeAudioElement.onplay = null;
-    activeAudioElement.onended = null;
-    activeAudioElement.onerror = null;
-    activeAudioElement.pause();
-    activeAudioElement.currentTime = 0;
-  } catch {}
-  activeAudioElement = null;
+  if (!activeClip) return;
+  const clip = activeClip;
+  activeClip = null;
+  clip.stop();
 }
 
 /** Plays one clip; resolves when it ends, rejects on a playback error. */
-function playClip(blobUrl: string, requestId: number, rate: number | undefined, onPlay?: () => void): Promise<void> {
+function playClip(clipUrl: string, requestId: number, rate: number | undefined, onPlay?: () => void): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     if (requestId !== currentSpeechRequestId) return resolve();
     detachActiveAudio();
-    const audio = new Audio(blobUrl);
-    activeAudioElement = audio;
-    if (rate && rate > 0) audio.playbackRate = rate;
-    audio.onplay = () => {
-      if (requestId !== currentSpeechRequestId) {
-        try {
-          audio.pause();
-        } catch {}
-        return resolve();
-      }
-      onPlay?.();
-    };
-    audio.onended = () => {
-      if (activeAudioElement === audio) activeAudioElement = null;
-      resolve();
-    };
-    audio.onerror = (e) => {
-      if (activeAudioElement === audio) activeAudioElement = null;
-      reject(e);
-    };
-    const p = audio.play();
-    if (p !== undefined) {
-      p.catch((err) => {
-        if (activeAudioElement === audio) activeAudioElement = null;
+    const clip: VoiceClipHandle = playVoiceClip(clipUrl, rate, {
+      onPlay: () => {
+        if (requestId !== currentSpeechRequestId) {
+          clip.stop();
+          return resolve();
+        }
+        onPlay?.();
+      },
+      onEnd: () => {
+        if (activeClip === clip) activeClip = null;
+        resolve();
+      },
+      onError: (err) => {
+        if (activeClip === clip) activeClip = null;
         reject(err);
-      });
-    }
+      },
+    });
+    activeClip = clip;
   });
 }
 

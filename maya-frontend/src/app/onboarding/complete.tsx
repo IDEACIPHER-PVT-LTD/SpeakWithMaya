@@ -23,6 +23,7 @@ import { stopMayaVoiceFallback } from '@/utils/maya-voice-fallback';
 import { playUnderstoodTapSound, playFinishReviewFanfare, playGoodJobSound } from '@/services/sound/sound-service';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { authService } from '@/services/auth/auth-service';
+import { primeAudioFromGesture } from '@/services/audio/web-audio-session';
 
 const GLOW_PARTICLES = [
   { id: 1, left: '12%', top: '65%', size: 4, delay: '0s', duration: '2.5s' },
@@ -431,7 +432,9 @@ export default function SessionCompleteScreen() {
         },
       });
     } else {
-      // Re-attempt level cleanly through /call
+      // Re-attempt level cleanly through /call. Start audio inside this tap so iPhone Safari
+      // does not keep Maya's voice muted after the connect wait.
+      primeAudioFromGesture();
       if (report?.callParams) {
         router.replace({
           pathname: '/call' as any,

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Platform } from 'react-native';
 import { OnboardingStore } from './onboarding-store';
+import { AppStorage } from '@/services/storage/storage-adapter';
 
 export interface ActiveConversationState {
   userId?: string;          // Scoped owner ID
@@ -181,13 +182,59 @@ function loadInitialState(): ActiveConversationState | null {
   return null;
 }
 
+function parseStoredConversation(raw: string | null): ActiveConversationState | null {
+  if (!raw) return null;
+  try {
+    const currentUserId = getCurrentUserId();
+    const parsed = JSON.parse(raw);
+    if (currentUserId && parsed.userId && parsed.userId !== currentUserId) {
+      return null;
+    }
+    if (
+      isRoadmapOrIntroTopic(
+        parsed.topic,
+        parsed.scenarioTitle,
+        parsed.scenarioId,
+        parsed.roadmapLevelId,
+        parsed.summary,
+      )
+    ) {
+      return null;
+    }
+    if (parsed.summary && !isValidConversationSummary(parsed.summary)) {
+      parsed.summary = undefined;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function hydrateNativeStorage() {
+  if (Platform.OS === 'web') return;
+  const currentUserId = getCurrentUserId();
+  const userKey = currentUserId ? `${STORAGE_KEY}_${currentUserId}` : STORAGE_KEY;
+  AppStorage.getItem(userKey)
+    .then((raw) => raw ?? (currentUserId ? AppStorage.getItem(STORAGE_KEY) : null))
+    .then((raw) => {
+      if (memoryState !== null) return;
+      const parsed = parseStoredConversation(raw);
+      if (parsed) {
+        memoryState = parsed;
+        notify();
+      }
+    })
+    .catch(() => {});
+}
+hydrateNativeStorage();
+
 function persistState(state: ActiveConversationState | null) {
   memoryState = state;
   notify();
+  const currentUserId = state?.userId || getCurrentUserId();
+  const userKey = currentUserId ? `${STORAGE_KEY}_${currentUserId}` : STORAGE_KEY;
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
     try {
-      const currentUserId = state?.userId || getCurrentUserId();
-      const userKey = currentUserId ? `${STORAGE_KEY}_${currentUserId}` : STORAGE_KEY;
       if (state) {
         window.localStorage.setItem(userKey, JSON.stringify(state));
       } else {
@@ -195,6 +242,13 @@ function persistState(state: ActiveConversationState | null) {
         window.localStorage.removeItem(STORAGE_KEY);
       }
     } catch {}
+  } else {
+    if (state) {
+      void AppStorage.setItem(userKey, JSON.stringify(state)).catch(() => {});
+    } else {
+      void AppStorage.removeItem(userKey).catch(() => {});
+      void AppStorage.removeItem(STORAGE_KEY).catch(() => {});
+    }
   }
 }
 

@@ -24,6 +24,8 @@
  * for fine tuning in the meantime).
  */
 
+import { AUDIO_DEBUG } from './audio-debug';
+
 export interface SpeechSyncSource {
   /** Number of words of the current reply that should be visible right now. */
   getRevealedCount(nowMs?: number): number;
@@ -86,7 +88,21 @@ export class SpeechSyncTimeline implements SpeechSyncSource {
   private frozenCount: number | null = null;
   private lastCount = 0;
 
+  // ---- real playback position (optional) ----
+  /** Returns seconds of handed-over audio not yet heard, or null if unknown. */
+  private pendingSource: (() => number | null | undefined) | null = null;
+  private lastSourcePlayhead = 0;
+  private drainedSinceMs: number | null = null;
+
   /* ----------------------------- configuration ---------------------------- */
+
+  /**
+   * Use the player's real position instead of the modelled clock. `fn` returns how many seconds
+   * of the audio passed to onAudio() have not been heard yet (queued + still playing).
+   */
+  setPlaybackSource(fn: (() => number | null | undefined) | null) {
+    this.pendingSource = fn;
+  }
 
   setLatencyMs(ms: number) {
     this.latencyMs = Math.max(0, ms);
@@ -119,6 +135,7 @@ export class SpeechSyncTimeline implements SpeechSyncSource {
     }
     this.scheduledEndMs = start + durationSec * 1000;
     this.queuedSec += durationSec;
+    this.drainedSinceMs = null;
     this.prune(nowMs);
   }
 
@@ -192,6 +209,8 @@ export class SpeechSyncTimeline implements SpeechSyncSource {
     this.totalWeight = 0;
     this.frozenCount = null;
     this.lastCount = 0;
+    this.lastSourcePlayhead = 0;
+    this.drainedSinceMs = null;
     this.turnSeq += 1;
   }
 
@@ -207,7 +226,7 @@ export class SpeechSyncTimeline implements SpeechSyncSource {
 
   isBusy(nowMs: number = Date.now()) {
     if (this.frozenCount !== null) return false;
-    return this.lastCount < this.cumBefore.length || nowMs - this.latencyMs < this.scheduledEndMs;
+    return this.lastCount < this.cumBefore.length || this.audioDoneAt(nowMs) === null;
   }
 
   getRevealedCount(nowMs: number = Date.now()): number {
@@ -217,13 +236,15 @@ export class SpeechSyncTimeline implements SpeechSyncSource {
 
     const audioSec = (this.finalized ? this.turnEndSec : this.queuedSec) - this.turnBaseSec;
     let count: number;
+    let usedRate: number | null = null;
 
     if (audioSec <= 0.02) {
       // Transcript with no audio at all (yet): gentle fixed pacing
       count = Math.floor((nowMs - this.turnStartWallMs) / (FALLBACK_SEC_PER_WORD * 1000)) + 1;
     } else {
-      const quietMs = nowMs - (this.scheduledEndMs + this.latencyMs);
-      if ((this.finalized && quietMs >= 0) || (!this.finalized && quietMs >= QUIET_REVEAL_ALL_MS)) {
+      const doneAt = this.audioDoneAt(nowMs);
+      const quietMs = doneAt === null ? -1 : nowMs - doneAt;
+      if ((this.finalized && doneAt !== null) || (!this.finalized && quietMs >= QUIET_REVEAL_ALL_MS)) {
         count = total; // everything has been spoken
       } else {
         const rel = this.getPlayheadSec(nowMs) - this.turnBaseSec + this.leadMs / 1000;
@@ -231,10 +252,12 @@ export class SpeechSyncTimeline implements SpeechSyncSource {
         let n = this.lastCount;
         while (n < total && this.cumBefore[n] * rate <= rel) n += 1;
         count = n;
+        usedRate = rate;
       }
     }
 
     count = Math.min(total, Math.max(count, this.lastCount)); // never go backwards
+    if (count < total || this.lastCount < total) this.debugLog(nowMs, count, total, usedRate);
     this.lastCount = count;
     return count;
   }
@@ -252,8 +275,63 @@ export class SpeechSyncTimeline implements SpeechSyncSource {
     return clamp(DEFAULT_RATE + confidence * (measured - DEFAULT_RATE), MIN_RATE, MAX_RATE);
   }
 
+  private sourcePending(): number | null {
+    if (!this.pendingSource) return null;
+    try {
+      const v = this.pendingSource();
+      return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Wall time when everything handed to the player finished playing, or null while still playing. */
+  private audioDoneAt(nowMs: number): number | null {
+    const pending = this.sourcePending();
+    if (pending !== null) {
+      if (pending > 0.001) {
+        this.drainedSinceMs = null;
+        return null;
+      }
+      if (this.drainedSinceMs === null) this.drainedSinceMs = nowMs;
+      return this.drainedSinceMs;
+    }
+    const end = this.scheduledEndMs + this.latencyMs;
+    return nowMs >= end ? end : null;
+  }
+
   /** Seconds of audio that have actually been played, on the global axis. */
   private getPlayheadSec(nowMs: number): number {
+    const pending = this.sourcePending();
+    if (pending !== null) {
+      // Real position from the player; never moves backwards on status jitter
+      const p = clamp(this.queuedSec - pending, this.lastSourcePlayhead, this.queuedSec);
+      this.lastSourcePlayhead = p;
+      return p;
+    }
+    return this.getModelPlayheadSec(nowMs);
+  }
+
+  /** Dev log (throttled): real vs modelled position and words shown, to check caption sync. */
+  private lastDebugLogMs = 0;
+  private debugLog(nowMs: number, count: number, total: number, rate: number | null) {
+    if (!AUDIO_DEBUG) return;
+    if (nowMs - this.lastDebugLogMs < 500) return;
+    this.lastDebugLogMs = nowMs;
+    const pending = this.sourcePending();
+    const model = this.getModelPlayheadSec(nowMs) - this.turnBaseSec;
+    const real = pending !== null ? this.queuedSec - pending - this.turnBaseSec : null;
+    console.log(
+      `[CaptionSync] turn#${this.turnSeq} t+${((nowMs - this.turnStartWallMs) / 1000).toFixed(2)}s ` +
+        `heard=${real !== null ? real.toFixed(2) + 's' : 'n/a'} model=${model.toFixed(2)}s ` +
+        (real !== null ? `drift=${Math.round((model - real) * 1000)}ms ` : '') +
+        `queued=${(this.queuedSec - this.turnBaseSec).toFixed(2)}s words=${count}/${total} ` +
+        `rate=${rate !== null ? rate.toFixed(3) : '-'}${this.finalized ? ' final' : ''}`,
+    );
+  }
+
+  /** Modelled position: chunks assumed to play back-to-back from when they were handed over. */
+  private getModelPlayheadSec(nowMs: number): number {
     const segs = this.segments;
     if (segs.length === 0) return this.queuedSec;
     const t = nowMs - this.latencyMs;

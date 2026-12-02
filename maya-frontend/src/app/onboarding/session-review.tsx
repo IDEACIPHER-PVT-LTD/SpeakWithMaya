@@ -7,6 +7,7 @@ import {
   TextInput,
   ScrollView,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Animated,
 } from 'react-native';
@@ -107,16 +108,16 @@ export default function SessionReviewScreen() {
   const canSubmit = rating > 0 && !isSubmitting;
 
   const navigateOut = () => {
+    Keyboard.dismiss();
     if (params.isIntro === 'true') {
       router.replace('/onboarding/building-plan' as any);
       return;
     }
     const isGeneral = params.isGeneral === 'true' || !params.roadmapLevelId;
-    if (isGeneral) {
-      router.replace('/(tabs)/dashboard');
-    } else {
-      router.replace('/(tabs)/roadmap');
+    if (router.canDismiss()) {
+      router.dismissAll();
     }
+    router.navigate(isGeneral ? '/(tabs)/dashboard' : '/(tabs)/roadmap');
   };
 
   const handleBack = () => {

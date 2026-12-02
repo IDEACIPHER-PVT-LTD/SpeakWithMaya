@@ -99,7 +99,7 @@ function formatBillingDate(dateStr: string | null | undefined, fallback: string 
   return `${day} ${month} ${year}`;
 }
 
-export default function AccountScreen() {
+function AccountScreen() {
   const store = useOnboardingStore();
   const stats = useUserStats();
   const displayName = stats.displayName;
@@ -790,6 +790,7 @@ export default function AccountScreen() {
                     avatarUrl={currentAvatarUrl}
                     memberSince={stats.memberSinceText}
                     isPro={isPro}
+                    planTier={currentPlanTier}
                     isTrialing={stats.isTrialing}
                     resetsInText={resetsInText}
                     isLocked={stats.isSubscriptionLocked || stats.isTelcoUnsubscribed}
@@ -833,6 +834,7 @@ export default function AccountScreen() {
                   avatarUrl={currentAvatarUrl}
                   memberSince={stats.memberSinceText}
                   isPro={isPro}
+                  planTier={currentPlanTier}
                   isTrialing={stats.isTrialing}
                   resetsInText={resetsInText}
                   isLocked={stats.isSubscriptionLocked || stats.isTelcoUnsubscribed}
@@ -1521,6 +1523,22 @@ export default function AccountScreen() {
   );
 }
 
+const PLAN_NAMES: Record<string, string> = {
+  starter: 'Starter Plan',
+  basic: 'Basic Plan',
+  pro: 'Pro Plan',
+  premium: 'Premium Plan',
+};
+
+/**
+ * The learner's own plan name. Both cards used to show every paid tier as "Pro Plan", so a
+ * Basic subscriber saw "Pro Plan" (and "Upgrade to Pro") while the header said BASIC.
+ * Falls back to Pro / Starter only when the tier is missing.
+ */
+function planNameFor(planTier: string | null | undefined, isPaid: boolean): string {
+  return PLAN_NAMES[(planTier || '').toLowerCase()] || (isPaid ? 'Pro Plan' : 'Starter Plan');
+}
+
 /**
  * 1. Profile Information Card
  */
@@ -1530,6 +1548,7 @@ function ProfileCard({
   avatarUrl,
   memberSince = '',
   isPro,
+  planTier,
   isTrialing = false,
   resetsInText = '',
   isLocked = false,
@@ -1544,6 +1563,7 @@ function ProfileCard({
   avatarUrl?: string | null;
   memberSince?: string;
   isPro: boolean;
+  planTier?: string | null;
   isTrialing?: boolean;
   resetsInText?: string;
   isLocked?: boolean;
@@ -1646,13 +1666,8 @@ function ProfileCard({
                   ]}
                 >
                   <Text style={[styles.proPlanPillText, isLocked && styles.inactivePlanPillText]}>
-                    {isPro
-                      ? isLocked
-                        ? 'Pro Plan · Inactive'
-                        : 'Pro Plan'
-                      : isLocked
-                      ? 'Starter Plan · Inactive'
-                      : 'Starter Plan'}
+                    {isPro ? planNameFor(planTier, true) : 'Starter Plan'}
+                    {isLocked ? ' · Inactive' : ''}
                   </Text>
                 </Pressable>
 
@@ -1897,12 +1912,21 @@ function CurrentPlanCard({
   onReactivate?: () => void;
 }) {
   const { isPhone } = useBreakpoint();
+  // Any paid tier (drives the billing rows below); the name shown is the learner's own tier.
   const isPro = planTier === 'pro' || planTier === 'premium' || planTier === 'basic';
   const planDisplayName = isTrialing
     ? '3-Day Pro Pass (Trial)'
     : isPro
-    ? 'Pro Plan'
+    ? planNameFor(planTier, true)
     : 'Starter Plan';
+  // Same rule as the sidebar: Starter and Basic upgrade to Pro, Pro upgrades to Premium,
+  // and Premium (the top plan) gets no upgrade button.
+  const upgradeLabel = isTrialing
+    ? 'Upgrade to 3 Months Pro (20% OFF)'
+    : planTier === 'pro'
+    ? 'Upgrade to Premium'
+    : 'Upgrade to Pro';
+  const showUpgradeButton = isTrialing || planTier !== 'premium';
   const cycleLabel = isPro
     ? billingCycle === 'quarterly'
       ? '3 Months'
@@ -2181,19 +2205,21 @@ function CurrentPlanCard({
               </Pressable>
             )}
 
-            <Pressable
-              onPress={onUpgrade}
-              style={({ pressed }) => [
-                styles.planUpgradeBtn,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <CrownNavIcon color="#FFFFFF" size={19} />
-              <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>
-                {isTrialing ? 'Upgrade to 3 Months Pro (20% OFF)' : 'Upgrade to Pro'}
-              </Text>
-              <Feather name="chevron-right" size={18} color="#FFFFFF" style={{ marginLeft: 8 }} />
-            </Pressable>
+            {showUpgradeButton && (
+              <Pressable
+                onPress={onUpgrade}
+                style={({ pressed }) => [
+                  styles.planUpgradeBtn,
+                  pressed && styles.buttonPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={upgradeLabel}
+              >
+                <CrownNavIcon color="#FFFFFF" size={19} />
+                <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>{upgradeLabel}</Text>
+                <Feather name="chevron-right" size={18} color="#FFFFFF" style={{ marginLeft: 8 }} />
+              </Pressable>
+            )}
           </>
         )}
       </View>
@@ -3534,3 +3560,5 @@ const styles = StyleSheet.create({
     ...fontStyle('inter', 'medium'),
   },
 });
+
+export default React.memo(AccountScreen);

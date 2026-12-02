@@ -180,7 +180,10 @@ export async function fetchResumeCandidates(): Promise<any[]> {
  * History list without transcripts/corrections (details_loaded: false on each record).
  * Falls back to the full list if the backend does not support ?view=list yet.
  */
-export async function fetchPracticeSessionList(): Promise<SessionHistoryRecord[]> {
+export async function fetchPracticeSessionList(options?: {
+  limit?: number;
+  offset?: number;
+}): Promise<SessionHistoryRecord[]> {
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
     return [];
   }
@@ -189,7 +192,10 @@ export async function fetchPracticeSessionList(): Promise<SessionHistoryRecord[]
   }
   try {
     const headers = await getAuthHeaders();
-    const res = await fetch(`${getBackendBaseUrl()}/v1/sessions?view=list`, { method: 'GET', headers });
+    const qs = new URLSearchParams({ view: 'list' });
+    if (options?.limit && options.limit > 0) qs.set('limit', String(options.limit));
+    if (typeof options?.offset === 'number' && options.offset >= 0) qs.set('offset', String(options.offset));
+    const res = await fetch(`${getBackendBaseUrl()}/v1/sessions?${qs.toString()}`, { method: 'GET', headers });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data)) {

@@ -11,6 +11,8 @@ interface AmbientGlowProps {
   volume?: number;
   /** Optional active flag to speed up fluid wave motion when voice is detected */
   isActive?: boolean;
+  /** Follow the learner's live mic level every frame instead of `volume` (no re-renders). */
+  liveUser?: boolean;
   /** Changes once when the call comes alive (web: edge sweep; native: ignored). */
   wakeKey?: number;
 }
@@ -98,20 +100,20 @@ const lerp = (v: Animated.Value, out: (number | string)[]) =>
 /* Component                                                           */
 /* ------------------------------------------------------------------ */
 
-export function AmbientGlow({
+export const AmbientGlow = React.memo(function AmbientGlow({
   type,
   opacity,
   scale,
   volume = 0,
   isActive = false,
+  liveUser = false,
 }: AmbientGlowProps) {
   const clampedVol = Math.max(0, Math.min(1, volume));
-  const smoothedVol = useSmoothedVolume(clampedVol);
-  // Maya's glow in real calls: her live playback loudness, word by word (voice-meter).
-  // The intro guide passes a fixed demo level instead, which then wins.
-  const liveMayaVol = useSmoothedVoiceLevel(0, false, 0, type === 'blue-aura');
-  // (Native: the live meter is our own playback schedule, so it is always available.)
-  const vol = type === 'blue-aura' && clampedVol !== 0.65 ? liveMayaVol : smoothedVol;
+  const useLiveMaya = type === 'blue-aura' && isActive && clampedVol !== 0.65;
+  const useLiveUser = type === 'purple-bottom' && liveUser && isActive;
+  const smoothedVol = useSmoothedVolume(useLiveMaya || useLiveUser ? 0 : clampedVol);
+  const liveVol = useSmoothedVoiceLevel(0, false, 0, useLiveMaya, useLiveUser);
+  const vol = useLiveMaya || useLiveUser ? liveVol : smoothedVol;
   const { width: screenW } = useWindowDimensions();
 
   /* Animation clocks (speed up when voice is active, same as web) */
@@ -373,4 +375,4 @@ export function AmbientGlow({
       </Animated.View>
     </Animated.View>
   );
-}
+});

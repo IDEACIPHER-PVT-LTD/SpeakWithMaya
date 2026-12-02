@@ -1,7 +1,16 @@
+import { Platform } from 'react-native';
 import { Buffer } from 'buffer';
 import { getLogTimestamp } from '@/utils/time';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { getBackendWsUrl } from '@/utils/backend-url';
+import { traceCallback } from '@/utils/audio-debug';
+import {
+  createImaAdpcmState,
+  decodeImaAdpcm,
+  encodeImaAdpcm,
+  isImaAdpcmFrame,
+  type ImaAdpcmState,
+} from '@/services/audio/ima-adpcm';
 import type {
   ILiveTransport,
   LiveTransportCallbacks,
@@ -32,6 +41,35 @@ const REPLAY_MAX_BYTES = UPLINK_SAMPLE_RATE * 2 * 15;
 
 type ReplayItem = { kind: 'audio'; pcm: ArrayBuffer; sentGen: number } | { kind: 'end'; sentGen: number };
 
+/**
+ * opusscript's asm.js build runs `new TextDecoder("utf-16le")` when it loads. Hermes' TextDecoder
+ * only supports UTF-8 and throws "Unknown encoding: utf-16le", which killed Opus on Android/iOS.
+ * Hiding TextDecoder while the module loads makes Emscripten use its own pure-JS string fallback.
+ * The module is cached after the first construction, so this only matters once.
+ */
+function createOpusScript(sampleRate: number): any {
+  const OpusScript = require('opusscript');
+  const g = globalThis as any;
+  const hide = Platform.OS !== 'web' && typeof g.TextDecoder !== 'undefined';
+  const saved = g.TextDecoder;
+  if (hide) g.TextDecoder = undefined;
+  try {
+    return new OpusScript(sampleRate, 1, OpusScript.Application.VOIP, { wasm: false });
+  } finally {
+    if (hide) g.TextDecoder = saved;
+  }
+}
+
+// Opus runs as asm.js on the JS thread. On Hermes (no JIT) it is far too slow: measured on an
+// Android phone at 72-80ms to encode and 5.3ms to decode each 20ms frame, and loading + checking
+// the module froze the JS thread for seconds at call start. That froze captions and delayed audio
+// scheduling, so native uses raw PCM (a native Opus codec would be needed to bring it back).
+const OPUS_ENABLED = Platform.OS === 'web';
+
+// Native low-bandwidth mode instead: IMA ADPCM in binary frames (see ima-adpcm.ts). Downlink ~96 kbps
+// (was ~512 kbps base64 PCM in JSON), uplink ~64 kbps (was 256 kbps). Interim until WebRTC transport.
+const ADPCM_ENABLED = Platform.OS !== 'web';
+
 export class ServerLiveTransport implements ILiveTransport {
   private ws: WebSocket | null = null;
   private callbacks: LiveTransportCallbacks = {};
@@ -54,6 +92,9 @@ export class ServerLiveTransport implements ILiveTransport {
   /** True once the current connection's 'ready' confirmed the server can decode uplink Opus. */
   private uplinkOpus: boolean = false;
   private encodeRemainder: Int16Array = new Int16Array(0);
+  /** True once the current connection's 'ready' confirmed the server decodes uplink ADPCM. */
+  private uplinkAdpcm: boolean = false;
+  private adpcmEncState: ImaAdpcmState = createImaAdpcmState();
   /** Incremented per connect(); readyGen is the generation whose 'ready' has arrived. */
   private connectionGen: number = 0;
   private readyGen: number = -1;
@@ -73,10 +114,17 @@ export class ServerLiveTransport implements ILiveTransport {
     this.inboundAudioChunksCount = 0;
     this.clientSessionId = `client-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
+
     // Initialize Opus decoder (VOIP mode, 24kHz, mono) for low-bandwidth 3G streaming
+    if (this.opusDecoder) {
+      try {
+        this.opusDecoder.delete?.();
+      } catch {}
+      this.opusDecoder = null;
+    }
     try {
-      const OpusScript = require('opusscript');
-      this.opusDecoder = new OpusScript(24000, 1, OpusScript.Application.VOIP, { wasm: false });
+      if (!OPUS_ENABLED) throw new Error('disabled on native (asm.js too slow on Hermes)');
+      this.opusDecoder = createOpusScript(24000);
       console.log(`[${getLogTimestamp()}] 🚀 [ServerLiveTransport:${this.clientSessionId}] Opus decoder initialized (93% bandwidth compression)`);
     } catch (e: any) {
       console.warn(`[${getLogTimestamp()}] ⚠️ [ServerLiveTransport:${this.clientSessionId}] Opus decoder unavailable, using raw PCM fallback:`, e?.message);
@@ -86,6 +134,8 @@ export class ServerLiveTransport implements ILiveTransport {
     // Fresh uplink encoder per connection (the server creates a fresh decoder per socket)
     this.connectionGen++;
     this.uplinkOpus = false;
+    this.uplinkAdpcm = false;
+    this.adpcmEncState = createImaAdpcmState();
     this.encodeRemainder = new Int16Array(0);
     if (this.opusEncoder) {
       try {
@@ -93,8 +143,8 @@ export class ServerLiveTransport implements ILiveTransport {
       } catch {}
     }
     try {
-      const OpusScript = require('opusscript');
-      this.opusEncoder = new OpusScript(UPLINK_SAMPLE_RATE, 1, OpusScript.Application.VOIP, { wasm: false });
+      if (!OPUS_ENABLED) throw new Error('disabled on native (asm.js too slow on Hermes)');
+      this.opusEncoder = createOpusScript(UPLINK_SAMPLE_RATE);
       this.opusEncoder.setBitrate(UPLINK_BITRATE);
     } catch (e: any) {
       console.warn(`[${getLogTimestamp()}] ⚠️ [ServerLiveTransport:${this.clientSessionId}] Opus encoder unavailable, mic stays raw PCM:`, e?.message);
@@ -119,8 +169,8 @@ export class ServerLiveTransport implements ILiveTransport {
 
       let targetWsUrl = this.backendWsUrl;
 
-      // If backend gave an explicit wsUrl or if on web, dynamically match window location or configured backend
-      if (typeof window !== 'undefined' && window.location) {
+      // On web, dynamically match window location or configured backend; native uses getBackendWsUrl()
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         if (window.location.hostname.endsWith('speakwithmaya.com')) {
           targetWsUrl = 'wss://api.speakwithmaya.com/live-session';
@@ -150,6 +200,8 @@ export class ServerLiveTransport implements ILiveTransport {
             supportsOpus: !!this.opusDecoder,
             supportsOpusBatch: !!this.opusDecoder,
             supportsUplinkOpus: !!this.opusEncoder,
+            supportsAdpcm: ADPCM_ENABLED,
+            supportsUplinkAdpcm: ADPCM_ENABLED,
             options: config.sessionOptions || {
               languageMode: config.languageMode,
               sinhalaStyle: config.sinhalaStyle,
@@ -179,59 +231,66 @@ export class ServerLiveTransport implements ILiveTransport {
           window.addEventListener('offline', this.offlineHandler);
         }
 
-        // Active heartbeat probing every 3 seconds to measure RTT and guard against silent socket drop
+        // Active heartbeat probing every 3 seconds to measure RTT and recover dropped mobile sockets quickly
         if (this.pingInterval) clearInterval(this.pingInterval);
         this.pingInterval = setInterval(() => {
-          if (this.isOpen && this.ws?.readyState === WebSocket.OPEN) {
-            // If no pong or message received for > 9000ms (3 ping cycles), socket is dead (e.g. Wi-Fi turned off).
-            // Was 15s: on flaky mobile data that left the learner talking into a dead socket for too long.
-            const timeSinceLastPong = Date.now() - this.lastPongAt;
-            if (timeSinceLastPong > 9000) {
-              console.warn(
-                `[${getLogTimestamp()}] ⚠️ [ServerLiveTransport:${this.clientSessionId}] Heartbeat timeout (${timeSinceLastPong}ms without response) -> forcing reconnect`,
-              );
-              if (this.pingInterval) {
-                clearInterval(this.pingInterval);
-                this.pingInterval = null;
+          traceCallback('ws.ping', () => {
+            if (this.isOpen && this.ws?.readyState === WebSocket.OPEN) {
+              // Tolerance of 12s (4 ping cycles) recovers dead cellular sockets fast without false 9s jitter drops.
+              const timeSinceLastPong = Date.now() - this.lastPongAt;
+              if (timeSinceLastPong > 12000) {
+                console.warn(
+                  `[${getLogTimestamp()}] ⚠️ [ServerLiveTransport:${this.clientSessionId}] Heartbeat timeout (${timeSinceLastPong}ms without response) -> forcing reconnect`,
+                );
+                if (this.pingInterval) {
+                  clearInterval(this.pingInterval);
+                  this.pingInterval = null;
+                }
+                try {
+                  // Use valid custom close code 4008 so browser actually closes the TCP/WS connection
+                  this.ws.close(4008, 'Heartbeat timeout');
+                } catch {}
+                this.isOpen = false;
+                this.callbacks.onClose?.(1006, 'Heartbeat timeout');
+                return;
               }
-              try {
-                // Use valid custom close code 4008 so browser actually closes the TCP/WS connection
-                this.ws.close(4008, 'Heartbeat timeout');
-              } catch {}
-              this.isOpen = false;
-              this.callbacks.onClose?.(1006, 'Heartbeat timeout');
-              return;
-            }
 
-            try {
-              this.ws.send(JSON.stringify({ type: 'client_ping', ts: Date.now() }));
-            } catch {}
-          }
+              try {
+                this.ws.send(JSON.stringify({ type: 'client_ping', ts: Date.now() }));
+              } catch {}
+            }
+          });
         }, 3000);
       };
 
       this.ws.onmessage = (event) => {
-        this.lastPongAt = Date.now();
-        if (typeof event.data === 'string') {
-          try {
-            // Heartbeat ping handling: respond immediately
-            if (event.data === 'ping') {
-              this.ws?.send('pong');
-              return;
-            }
-
-            const msg = JSON.parse(event.data);
-            if (msg.type === 'ping') {
-              this.lastPingAt = Date.now();
-              this.ws?.send('pong');
-              return;
-            }
-
-            this.handleServerMessage(msg);
-          } catch (e: any) {
-            console.error(`[ServerLiveTransport:${this.clientSessionId}] Parse error:`, e);
+        traceCallback('ws.onmessage', () => {
+          this.lastPongAt = Date.now();
+          if (event.data instanceof ArrayBuffer) {
+            this.handleBinaryMessage(new Uint8Array(event.data));
+            return;
           }
-        }
+          if (typeof event.data === 'string') {
+            try {
+              // Heartbeat ping handling: respond immediately
+              if (event.data === 'ping') {
+                this.ws?.send('pong');
+                return;
+              }
+
+              const msg = JSON.parse(event.data);
+              if (msg.type === 'ping') {
+                this.lastPingAt = Date.now();
+                this.ws?.send('pong');
+                return;
+              }
+
+              this.handleServerMessage(msg);
+            } catch (e: any) {
+              console.error(`[ServerLiveTransport:${this.clientSessionId}] Parse error:`, e);
+            }
+          }
+        });
       };
 
       this.ws.onerror = (evt: any) => {
@@ -303,25 +362,35 @@ export class ServerLiveTransport implements ILiveTransport {
     }
   }
 
-  /** Send everything this connection hasn't received yet (buffered while offline, or lost with the old socket). */
+  /** Send only the latest unacknowledged turn across a reconnect (avoids multi-turn micro-bursts). */
   private flushReplayLog(): void {
-    let audioMs = 0;
-    let turns = 0;
+    // Keep at most the most recent completed turn + any in-flight trailing audio
+    let endCount = 0;
+    let trimUpTo = -1;
+    for (let i = this.replayLog.length - 1; i >= 0; i--) {
+      if (this.replayLog[i].kind === 'end') {
+        endCount++;
+        if (endCount >= 2) {
+          trimUpTo = i;
+          break;
+        }
+      }
+    }
+    if (trimUpTo >= 0) {
+      const dropped = this.replayLog.splice(0, trimUpTo + 1);
+      for (const item of dropped) {
+        if (item.kind === 'audio') this.replayAudioBytes -= item.pcm.byteLength;
+      }
+    }
+
     for (const item of this.replayLog) {
       if (item.sentGen === this.connectionGen) continue;
       if (item.kind === 'audio') {
         this.transmitAudio(item.pcm);
-        audioMs += (item.pcm.byteLength / 2 / UPLINK_SAMPLE_RATE) * 1000;
       } else {
         this.transmitEndOfTurn();
-        turns++;
       }
       item.sentGen = this.connectionGen;
-    }
-    if (audioMs > 0 || turns > 0) {
-      console.log(
-        `[${getLogTimestamp()}] 🔁 [ServerLiveTransport:${this.clientSessionId}] Replayed ${Math.round(audioMs)}ms of unanswered speech (${turns} completed turn(s)) on the new connection`,
-      );
     }
   }
 
@@ -329,7 +398,6 @@ export class ServerLiveTransport implements ILiveTransport {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.flushEncoder();
     try {
-      console.log(`[${getLogTimestamp()}] 🚀 [ServerLiveTransport:${this.clientSessionId}] User speech ended - signaling turn_complete to server`);
       this.ws.send(JSON.stringify({ type: 'turn_complete' }));
     } catch (err: any) {
       console.error(`[ServerLiveTransport:${this.clientSessionId}] Send end-of-turn error:`, err);
@@ -393,6 +461,14 @@ export class ServerLiveTransport implements ILiveTransport {
         }
       }
 
+      if (this.uplinkAdpcm) {
+        // 16 kHz PCM -> one self-contained IMA ADPCM frame (4x smaller)
+        const samples = new Int16Array(pcm16, 0, pcm16.byteLength >> 1);
+        const frame = encodeImaAdpcm(samples, this.adpcmEncState);
+        this.ws.send(frame.buffer as ArrayBuffer); // frame owns an exactly-sized buffer
+        return;
+      }
+
       if (this.uplinkOpus && this.opusEncoder) {
         try {
           this.sendOpusPackets(this.encodeOpusFrames(new Int16Array(pcm16)));
@@ -425,6 +501,13 @@ export class ServerLiveTransport implements ILiveTransport {
   }
 
   sendAudioStreamEnd(): void {
+    // Drop any un-ended open audio in the replay log so pausing/muting never replays stale mic chunks on reconnect
+    while (this.replayLog.length > 0 && this.replayLog[this.replayLog.length - 1].kind === 'audio') {
+      const removed = this.replayLog.pop()!;
+      if (removed.kind === 'audio') {
+        this.replayAudioBytes = Math.max(0, this.replayAudioBytes - removed.pcm.byteLength);
+      }
+    }
     if (!this.isOpen || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
       this.ws.send(
@@ -517,16 +600,43 @@ export class ServerLiveTransport implements ILiveTransport {
     return this.isOpen && this.ws?.readyState === WebSocket.OPEN;
   }
 
+  /** Binary downlink: Maya's audio as IMA ADPCM frames (24 kHz), sent to native clients. */
+  private handleBinaryMessage(bytes: Uint8Array): void {
+    if (!isImaAdpcmFrame(bytes)) return;
+    const pcm = decodeImaAdpcm(bytes);
+    if (!pcm || pcm.length === 0) {
+      console.warn(`[ServerLiveTransport:${this.clientSessionId}] Dropped malformed ADPCM frame (${bytes.length} bytes)`);
+      return;
+    }
+    this.hasModelSpokenThisTurn = true;
+    this.acknowledgeUserTurns();
+    this.inboundAudioChunksCount++;
+    if (this.inboundAudioChunksCount <= 3 || this.inboundAudioChunksCount % 15 === 0) {
+      console.log(
+        `[${getLogTimestamp()}] 🔊 [ServerLiveTransport:${this.clientSessionId}] Received ADPCM chunk #${this.inboundAudioChunksCount} (${bytes.length} B -> ${pcm.length} samples)`,
+      );
+    }
+    this.callbacks.onAudioPcm16?.(pcm);
+  }
+
   private handleServerMessage(msg: any): void {
     switch (msg.type) {
       case 'ready':
         this.readyGen = this.connectionGen;
         this.uplinkOpus = !!msg.uplinkOpus && !!this.opusEncoder;
+        this.uplinkAdpcm = !this.uplinkOpus && ADPCM_ENABLED && !!msg.uplinkAdpcm;
         this.encodeRemainder = new Int16Array(0);
+        this.adpcmEncState = createImaAdpcmState();
         console.log(
-          `[${getLogTimestamp()}] 🤖 [ServerLiveTransport:${this.clientSessionId}] Gemini session ready via Backend (Model: ${msg.model}, mic: ${this.uplinkOpus ? 'Opus 32kbps' : 'PCM'})`,
+          `[${getLogTimestamp()}] 🤖 [ServerLiveTransport:${this.clientSessionId}] Gemini session ready via Backend (Model: ${msg.model}, mic: ${this.uplinkOpus ? 'Opus 32kbps' : this.uplinkAdpcm ? 'ADPCM 64kbps' : 'PCM'})`,
         );
         this.flushReplayLog();
+        if (typeof msg.sessionLimitSeconds === 'number' && msg.sessionLimitSeconds > 0) {
+          this.callbacks.onSessionLimit?.(
+            msg.sessionLimitSeconds,
+            msg.wrapupReason === 'minutes_exhausted' ? 'minutes_exhausted' : 'time_up',
+          );
+        }
         break;
 
       case 'latency':
@@ -565,7 +675,22 @@ export class ServerLiveTransport implements ILiveTransport {
       }
 
       case 'turn_handshake':
-        console.log(`[${getLogTimestamp()}] ⏳ [ServerLiveTransport:${this.clientSessionId}] Turn handshake received from server`);
+        break;
+
+      case 'silent_turn':
+        this.userTranscriptAccumulator = '';
+        this.modelTranscriptAccumulator = '';
+        this.hasModelSpokenThisTurn = false;
+        this.acknowledgeUserTurns();
+        this.callbacks.onSilentTurn?.();
+        break;
+
+      case 'turn_timeout':
+        this.userTranscriptAccumulator = '';
+        this.modelTranscriptAccumulator = '';
+        this.hasModelSpokenThisTurn = false;
+        this.acknowledgeUserTurns();
+        this.callbacks.onTurnTimeout?.();
         break;
 
       case 'audio_opus': {

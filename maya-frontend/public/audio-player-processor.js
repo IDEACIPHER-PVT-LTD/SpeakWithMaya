@@ -13,19 +13,23 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
     this.totalBufferedSamples = 0;
     this.isPlaying = false;
     this.isFlushing = false;
-    // Initial pre-buffer (~150ms at 24kHz = 3600 samples) to absorb network jitter
-    this.prebufferTarget = 3600;
-    // Grace frames allowed during packet arrival delay before assuming speech ended (~350ms)
+    // Fast initial pre-buffer (~80ms at 24kHz = 1920 samples) to minimize turn startup latency
+    this.prebufferTarget = 1920;
+    // Grace frames allowed during packet arrival delay before assuming speech ended
     this.underflowFrames = 0;
-    // A mid-turn gap (server/CPU stall) waits this long for more audio before treating the
-    // turn as over. Was ~350ms, which cut Maya off mid-sentence during multi-second stalls.
-    this.maxUnderflowFrames = 700; // ~2s at 44.1-48 kHz with 128-frame quanta
+    // Mid-turn gap ceiling (~1.4s at 44.1-48 kHz with 128-frame quanta)
+    this.maxUnderflowFrames = 500;
     // Rebuffering: when the queue runs dry mid-turn, hold output until the cushion refills
     // instead of playing each late chunk the instant it lands (that sounded like stutter).
     this.rebuffering = false;
     // Adaptive extra cushion: +100ms per mid-turn underrun (max +300ms), -50ms per clean turn.
     this.adaptiveExtra = 0;
     this.underrunThisTurn = false;
+    // 'speaking' is announced from process(), i.e. only once the speakers are really being fed.
+    // It used to be sent as soon as audio was queued, so while the browser kept audio paused
+    // (iPhone Safari without a tap, or an iOS interruption) the app showed "speaking" forever
+    // with no sound, and the stuck-call watchdog believed audio was playing.
+    this.announceSpeaking = false;
 
     this.port.onmessage = (event) => {
       const msg = event.data;
@@ -46,12 +50,11 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
           // Start playing when pre-buffer threshold is reached, or resume immediately if already active
           if (!this.isPlaying && this.totalBufferedSamples >= this.prebufferTarget + this.adaptiveExtra) {
             this.isPlaying = true;
-            // Prepend 60ms of zero-samples (~1440 samples at 24kHz) to allow physical DACs / OS mixers
-            // to unmute smoothly without clipping the first spoken syllable/consonant.
-            const leadInSilence = new Float32Array(1440);
+            // Prepend 20ms of zero-samples (480 samples at 24kHz) so OS mixers unmute smoothly without startup lag.
+            const leadInSilence = new Float32Array(480);
             this.queue.unshift(leadInSilence);
-            this.totalBufferedSamples += 1440;
-            this.port.postMessage({ state: 'speaking' });
+            this.totalBufferedSamples += 480;
+            this.announceSpeaking = true;
           }
         }
       } else if (msg.type === 'flush') {
@@ -62,10 +65,10 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
         // If there's pending audio, start playing immediately even if below prebuffer threshold
         if (this.totalBufferedSamples > 0 && !this.isPlaying) {
           this.isPlaying = true;
-          const leadInSilence = new Float32Array(1440);
+          const leadInSilence = new Float32Array(480);
           this.queue.unshift(leadInSilence);
-          this.totalBufferedSamples += 1440;
-          this.port.postMessage({ state: 'speaking' });
+          this.totalBufferedSamples += 480;
+          this.announceSpeaking = true;
         } else if (this.totalBufferedSamples === 0) {
           this.isPlaying = false;
           this.isFlushing = false;
@@ -81,6 +84,7 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
         this.underflowFrames = 0;
         this.rebuffering = false;
         this.underrunThisTurn = false;
+        this.announceSpeaking = false;
         this.port.postMessage({ state: 'idle' });
       }
     };
@@ -97,6 +101,11 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
         output[c].fill(0);
       }
       return true;
+    }
+
+    if (this.announceSpeaking) {
+      this.announceSpeaking = false;
+      this.port.postMessage({ state: 'speaking' });
     }
 
     // Rebuffering after a mid-turn underrun: stay silent (consume nothing) until the cushion

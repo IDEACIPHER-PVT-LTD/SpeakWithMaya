@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { fontStyle } from '@/theme/fonts';
 import { useTourTarget } from '@/components/tour/tour-provider';
+import { markTabPress, markTabNavigated, markTabFocused } from '@/utils/audio-debug';
 
 /** Guided-tour target ids for each tab (see src/tours/). */
 const TOUR_TARGET_IDS: Record<string, string> = {
@@ -53,9 +54,9 @@ const PILL_WIDTH = 56;
 const PILL_HEIGHT = 30;
 const PILL_TOP = 2; // distance from the top of the tab row to the pill
 
-const PRESS_IN_SPRING = { damping: 18, stiffness: 420, mass: 0.6 };
-const PRESS_OUT_SPRING = { damping: 10, stiffness: 320, mass: 0.6 };
-const SLIDE_SPRING = { damping: 16, stiffness: 210, mass: 0.8 };
+const PRESS_IN_SPRING = { damping: 20, stiffness: 480, mass: 0.5 };
+const PRESS_OUT_SPRING = { damping: 14, stiffness: 380, mass: 0.5 };
+const SLIDE_SPRING = { damping: 24, stiffness: 380, mass: 0.6 };
 
 const canHaptic = Platform.OS !== 'web';
 
@@ -97,24 +98,17 @@ const TabItem = React.memo(function TabItem({
       return;
     }
 
-    active.value = withTiming(isFocused ? 1 : 0, { duration: 220 });
+    active.value = withTiming(isFocused ? 1 : 0, { duration: 140 });
 
     // Skip the pop on first render so the bar doesn't bounce on mount.
-    // Slight delay so the icon pops as the indicator arrives beneath it.
     if (hasMounted.current && isFocused) {
-      iconScale.value = withDelay(
-        60,
-        withSequence(
-          withTiming(0.8, { duration: 80 }),
-          withSpring(1, { damping: 6, stiffness: 260, mass: 0.7 })
-        )
+      iconScale.value = withSequence(
+        withTiming(0.86, { duration: 55 }),
+        withSpring(1, { damping: 10, stiffness: 360, mass: 0.6 }),
       );
-      iconLift.value = withDelay(
-        60,
-        withSequence(
-          withTiming(-3, { duration: 110 }),
-          withSpring(0, { damping: 8, stiffness: 240, mass: 0.7 })
-        )
+      iconLift.value = withSequence(
+        withTiming(-2.5, { duration: 65 }),
+        withSpring(0, { damping: 12, stiffness: 340, mass: 0.6 }),
       );
     }
     hasMounted.current = true;
@@ -210,9 +204,15 @@ export function MobileBottomTabs(props: MobileBottomTabsProps) {
     () => state.routes.filter((r: any) => TAB_CONFIG[r.name]),
     [state.routes],
   );
-  const focusedKey = state.routes[state.index]?.key;
+  const focusedRoute = state.routes[state.index];
+  const focusedKey = focusedRoute?.key;
+  const focusedName = focusedRoute?.name;
   const activeIndex = visibleRoutes.findIndex((r: any) => r.key === focusedKey);
   const tabWidth = visibleRoutes.length > 0 ? rowWidth / visibleRoutes.length : 0;
+
+  useEffect(() => {
+    if (focusedName) markTabFocused(focusedName);
+  }, [focusedName]);
 
   useEffect(() => {
     if (!rowWidth || activeIndex < 0) {
@@ -257,16 +257,29 @@ export function MobileBottomTabs(props: MobileBottomTabsProps) {
         : navigation?.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
 
       if (!isFocused && !event?.defaultPrevented) {
+        markTabPress(route.name);
         if (canHaptic) Haptics.selectionAsync();
 
+        // Move the indicator pill immediately on tap (UI thread) so it never waits on JS screen commits.
+        if (rowWidth > 0 && tabWidth > 0) {
+          const pressedIdx = visibleRoutes.findIndex((r: any) => r.key === route.key);
+          if (pressedIdx >= 0) {
+            const targetX = pressedIdx * tabWidth + (tabWidth - PILL_WIDTH) / 2;
+            indicatorOpacity.value = 1;
+            indicatorX.value = animationsEnabled ? withSpring(targetX, SLIDE_SPRING) : targetX;
+          }
+        }
+
+        const navStart = Date.now();
         if (navigateToTab) {
           navigateToTab(route.key);
         } else if (navigation?.navigate) {
           navigation.navigate(route.name, route.params);
         }
+        markTabNavigated(route.name, Date.now() - navStart);
       }
     },
-    [emitter, navigation, navigateToTab],
+    [emitter, navigation, navigateToTab, visibleRoutes, rowWidth, tabWidth, animationsEnabled, indicatorOpacity, indicatorX],
   );
 
   const handleLongPress = useCallback(

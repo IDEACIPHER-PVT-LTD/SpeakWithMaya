@@ -25,6 +25,8 @@ interface Props {
   wakeKey?: number;
   /** Maya speaking: follow her live playback loudness word by word (voice-meter). */
   liveMaya?: boolean;
+  /** Read the learner's live mic level every frame instead of `level` (native calls). */
+  liveUser?: boolean;
   children: React.ReactNode;
 }
 
@@ -34,7 +36,7 @@ interface Props {
  * rotating arc. Idle: a dim thin ring. Only transform/opacity animate, driven per frame without
  * React re-renders, so it stays smooth on low-end phones.
  */
-export function VoiceOrb({ size, mode, level, wakeKey, liveMaya = false, children }: Props) {
+export const VoiceOrb = React.memo(function VoiceOrb({ size, mode, level, wakeKey, liveMaya = false, liveUser = false, children }: Props) {
   const useNative = Platform.OS !== 'web';
   const [reduceMotion, setReduceMotion] = useState(false);
   useEffect(() => {
@@ -44,36 +46,36 @@ export function VoiceOrb({ size, mode, level, wakeKey, liveMaya = false, childre
   }, []);
 
   const speaking = mode === 'maya' || mode === 'user';
-  const lvl = useSmoothedVoiceLevel(speaking ? level : 0, !liveMaya && speaking && level > 0.02, 0.18, liveMaya);
+  const lvl = useSmoothedVoiceLevel(speaking ? level : 0, !liveMaya && speaking && level > 0.02, 0.18, liveMaya, liveUser && speaking);
 
   // Mode cross-fade (0 = previous look, 1 = current)
   const modeIn = useRef(new Animated.Value(1)).current;
   const [shownMode, setShownMode] = useState<VoiceOrbMode>(mode);
   useEffect(() => {
     if (mode === shownMode) return;
-    Animated.timing(modeIn, { toValue: 0, duration: 140, useNativeDriver: false }).start(() => {
+    Animated.timing(modeIn, { toValue: 0, duration: 140, useNativeDriver: useNative }).start(() => {
       setShownMode(mode);
-      Animated.timing(modeIn, { toValue: 1, duration: 220, useNativeDriver: false }).start();
+      Animated.timing(modeIn, { toValue: 1, duration: 220, useNativeDriver: useNative }).start();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
-  // Ripples: continuous loops; their visibility scales with the voice level
+  // Ripples: continuous loops while speaking; paused when idle/thinking so JS isn't woken at 60fps
   const ripples = useRef(Array.from({ length: RIPPLES }, () => new Animated.Value(0))).current;
   useEffect(() => {
-    if (reduceMotion) return;
+    if (reduceMotion || !speaking) return;
     const loops = ripples.map((r, i) =>
       Animated.loop(
         Animated.sequence([
           Animated.delay((i * 1800) / RIPPLES),
-          Animated.timing(r, { toValue: 1, duration: 1800, easing: Easing.out(Easing.quad), useNativeDriver: false }),
-          Animated.timing(r, { toValue: 0, duration: 0, useNativeDriver: false }),
+          Animated.timing(r, { toValue: 1, duration: 1800, easing: Easing.out(Easing.quad), useNativeDriver: useNative }),
+          Animated.timing(r, { toValue: 0, duration: 0, useNativeDriver: useNative }),
         ]),
       ),
     );
     loops.forEach((l) => l.start());
     return () => loops.forEach((l) => l.stop());
-  }, [ripples, reduceMotion]);
+  }, [ripples, reduceMotion, speaking, useNative]);
 
   // Thinking arc rotation
   const spin = useRef(new Animated.Value(0)).current;
@@ -102,9 +104,9 @@ export function VoiceOrb({ size, mode, level, wakeKey, liveMaya = false, childre
       toValue: 1,
       duration: reduceMotion ? 300 : 900,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: useNative,
     }).start();
-  }, [wakeKey, wake, reduceMotion]);
+  }, [wakeKey, wake, reduceMotion, useNative]);
 
   const pal = PALETTE[shownMode];
   const pad = Math.round(size * 0.45);
@@ -216,7 +218,7 @@ export function VoiceOrb({ size, mode, level, wakeKey, liveMaya = false, childre
       {children}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   circle: { position: 'absolute' },

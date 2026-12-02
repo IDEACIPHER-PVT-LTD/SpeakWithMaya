@@ -4,6 +4,8 @@ import {
   type AudioPlaylist,
 } from 'expo-audio';
 import { PlaybackEnvelope } from './voice-meter';
+import { AUDIO_DEBUG, traceCallback } from '@/utils/audio-debug';
+import { deleteCacheAudioFile, writeCacheAudioFile } from '@/utils/cache-audio-file';
 import { IAudioPlayer, AudioPlayerCallbacks } from './AudioPlayer';
 
 function writeString(view: DataView, offset: number, string: string) {
@@ -12,9 +14,32 @@ function writeString(view: DataView, offset: number, string: string) {
   }
 }
 
-function pcmToWavBase64(base64Pcm: string, sampleRate = 24000, numChannels = 1, bitsPerSample = 16): string {
-  const binaryString = atob(base64Pcm);
-  const dataLength = binaryString.length;
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 8192;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + CHUNK)));
+  }
+  return btoa(parts.join(''));
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const bin = atob(base64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Raw PCM16 chunks (already decoded once) -> one WAV data URI. Only one base64 encode per track. */
+function buildWavDataUriFromPcmChunks(
+  chunks: Uint8Array[],
+  sampleRate = 24000,
+  numChannels = 1,
+  bitsPerSample = 16,
+): string {
+  let dataLength = 0;
+  for (let i = 0; i < chunks.length; i++) dataLength += chunks[i].length;
+
   const buffer = new ArrayBuffer(44 + dataLength);
   const view = new DataView(buffer);
 
@@ -38,34 +63,102 @@ function pcmToWavBase64(base64Pcm: string, sampleRate = 24000, numChannels = 1, 
   writeString(view, 36, 'data');
   view.setUint32(40, dataLength, true);
 
-  // Copy PCM data
   const u8 = new Uint8Array(buffer, 44);
-  for (let i = 0; i < dataLength; i++) {
-    u8[i] = binaryString.charCodeAt(i);
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    u8.set(chunks[i], offset);
+    offset += chunks[i].length;
   }
 
-  let binary = '';
-  const bytes = new Uint8Array(buffer);
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  return `data:audio/wav;base64,${bytesToBase64(new Uint8Array(buffer))}`;
+}
+
+/** Same WAV, as raw bytes (header + PCM), for writing straight to a file. */
+function buildWavBytesFromPcmChunks(chunks: Uint8Array[], sampleRate = 24000): Uint8Array {
+  let dataLength = 0;
+  for (let i = 0; i < chunks.length; i++) dataLength += chunks[i].length;
+  const wav = new Uint8Array(44 + dataLength);
+  const view = new DataView(wav.buffer);
+  const tag = (off: number, str: string) => {
+    for (let i = 0; i < str.length; i++) wav[off + i] = str.charCodeAt(i);
+  };
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + dataLength, true);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, dataLength, true);
+  let offset = 44;
+  for (let i = 0; i < chunks.length; i++) {
+    wav.set(chunks[i], offset);
+    offset += chunks[i].length;
   }
-  return btoa(binary);
+  return wav;
 }
 
 export class NativeAudioPlayer implements IAudioPlayer {
   private callbacks?: AudioPlayerCallbacks;
   private playlist: AudioPlaylist | null = null;
   private statusSub: any = null;
-  private queue: string[] = [];
+  /** Raw PCM16 LE bytes (24 kHz mono), decoded once on arrival. */
+  private queue: Uint8Array[] = [];
   private isPlayingAudio: boolean = false;
-  private readonly initialBatchSize: number = 6; // ~300ms initial buffer so ExoPlayer never starves
-  private readonly chunkBatchSize: number = 8; // ~400ms per batch for smooth, gapless playback
+  /**
+   * Batch by audio DURATION, not chunk count: raw-PCM chunks are ~250-600ms each but Opus
+   * delivers 20ms packets, and every batch becomes a separate playlist track with a small
+   * gap between tracks. 24kHz 16-bit mono = 48 bytes per ms.
+   */
+  private readonly initialBatchBytes: number = 300 * 48; // start playback after ~300ms buffered
+  private readonly chunkBatchBytes: number = 700 * 48; // then append ~700ms+ tracks
+  private queueBytes: number = 0;
+  private lastBatchSec: number = 0;
+  /** Cache files backing the current playlist's tracks; deleted when the playlist is replaced. */
+  private trackFiles: string[] = [];
+  private firstAddAtMs: number = 0;
   private idleDebounceTimer: any = null;
+  /**
+   * Flushes the leftover (below-threshold) chunks once the stream pauses. Without it the last
+   * words of a reply sat in the queue until the playlist had already ENDED, and Android's
+   * ExoPlayer ignores play() in that state, so the tail of the sentence was never heard.
+   */
+  private tailFlushTimer: any = null;
+  private readonly tailFlushMs: number = 120;
+  /** Latest playlist status, used to tell "ended" apart from "not started yet". */
+  private lastStatus: { playing: boolean; isBuffering: boolean; currentIndex: number; trackCount: number } | null = null;
+  /** True once the current playlist has actually played; before that, not-playing just means loading. */
+  private hasStartedPlaying: boolean = false;
+  /** Duration (sec) of each track in the current playlist, by index: lets captions follow real playback. */
+  private trackDurSec: number[] = [];
+  /** Position inside the current track from the last status update, and when it was received. */
+  private statusPosSec: number = 0;
+  private statusAtMs: number = 0;
   /** Loudness slices scheduled at the moment they will be heard (voice-synced glow). */
   private envelope = new PlaybackEnvelope(300);
 
+  /** Dev only: detects JS-thread stalls (captions and playback status freeze while blocked). */
+  private stallTimer: any = null;
+  private stallLastTickMs: number = 0;
+
   async init(callbacks?: AudioPlayerCallbacks): Promise<void> {
     this.callbacks = callbacks;
+    if (AUDIO_DEBUG && !this.stallTimer) {
+      this.stallLastTickMs = Date.now();
+      this.stallTimer = setInterval(() => {
+        const now = Date.now();
+        const lateMs = now - this.stallLastTickMs - 100;
+        this.stallLastTickMs = now;
+        if (lateMs > 150) {
+          console.warn(`[JSStall] ⚠️ JS thread was blocked ~${lateMs}ms (captions/status frozen meanwhile; playing=${this.isPlayingAudio})`);
+        }
+      }, 100);
+    }
     try {
       await setAudioModeAsync({
         playsInSilentMode: true,
@@ -92,13 +185,20 @@ export class NativeAudioPlayer implements IAudioPlayer {
       clearTimeout(this.idleDebounceTimer);
       this.idleDebounceTimer = null;
     }
+    this.clearTailFlushTimer();
 
     if (this.playlist) {
       try {
         this.playlist.destroy();
+        this.deleteTrackFiles();
       } catch {}
       this.playlist = null;
     }
+    this.lastStatus = null;
+    this.hasStartedPlaying = false;
+    this.trackDurSec = [];
+    this.statusPosSec = 0;
+    this.statusAtMs = 0;
 
     try {
       this.playlist = createAudioPlaylist({
@@ -106,55 +206,85 @@ export class NativeAudioPlayer implements IAudioPlayer {
         updateInterval: 50,
       });
 
-      this.statusSub = this.playlist.addListener('playlistStatusUpdate', (status: any) => {
-        const isPlaying = !!status.playing;
-        const isBuffering = !!status.isBuffering;
-
-        if (isPlaying || isBuffering) {
-          if (this.idleDebounceTimer) {
-            clearTimeout(this.idleDebounceTimer);
-            this.idleDebounceTimer = null;
+      this.statusSub = this.playlist.addListener('playlistStatusUpdate', (status: any) =>
+        traceCallback('player.statusUpdate', () => {
+          const isPlaying = !!status.playing;
+          const isBuffering = !!status.isBuffering;
+          // Partial updates (e.g. only trackCount after add()) keep the previous values
+          const prev = this.lastStatus;
+          this.lastStatus = {
+            playing: typeof status.playing === 'boolean' ? status.playing : prev?.playing ?? false,
+            isBuffering: typeof status.isBuffering === 'boolean' ? status.isBuffering : prev?.isBuffering ?? false,
+            currentIndex: typeof status.currentIndex === 'number' ? status.currentIndex : prev?.currentIndex ?? 0,
+            trackCount: typeof status.trackCount === 'number' ? status.trackCount : prev?.trackCount ?? 0,
+          };
+          if (isPlaying && !this.hasStartedPlaying && AUDIO_DEBUG) {
+            console.log(
+              `[NativeAudioPlayer] ▶️ Playback started ${Date.now() - this.firstAddAtMs}ms after first track was added`,
+            );
           }
-          if (!this.isPlayingAudio) {
-            this.isPlayingAudio = true;
-            this.callbacks?.onPlaybackStateChange?.('speaking');
+          if (isPlaying) this.hasStartedPlaying = true;
+          if (typeof status.currentTime === 'number' && Number.isFinite(status.currentTime)) {
+            this.statusPosSec = Math.max(0, status.currentTime);
+            this.statusAtMs = Date.now();
           }
-        } else {
-          // Check if playlist still has upcoming tracks or queued chunks to process
-          const hasMoreTracks = status.trackCount > 0 && status.currentIndex < status.trackCount - 1;
-          const hasQueued = this.queue.length > 0;
+          // A trackCount-only update says nothing about playback state
+          if (typeof status.playing !== 'boolean') return;
 
-          if (hasMoreTracks || hasQueued) {
+          if (isPlaying || isBuffering) {
             if (this.idleDebounceTimer) {
               clearTimeout(this.idleDebounceTimer);
               this.idleDebounceTimer = null;
             }
-            if (hasQueued) {
-              this.enqueueBatchAndPlay();
-            } else if (hasMoreTracks) {
-              try {
-                this.playlist?.play();
-              } catch {}
-            }
-            return;
-          }
-
-          // Debounce idle declaration by 1000ms to allow final track and Android speaker buffer to finish draining completely
-          if (!this.idleDebounceTimer && this.isPlayingAudio) {
-            this.idleDebounceTimer = setTimeout(() => {
-              if (this.queue.length > 0) {
-                this.idleDebounceTimer = null;
-                this.enqueueBatchAndPlay();
-                return;
+            const hasActiveAudio =
+              this.queue.length > 0 || (this.lastStatus.trackCount > 0 && !this.isPlaylistEnded());
+            if (!this.isPlayingAudio && hasActiveAudio) {
+              this.isPlayingAudio = true;
+              if (AUDIO_DEBUG) {
+                console.log('[NativeAudioPlayer] 🔁 state -> speaking', this.lastStatus);
               }
-              this.isPlayingAudio = false;
-              this.callbacks?.onPlaybackStateChange?.('idle');
-              this.callbacks?.onVolumeChange?.(0);
-              this.idleDebounceTimer = null;
-            }, 1000);
+              this.callbacks?.onPlaybackStateChange?.('speaking');
+            }
+          } else {
+            // Check if playlist still has upcoming tracks or queued chunks to process
+            const hasMoreTracks = status.trackCount > 0 && status.currentIndex < status.trackCount - 1;
+            const hasQueued = this.queue.length > 0;
+
+            if (hasMoreTracks || hasQueued) {
+              if (this.idleDebounceTimer) {
+                clearTimeout(this.idleDebounceTimer);
+                this.idleDebounceTimer = null;
+              }
+              if (hasQueued) {
+                this.enqueueBatchAndPlay(true);
+              } else if (hasMoreTracks) {
+                this.resumeFrom(status.currentIndex + 1);
+              }
+              return;
+            }
+
+            // Debounce idle declaration by 400ms for fast speakerphone unlock on Android & iOS
+            if (!this.idleDebounceTimer && this.isPlayingAudio) {
+              this.idleDebounceTimer = setTimeout(() => {
+                traceCallback('player.idleDebounce', () => {
+                  if (this.queue.length > 0) {
+                    this.idleDebounceTimer = null;
+                    this.enqueueBatchAndPlay();
+                    return;
+                  }
+                  this.isPlayingAudio = false;
+                  if (AUDIO_DEBUG) {
+                    console.log('[NativeAudioPlayer] 🔁 state -> idle', this.lastStatus);
+                  }
+                  this.callbacks?.onPlaybackStateChange?.('idle');
+                  this.callbacks?.onVolumeChange?.(0);
+                  this.idleDebounceTimer = null;
+                });
+              }, 400);
+            }
           }
-        }
-      });
+        }),
+      );
     } catch (e) {
       console.warn('[NativeAudioPlayer] Error creating playlist:', e);
     }
@@ -164,60 +294,111 @@ export class NativeAudioPlayer implements IAudioPlayer {
 
   playPcmChunk(base64Pcm: string): void {
     if (!base64Pcm) return;
+    let bytes: Uint8Array;
+    try {
+      bytes = base64ToBytes(base64Pcm);
+    } catch {
+      return;
+    }
+    // Even length only, so the bytes map onto whole 16-bit samples
+    const even = bytes.length & ~1;
+    this.enqueuePcm16(new Int16Array(bytes.buffer, 0, even >> 1));
+  }
+
+  playPcm16Chunk(pcm: Int16Array): void {
+    if (!pcm || pcm.length === 0) return;
+    this.enqueuePcm16(pcm);
+  }
+
+  /** Every input format ends here: volume + glow envelope, then the byte queue. */
+  private enqueuePcm16(int16: Int16Array): void {
+    if (int16.length === 0) return;
 
     if (this.idleDebounceTimer) {
       clearTimeout(this.idleDebounceTimer);
       this.idleDebounceTimer = null;
     }
 
-    // Calculate RMS volume for speech-reactive animations on native
-    try {
-      const binaryString = atob(base64Pcm);
-      const len = binaryString.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-      const int16View = new Int16Array(bytes.buffer);
-      let sumSquares = 0;
-      for (let i = 0; i < int16View.length; i++) {
-        const norm = int16View[i] / 32768.0;
-        sumSquares += norm * norm;
-      }
-      const rms = Math.sqrt(sumSquares / int16View.length);
-      const volume = Math.min(1, Math.max(0, rms * 5.0));
-      this.callbacks?.onVolumeChange?.(volume);
-      this.envelope.push(int16View, 1 / 32768);
-    } catch {}
-
-    this.queue.push(base64Pcm);
-
-    // Start playing when initial buffer reaches initialBatchSize (~300ms)
-    // While already playing, enqueue additional batches when chunkBatchSize is reached
-    const requiredBatch = this.isPlayingAudio ? this.chunkBatchSize : this.initialBatchSize;
-    if (this.queue.length >= requiredBatch) {
-      this.enqueueBatchAndPlay();
+    // RMS volume for speech-reactive animations on native
+    let sumSquares = 0;
+    for (let i = 0; i < int16.length; i++) {
+      const norm = int16[i] / 32768.0;
+      sumSquares += norm * norm;
     }
+    const rms = Math.sqrt(sumSquares / int16.length);
+    this.callbacks?.onVolumeChange?.(Math.min(1, Math.max(0, rms * 5.0)));
+    this.envelope.push(int16, 1 / 32768);
+
+    const bytes = new Uint8Array(int16.buffer, int16.byteOffset, int16.byteLength);
+    this.queue.push(bytes);
+    this.queueBytes += bytes.length;
+
+    // Start playing once ~300ms is buffered; while playing, append in ~700ms tracks
+    const requiredBytes = this.isPlayingAudio ? this.chunkBatchBytes : this.initialBatchBytes;
+    if (this.queueBytes >= requiredBytes) {
+      this.enqueueBatchAndPlay(true);
+    }
+
+    // If the stream pauses (end of reply, or a one-chunk reply), play what is left
+    this.clearTailFlushTimer();
+    if (this.queue.length > 0) {
+      this.tailFlushTimer = setTimeout(() => {
+        traceCallback('player.tailFlush', () => {
+          this.tailFlushTimer = null;
+          if (this.queue.length > 0) this.enqueueBatchAndPlay(true);
+        });
+      }, this.tailFlushMs);
+    }
+  }
+
+  private clearTailFlushTimer(): void {
+    if (this.tailFlushTimer) {
+      clearTimeout(this.tailFlushTimer);
+      this.tailFlushTimer = null;
+    }
+  }
+
+  /** The playlist ran out of tracks after it had been playing (ExoPlayer STATE_ENDED). */
+  private isPlaylistEnded(): boolean {
+    const s = this.lastStatus;
+    return !!s && this.hasStartedPlaying && !s.playing && !s.isBuffering;
+  }
+
+  /**
+   * play() alone does not restart a playlist that has ENDED on Android (ExoPlayer stays in
+   * STATE_ENDED), so jump to the next unplayed track first.
+   */
+  private resumeFrom(index: number): void {
+    if (!this.playlist) return;
+    try {
+      if (this.isPlaylistEnded()) {
+        this.playlist.skipTo(index);
+      }
+      this.playlist.play();
+    } catch {}
   }
 
   private assembleBatchWavUri(maxChunks?: number): string | null {
     if (this.queue.length === 0) return null;
     const limit = maxChunks ?? this.queue.length;
-    const batch: string[] = [];
-    while (this.queue.length > 0 && batch.length < limit) {
-      batch.push(this.queue.shift()!);
-    }
-
-    let combinedBinary = '';
-    for (const c of batch) {
-      combinedBinary += atob(c);
-    }
-    const combinedBase64 = btoa(combinedBinary);
-    const wavBase64 = pcmToWavBase64(combinedBase64, 24000, 1, 16);
-    return `data:audio/wav;base64,${wavBase64}`;
+    const batch = this.queue.splice(0, limit);
+    const batchBytes = batch.reduce((n, c) => n + c.length, 0);
+    this.lastBatchSec = batchBytes / 48000;
+    this.queueBytes = this.queue.length === 0 ? 0 : Math.max(0, this.queueBytes - batchBytes);
+    // Preferred: write the WAV bytes to a cache file (native write, no base64 encode in JS and no
+    // 40-80 KB data URI for ExoPlayer to decode). Fallback: the old data URI.
+    const fileUri = writeCacheAudioFile(buildWavBytesFromPcmChunks(batch, 24000), 'maya-track', 'wav');
+    if (fileUri) return fileUri;
+    return buildWavDataUriFromPcmChunks(batch, 24000, 1, 16);
   }
 
   private enqueueBatchAndPlay(drainAll: boolean = false): void {
+    traceCallback('player.enqueueBatch', () => {
+      this.enqueueBatchAndPlayInner(drainAll);
+    });
+  }
+
+  private enqueueBatchAndPlayInner(drainAll: boolean = false): void {
     if (!this.playlist) {
       this.setupPlaylist();
     }
@@ -228,23 +409,42 @@ export class NativeAudioPlayer implements IAudioPlayer {
       this.idleDebounceTimer = null;
     }
 
-    // Drain all available chunks or up to chunkBatchSize * 2 to minimize track switches
-    const dataUri = this.assembleBatchWavUri(drainAll ? undefined : Math.min(this.queue.length, this.chunkBatchSize * 2));
+    // Drain everything queued (or at most 16 chunks) to minimize track switches
+    const buildStartMs = Date.now();
+    const chunkCount = drainAll ? this.queue.length : Math.min(this.queue.length, 16);
+    const dataUri = this.assembleBatchWavUri(chunkCount);
     if (!dataUri) return;
+    const buildMs = Date.now() - buildStartMs;
+    if (AUDIO_DEBUG && buildMs > 20) {
+      console.log(`[NativeAudioPlayer] ⏱️ WAV build took ${buildMs}ms for ${chunkCount} chunks (${this.lastBatchSec.toFixed(2)}s, ${dataUri.startsWith('file:') ? 'file' : `data URI ${Math.round(dataUri.length / 1024)}KB`})`);
+    }
 
     try {
       if (!this.isPlayingAudio) {
-        console.log('[NativeAudioPlayer] Starting new speech turn -> resetting playlist for track 0');
         this.setupPlaylist();
         this.playlist!.add({ uri: dataUri });
+        // Registered after setupPlaylist(), which deletes the previous playlist's files
+        if (dataUri.startsWith('file:')) this.trackFiles.push(dataUri);
+        this.trackDurSec.push(this.lastBatchSec);
+        this.firstAddAtMs = Date.now();
+        if (AUDIO_DEBUG) console.log(`[NativeAudioPlayer] 🎵 Track #0 added (${this.lastBatchSec.toFixed(2)}s) - starting playlist`);
         this.isPlayingAudio = true;
         this.callbacks?.onPlaybackStateChange?.('speaking');
         this.playlist!.play();
       } else {
+        // Index the new track will get (trackCount before add)
+        const newIndex = this.playlist.trackCount;
         this.playlist.add({ uri: dataUri });
-        // Critical for Android ExoPlayer: if the previous track finished before this one was added,
-        // calling play() restarts playback of the appended item so it never gets stuck!
-        this.playlist.play();
+        if (dataUri.startsWith('file:')) this.trackFiles.push(dataUri);
+        this.trackDurSec[newIndex] = this.lastBatchSec;
+        if (AUDIO_DEBUG) {
+          console.log(
+            `[NativeAudioPlayer] 🎵 Track #${newIndex} added (${this.lastBatchSec.toFixed(2)}s, unheard=${this.getPendingSec().toFixed(2)}s)${this.isPlaylistEnded() ? ' - playlist had ENDED, restarting via skipTo' : ''}`,
+          );
+        }
+        // If the previous tracks already finished, ExoPlayer is ENDED and play() is a no-op:
+        // resumeFrom() seeks to the new track first so it is actually heard.
+        this.resumeFrom(newIndex);
       }
     } catch (err) {
       console.warn('[NativeAudioPlayer] Error adding audio batch to playlist:', err);
@@ -257,20 +457,57 @@ export class NativeAudioPlayer implements IAudioPlayer {
       clearTimeout(this.idleDebounceTimer);
       this.idleDebounceTimer = null;
     }
+    this.clearTailFlushTimer();
     if (this.queue.length > 0) {
       this.enqueueBatchAndPlay(true);
     }
+  }
+
+  private deleteTrackFiles(): void {
+    if (this.trackFiles.length === 0) return;
+    traceCallback('player.deleteTrackFiles', () => {
+      const files = this.trackFiles;
+      this.trackFiles = [];
+      for (const uri of files) deleteCacheAudioFile(uri);
+    });
   }
 
   getOutputLevel(): number {
     return this.envelope.levelNow();
   }
 
+  /**
+   * Seconds of audio handed to this player that have not been heard yet: the JS queue, tracks
+   * after the current one, and the rest of the current track (interpolated between the 50ms
+   * status updates). Captions follow this instead of guessing when ExoPlayer actually starts.
+   */
+  getPendingSec(): number {
+    let pending = this.queueBytes / 48000;
+    const s = this.lastStatus;
+    const n = this.trackDurSec.length;
+    if (n === 0) return pending;
+    if (!s || !this.hasStartedPlaying) {
+      // Tracks added but playback has not started yet: nothing heard
+      for (let i = 0; i < n; i++) pending += this.trackDurSec[i] || 0;
+      return pending;
+    }
+    const ci = Math.min(Math.max(0, s.currentIndex), n - 1);
+    for (let i = ci + 1; i < n; i++) pending += this.trackDurSec[i] || 0;
+    if (this.isPlaylistEnded() && ci >= n - 1) return pending;
+    const dur = this.trackDurSec[ci] || 0;
+    const elapsed = s.playing && this.statusAtMs > 0 ? (Date.now() - this.statusAtMs) / 1000 : 0;
+    const pos = Math.min(dur, this.statusPosSec + elapsed);
+    return pending + Math.max(0, dur - pos);
+  }
+
   clear(): void {
     // Instant barge-in interruption (< 300ms)
     this.envelope.clear();
     this.queue = [];
+    this.queueBytes = 0;
     this.isPlayingAudio = false;
+    this.clearTailFlushTimer();
+    this.trackDurSec = [];
 
     if (this.idleDebounceTimer) {
       clearTimeout(this.idleDebounceTimer);
@@ -281,6 +518,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
       try {
         this.playlist.pause();
         this.playlist.clear();
+        this.deleteTrackFiles();
       } catch {}
     }
 
@@ -296,12 +534,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
       const s = Math.max(-1, Math.min(1, samples[i]));
       int16[i] = s < 0 ? s * 32768 : s * 32767;
     }
-    const bytes = new Uint8Array(int16.buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.byteLength; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    this.playPcmChunk(btoa(binary));
+    this.enqueuePcm16(int16);
   }
 
   setJitterBuffer(_targetMs: number): void {
@@ -309,6 +542,10 @@ export class NativeAudioPlayer implements IAudioPlayer {
   }
 
   async stop(): Promise<void> {
+    if (this.stallTimer) {
+      clearInterval(this.stallTimer);
+      this.stallTimer = null;
+    }
     this.clear();
   }
 

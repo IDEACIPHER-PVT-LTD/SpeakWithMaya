@@ -533,7 +533,9 @@ export default function UpgradeScreen() {
   const [showOtherPlans, setShowOtherPlans] = useState<boolean>(false);
   const [openFaq, setOpenFaq] = useState<string | null>(null);
 
-  const isTrialing = stats.isTrialing;
+  const isTrialing =
+    stats.isTrialing ||
+    (stats.planTier === 'pro' && (stats.monthlyMinutesAllowance ?? 0) <= 120);
   const currentTier = (stats.planTier || (stats.isPro ? 'pro' : 'starter')).toLowerCase();
   const currentWeight = isTrialing ? 0 : (TIER_ORDER[currentTier] ?? 0);
   const isPaidUser = currentWeight > 0 && !isTrialing;
@@ -934,17 +936,26 @@ export default function UpgradeScreen() {
 
                     {/* Right Column: Prominent Special Offer CTA Button */}
                     <View style={styles.specialOfferCtaCol}>
-                      <MayaPrimaryButton
-                        label="Get This Offer"
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.specialOfferButton,
+                          pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
+                          loadingPlanId === '3-months-pro' && { opacity: 0.7 },
+                        ]}
                         onPress={() => handleSelectPlan('3-months-pro')}
-                        showArrow
-                        loading={loadingPlanId === '3-months-pro'}
-                        disabled={loadingPlanId !== null && loadingPlanId !== '3-months-pro'}
-                        height={56}
-                        borderRadius={28}
-                        style={{ minWidth: 220 }}
+                        disabled={loadingPlanId !== null}
+                        accessibilityRole="button"
                         accessibilityLabel="Get This Offer"
-                      />
+                      >
+                        {loadingPlanId === '3-months-pro' ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <View style={styles.specialOfferButtonContent}>
+                            <Text style={styles.specialOfferButtonText}>Get This Offer</Text>
+                            <Feather name="arrow-right" size={17} color="#FFFFFF" style={{ marginLeft: 8 }} />
+                          </View>
+                        )}
+                      </Pressable>
                     </View>
                   </View>
                 ) : (
@@ -971,17 +982,26 @@ export default function UpgradeScreen() {
                     </View>
 
                     <View style={{ marginTop: 14, width: '100%' }}>
-                      <MayaPrimaryButton
-                        label="Get This Offer"
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.specialOfferButtonMobile,
+                          pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
+                          loadingPlanId === '3-months-pro' && { opacity: 0.7 },
+                        ]}
                         onPress={() => handleSelectPlan('3-months-pro')}
-                        showArrow
-                        loading={loadingPlanId === '3-months-pro'}
-                        disabled={loadingPlanId !== null && loadingPlanId !== '3-months-pro'}
-                        height={56}
-                        borderRadius={28}
-                        style={{ width: '100%' }}
+                        disabled={loadingPlanId !== null}
+                        accessibilityRole="button"
                         accessibilityLabel="Get This Offer"
-                      />
+                      >
+                        {loadingPlanId === '3-months-pro' ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <View style={styles.specialOfferButtonContent}>
+                            <Text style={styles.specialOfferButtonText}>Get This Offer</Text>
+                            <Feather name="arrow-right" size={17} color="#FFFFFF" style={{ marginLeft: 8 }} />
+                          </View>
+                        )}
+                      </Pressable>
                     </View>
                   </View>
                 )}
@@ -2294,21 +2314,23 @@ const styles = StyleSheet.create({
   },
   specialOfferButton: {
     backgroundColor: '#0D4EFD',
-    paddingHorizontal: 26,
-    paddingVertical: 13,
+    paddingHorizontal: 28,
+    paddingVertical: 14,
     borderRadius: 999,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     ...Platform.select({
       web: {
+        backgroundImage: 'linear-gradient(180deg, #1E88FF 0%, #0D4EFD 60%, #0044E0 100%)',
         boxShadow: '0 4px 14px rgba(13, 78, 253, 0.35)',
         cursor: 'pointer',
+        userSelect: 'none',
       } as any,
       default: {
         shadowColor: '#0D4EFD',
         shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
+        shadowOpacity: 0.35,
         shadowRadius: 8,
         elevation: 4,
       },
@@ -2338,13 +2360,15 @@ const styles = StyleSheet.create({
     marginTop: 6,
     ...Platform.select({
       web: {
+        backgroundImage: 'linear-gradient(180deg, #1E88FF 0%, #0D4EFD 60%, #0044E0 100%)',
         boxShadow: '0 4px 14px rgba(13, 78, 253, 0.35)',
         cursor: 'pointer',
+        userSelect: 'none',
       } as any,
       default: {
         shadowColor: '#0D4EFD',
         shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
+        shadowOpacity: 0.35,
         shadowRadius: 8,
         elevation: 4,
       },

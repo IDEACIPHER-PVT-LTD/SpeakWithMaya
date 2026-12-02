@@ -1,5 +1,6 @@
 import { IAudioCapture, AudioCaptureCallbacks } from './AudioCapture';
 import { getLogTimestamp } from '@/utils/time';
+import { ensureWorkletModule, getSharedAudioContext } from './web-audio-session';
 
 export class WebAudioCapture implements IAudioCapture {
   private audioCtx: AudioContext | null = null;
@@ -42,14 +43,18 @@ export class WebAudioCapture implements IAudioCapture {
         this.callbacks?.onMuteStateChange?.(audioTrack.muted);
       }
 
-      const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
-      this.audioCtx = new AudioCtxClass();
+      // Same shared context as Maya's voice (web-audio-session): one context per visit instead
+      // of a new one per call / reconnect, which iOS limits and may keep muted.
+      const sharedCtx = getSharedAudioContext();
+      if (!sharedCtx) throw new Error('Web Audio is not supported in this browser.');
+      this.audioCtx = sharedCtx;
 
-      if (this.audioCtx.state === 'suspended') {
-        await this.audioCtx.resume();
+      if (this.audioCtx.state !== 'running') {
+        // Bounded wait: resume() never settles when the browser refuses it (no tap yet).
+        await Promise.race([this.audioCtx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
       }
 
-      await this.audioCtx.audioWorklet.addModule('/audio-processor.js');
+      await ensureWorkletModule(this.audioCtx, '/audio-processor.js');
 
       this.sourceNode = this.audioCtx.createMediaStreamSource(this.stream);
       this.workletNode = new AudioWorkletNode(this.audioCtx, 'pcm-downsampler-processor');
@@ -60,7 +65,7 @@ export class WebAudioCapture implements IAudioCapture {
       let candidateChunks: ArrayBuffer[] = [];
       let candidateMaxRms = 0;
       const preRollBuffer: ArrayBuffer[] = [];
-      const HANGOVER_CHUNKS = 20; // ~1600ms (1.6s) natural thinking & breathing window for English learners
+      const HANGOVER_CHUNKS = 8; // ~640ms snappy silence cutoff while preserving mid-clause pauses via pre-roll
 
       this.workletNode.port.onmessage = (event) => {
         if (!this.recording) return;
@@ -77,13 +82,16 @@ export class WebAudioCapture implements IAudioCapture {
           }
           const rms = Math.sqrt(sumSquares / int16.length);
 
-          // Update adaptive noise floor during silence
+          // Update adaptive noise floor during quiet room / idle ambiance (prevent fan noise from sticking below threshold)
           if (rms < 0.016) {
             noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+          } else if (!isSpeaking && rms < 0.045) {
+            noiseFloor = Math.min(0.032, noiseFloor * 0.985 + rms * 0.015);
           }
 
           // Check if speaker is outputting AI audio or room echo is decaying
           if (this.callbacks?.isOutputPlaying?.()) {
+            const wasSpeaking = isSpeaking;
             if (isSpeaking) {
               isSpeaking = false;
               hangoverRemaining = 0;
@@ -92,6 +100,9 @@ export class WebAudioCapture implements IAudioCapture {
             candidateChunks = [];
             candidateMaxRms = 0;
             this.callbacks?.onVolumeChange?.(0);
+            if (wasSpeaking) {
+              this.callbacks?.onVoiceEnd?.();
+            }
             return;
           }
 
@@ -144,7 +155,6 @@ export class WebAudioCapture implements IAudioCapture {
 
             if (isSpeaking) {
               isSpeaking = false;
-              console.log(`[${getLogTimestamp()}] 🛑 [User Silent] Speech turn ended (RMS=${rms.toFixed(3)})`);
               this.callbacks?.onVoiceEnd?.();
             }
 
@@ -188,12 +198,8 @@ export class WebAudioCapture implements IAudioCapture {
       this.stream = null;
     }
 
-    if (this.audioCtx) {
-      try {
-        await this.audioCtx.close();
-      } catch {}
-      this.audioCtx = null;
-    }
+    // The shared context is not closed: Maya's voice and the next call keep using it.
+    this.audioCtx = null;
 
     this.callbacks = null;
   }

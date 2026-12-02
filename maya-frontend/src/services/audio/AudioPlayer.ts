@@ -13,6 +13,8 @@ export interface IAudioPlayer {
   resume(): Promise<void>;
   playPcmChunk(base64Pcm: string): void;
   playFloat32Chunk?(samples: Float32Array): void;
+  /** 24 kHz 16-bit PCM (e.g. decoded ADPCM downlink); avoids a base64 round trip. */
+  playPcm16Chunk?(pcm: Int16Array): void;
   setJitterBuffer?(targetMs: number): void;
   flush(): void;
   clear(): void; // Barge-in instant interruption
@@ -20,6 +22,8 @@ export interface IAudioPlayer {
   isPlaying(): boolean;
   /** Maya's loudness at this exact moment of playback (RMS), for voice-synced visuals. */
   getOutputLevel?(): number;
+  /** Seconds of handed-over audio not yet heard (native only; drives caption sync). */
+  getPendingSec?(): number;
 }
 
 export const createAudioPlayer = (): IAudioPlayer => {

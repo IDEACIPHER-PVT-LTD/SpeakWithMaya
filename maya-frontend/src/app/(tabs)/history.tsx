@@ -651,7 +651,94 @@ function convertRecordToHistorySession(r: SessionHistoryRecord): HistorySession 
           };
 }
 
-export default function HistoryScreen() {
+function HistoryTourController({
+  tourBase,
+  isDesktop,
+  reviewReady,
+  selectedSessionId,
+  lang,
+}: {
+  tourBase: boolean;
+  isDesktop: boolean;
+  reviewReady: boolean;
+  selectedSessionId: string | null;
+  lang: ReturnType<typeof resolveTourLanguage>;
+}) {
+  const isFocused = useIsFocused();
+  const ready = isFocused && tourBase;
+  useFirstVisitTour(HISTORY_TOUR, ready && (isDesktop ? reviewReady : !selectedSessionId), { lang });
+  useFirstVisitTour(HISTORY_DETAIL_TOUR, ready && !isDesktop && Boolean(selectedSessionId) && reviewReady, { lang });
+  return null;
+}
+
+function SessionWaveformAndTime({
+  bars,
+  subscribe,
+  getClock,
+  onSeek,
+  isPlaying,
+  totalDurationSeconds,
+  sessionDurationSeconds,
+  recordingLengthString,
+}: {
+  bars: number[];
+  subscribe: (fn: () => void) => () => void;
+  getClock: () => { progress: number; timeSec: number };
+  onSeek: (fraction: number) => void;
+  isPlaying: boolean;
+  totalDurationSeconds: number;
+  sessionDurationSeconds?: number;
+  recordingLengthString?: string;
+}) {
+  const [clock, setClock] = useState(getClock);
+  useEffect(() => {
+    setClock(getClock());
+    return subscribe(() => setClock(getClock()));
+  }, [subscribe, getClock]);
+
+  return (
+    <>
+      <View style={styles.waveformContainer}>
+        {bars.map((barHeight, idx) => {
+          const fraction = idx / bars.length;
+          const isPlayed = fraction <= clock.progress;
+          return (
+            <Pressable
+              key={idx}
+              onPress={() => onSeek(fraction)}
+              hitSlop={{ top: 8, bottom: 8, left: 1, right: 1 }}
+              style={styles.waveformBarTouch}
+              accessibilityRole="button"
+              accessibilityLabel={`Seek to ${Math.round(fraction * 100)}%`}
+            >
+              <View
+                style={[
+                  styles.waveformBar,
+                  {
+                    height: barHeight,
+                    backgroundColor: isPlayed ? '#2B5BFF' : '#CBD5E1',
+                  },
+                ]}
+              />
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <Text style={styles.voiceDurationText}>
+        {isPlaying || clock.timeSec > 0
+          ? `${formatAudioTime(clock.timeSec)} / ${formatAudioTime(totalDurationSeconds || sessionDurationSeconds || 17)}`
+          : sessionDurationSeconds
+          ? formatAudioTime(sessionDurationSeconds)
+          : recordingLengthString && recordingLengthString !== '0:00'
+          ? recordingLengthString
+          : formatAudioTime(totalDurationSeconds || 17)}
+      </Text>
+    </>
+  );
+}
+
+function HistoryScreen() {
   const params = useLocalSearchParams<{ name?: string }>();
   const stats = useUserStats();
   const displayName = stats.displayName || params.name || 'Learner';
@@ -676,10 +763,25 @@ export default function HistoryScreen() {
   const [isTransitioningDetail, setIsTransitioningDetail] = useState(false);
   const [, startTransition] = useTransition();
 
-  // Audio Playback State
+  // Audio Playback State (progress + time live in a ref+subscription so ticks never re-render all 3,300 lines)
   const [isPlaying, setIsPlaying] = useState(false);
-  const [playbackProgress, setPlaybackProgress] = useState(0);
-  const [currentTimeSeconds, setCurrentTimeSeconds] = useState(0);
+  const playbackClockRef = useRef({ progress: 0, timeSec: 0 });
+  const playbackListenersRef = useRef(new Set<() => void>());
+  const subscribePlaybackClock = useCallback((fn: () => void) => {
+    playbackListenersRef.current.add(fn);
+    return () => {
+      playbackListenersRef.current.delete(fn);
+    };
+  }, []);
+  const getPlaybackClock = useCallback(() => playbackClockRef.current, []);
+  const setPlaybackProgress = useCallback((p: number) => {
+    playbackClockRef.current = { ...playbackClockRef.current, progress: p };
+    playbackListenersRef.current.forEach((fn) => fn());
+  }, []);
+  const setCurrentTimeSeconds = useCallback((t: number) => {
+    playbackClockRef.current = { ...playbackClockRef.current, timeSec: t };
+    playbackListenersRef.current.forEach((fn) => fn());
+  }, []);
   const [totalDurationSeconds, setTotalDurationSeconds] = useState(0);
   const [waveformBars, setWaveformBars] = useState<number[]>(() => generateSpeechEnvelopeBars(42));
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
@@ -796,8 +898,61 @@ export default function HistoryScreen() {
   };
 
 
+  const HISTORY_PAGE_SIZE = 12;
+  const [hasMoreHistory, setHasMoreHistory] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const historyOffsetRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+
+  const loadMoreHistory = useCallback(() => {
+    if (loadingMoreRef.current || !hasMoreHistory) return;
+    loadingMoreRef.current = true;
+    setIsLoadingMore(true);
+    const nextOffset = historyOffsetRef.current;
+    fetchPracticeSessionList({ limit: HISTORY_PAGE_SIZE, offset: nextOffset })
+      .then((records) => {
+        const rawCount = records?.length ?? 0;
+        historyOffsetRef.current = nextOffset + rawCount;
+        if (rawCount < HISTORY_PAGE_SIZE) {
+          setHasMoreHistory(false);
+        }
+        const validRecords = (records || []).filter(
+          (r) => !isIntroSessionTopic(r.topic, r.scenario_title || r.scenarioTitle, r.scenario_id || r.scenarioId),
+        );
+        if (validRecords.length > 0) {
+          const converted = validRecords.map((r) => convertRecordToHistorySession(r));
+          setAllSessions((prev) => {
+            const seen = new Set(prev.map((s) => s.id));
+            const next = [...prev, ...converted.filter((s) => !seen.has(s.id))];
+            cachedHistorySessions = next;
+            return next;
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        loadingMoreRef.current = false;
+        setIsLoadingMore(false);
+      });
+  }, [hasMoreHistory]);
+
+  const handleHistoryListScroll = useCallback(
+    (e: any) => {
+      const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+      if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 240) {
+        loadMoreHistory();
+      }
+    },
+    [loadMoreHistory],
+  );
+
   useEffect(() => {
-    fetchPracticeSessionList().then((records) => {
+    historyOffsetRef.current = 0;
+    setHasMoreHistory(true);
+    fetchPracticeSessionList({ limit: HISTORY_PAGE_SIZE, offset: 0 }).then((records) => {
+      const rawCount = records?.length ?? 0;
+      historyOffsetRef.current = rawCount;
+      setHasMoreHistory(rawCount >= HISTORY_PAGE_SIZE);
       const validRecords = (records || []).filter(
         (r) => !isIntroSessionTopic(r.topic, r.scenario_title || r.scenarioTitle, r.scenario_id || r.scenarioId)
       );
@@ -1353,7 +1508,6 @@ export default function HistoryScreen() {
   ];
 
   // First-visit guided tours (list + review on desktop; list now and review on first open on phone)
-  const isFocused = useIsFocused();
   const tourStore = useOnboardingStore();
   const tourLang = resolveTourLanguage(tourStore.user?.nativeLanguage ?? tourStore.nativeLanguage);
   const searchTourRef = useTourTarget('history.search');
@@ -1361,14 +1515,17 @@ export default function HistoryScreen() {
   const recordingTourRef = useTourTarget('history.recording');
   const transcriptTourRef = useTourTarget('history.transcript');
   const reviewReady = Boolean(activeSession) && activeSession?.detailsLoaded !== false && !isTransitioningDetail;
-  const historyTourBase = isFocused && !isLoading && allSessions.length > 0 && activePopup === null && !isFilterModalOpen;
-  useFirstVisitTour(HISTORY_TOUR, historyTourBase && (isDesktop ? reviewReady : !selectedSessionId), { lang: tourLang });
-  useFirstVisitTour(HISTORY_DETAIL_TOUR, historyTourBase && !isDesktop && Boolean(selectedSessionId) && reviewReady, {
-    lang: tourLang,
-  });
+  const historyTourBase = !isLoading && allSessions.length > 0 && activePopup === null && !isFilterModalOpen;
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      <HistoryTourController
+        tourBase={historyTourBase}
+        isDesktop={isDesktop}
+        reviewReady={reviewReady}
+        selectedSessionId={selectedSessionId}
+        lang={tourLang}
+      />
       <View style={styles.layoutRoot}>
         {/* ================================================================== */}
         {/* DESKTOP SIDEBAR NAVIGATION */}
@@ -1442,6 +1599,8 @@ export default function HistoryScreen() {
                     style={styles.desktopSessionsScroll}
                     showsVerticalScrollIndicator={false}
                     contentContainerStyle={styles.desktopSessionsScrollContent}
+                    onScroll={handleHistoryListScroll}
+                    scrollEventThrottle={100}
                   >
                     {isLoading ? (
                       <View style={styles.skeletonContainer}>
@@ -1558,40 +1717,17 @@ export default function HistoryScreen() {
                                 {/* Play/Pause Button */}
                                 <PlayToggle playing={isPlaying} size={44} onPress={() => togglePlay()} />
 
-                                {/* Waveform Visualizer */}
-                                <View style={styles.waveformContainer}>
-                                  {waveformBars.map((barHeight, idx) => {
-                                    const fraction = idx / waveformBars.length;
-                                    const isPlayed = fraction <= playbackProgress;
-                                    return (
-                                      <Pressable
-                                        key={idx}
-                                        onPress={() => handleSeek(fraction)}
-                                        hitSlop={{ top: 8, bottom: 8, left: 1, right: 1 }}
-                                        style={styles.waveformBarTouch}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={`Seek to ${Math.round(fraction * 100)}%`}
-                                      >
-                                        <View
-                                          style={[
-                                            styles.waveformBar,
-                                            {
-                                              height: barHeight,
-                                              backgroundColor: isPlayed ? '#2B5BFF' : '#CBD5E1',
-                                            },
-                                          ]}
-                                        />
-                                      </Pressable>
-                                    );
-                                  })}
-                                </View>
-
-                                {/* Time & Speed Controls */}
-                                <Text style={styles.voiceDurationText}>
-                                  {isPlaying || currentTimeSeconds > 0
-                                    ? `${formatAudioTime(currentTimeSeconds)} / ${formatAudioTime(totalDurationSeconds || activeSession.durationSeconds || 17)}`
-                                    : (activeSession.durationSeconds ? formatAudioTime(activeSession.durationSeconds) : (activeSession.recordingLengthString && activeSession.recordingLengthString !== '0:00' ? activeSession.recordingLengthString : formatAudioTime(totalDurationSeconds || 17)))}
-                                </Text>
+                                {/* Waveform Visualizer + Time */}
+                                <SessionWaveformAndTime
+                                  bars={waveformBars}
+                                  subscribe={subscribePlaybackClock}
+                                  getClock={getPlaybackClock}
+                                  onSeek={handleSeek}
+                                  isPlaying={isPlaying}
+                                  totalDurationSeconds={totalDurationSeconds}
+                                  sessionDurationSeconds={activeSession.durationSeconds}
+                                  recordingLengthString={activeSession.recordingLengthString}
+                                />
                                 <SpeedPill speed={playbackSpeed} onPress={cyclePlaybackSpeed} />
                               </View>
                             ) : (
@@ -1820,6 +1956,8 @@ export default function HistoryScreen() {
                 ]}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.mobileListScrollContent}
+                onScroll={handleHistoryListScroll}
+                scrollEventThrottle={100}
               >
                 {/* Header */}
                 <View style={styles.mobileTitleSection}>
@@ -1898,6 +2036,11 @@ export default function HistoryScreen() {
                       ))}
                     </View>
                   ))
+                )}
+                {isLoadingMore && (
+                  <View style={{ paddingVertical: 16, alignItems: 'center' }}>
+                    <ActivityIndicator size="small" color="#2B5BFF" />
+                  </View>
                 )}
               </ScrollView>
 
@@ -1981,38 +2124,16 @@ export default function HistoryScreen() {
                           <View style={styles.voicePlayerRow}>
                             <PlayToggle playing={isPlaying} size={42} onPress={() => togglePlay()} />
 
-                            <View style={styles.waveformContainer}>
-                              {waveformBars.slice(0, 32).map((barHeight, idx) => {
-                                const fraction = idx / 32;
-                                const isPlayed = fraction <= playbackProgress;
-                                return (
-                                  <Pressable
-                                    key={idx}
-                                    onPress={() => handleSeek(fraction)}
-                                    hitSlop={{ top: 8, bottom: 8, left: 1, right: 1 }}
-                                    style={styles.waveformBarTouch}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Seek to ${Math.round(fraction * 100)}%`}
-                                  >
-                                    <View
-                                      style={[
-                                        styles.waveformBar,
-                                        {
-                                          height: barHeight,
-                                          backgroundColor: isPlayed ? '#2B5BFF' : '#CBD5E1',
-                                        },
-                                      ]}
-                                    />
-                                  </Pressable>
-                                );
-                              })}
-                            </View>
-
-                            <Text style={styles.voiceDurationText}>
-                              {isPlaying || currentTimeSeconds > 0
-                                ? `${formatAudioTime(currentTimeSeconds)} / ${formatAudioTime(totalDurationSeconds || activeSession.durationSeconds || 17)}`
-                                : (activeSession.durationSeconds ? formatAudioTime(activeSession.durationSeconds) : (activeSession.recordingLengthString && activeSession.recordingLengthString !== '0:00' ? activeSession.recordingLengthString : formatAudioTime(totalDurationSeconds || 17)))}
-                            </Text>
+                            <SessionWaveformAndTime
+                              bars={waveformBars.slice(0, 32)}
+                              subscribe={subscribePlaybackClock}
+                              getClock={getPlaybackClock}
+                              onSeek={handleSeek}
+                              isPlaying={isPlaying}
+                              totalDurationSeconds={totalDurationSeconds}
+                              sessionDurationSeconds={activeSession.durationSeconds}
+                              recordingLengthString={activeSession.recordingLengthString}
+                            />
                             <SpeedPill speed={playbackSpeed} onPress={cyclePlaybackSpeed} />
                           </View>
                         ) : (
@@ -3308,3 +3429,5 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 });
+
+export default React.memo(HistoryScreen);

@@ -4,6 +4,7 @@ import { useOnboardingStore, OnboardingStore } from '@/services/store/onboarding
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
 import { fetchPracticeSessionSummaries } from '@/services/supabase';
 import { authService } from '@/services/auth/auth-service';
+import { AppStorage } from '@/services/storage/storage-adapter';
 import { levelProgress } from '@/utils/levels';
 import { onStatsChanged } from '@/services/stats-events';
 
@@ -48,7 +49,8 @@ export interface UserStats {
   memberSinceText: string;
   dailyGoalDisplay: string;
 
-  // Actions
+  // Actions & Loading State
+  isStatsLoading: boolean;
   refreshStats: () => Promise<void>;
   /**
    * Latest server XP + the total already celebrated (profiles.last_seen_xp). In memory only,
@@ -123,11 +125,13 @@ function loadInitialStatsCache(): CachedStats {
 }
 
 let globalStatsCache: CachedStats = loadInitialStatsCache();
+let hasResolvedStatsOnce = Platform.OS === 'web' && getStoredStatsCache() !== null;
 const statsListeners = new Set<(stats: CachedStats) => void>();
 let inFlightRefreshPromise: Promise<void> | null = null;
 
 export function updateGlobalStats(newStats: CachedStats, userId?: string) {
   globalStatsCache = newStats;
+  hasResolvedStatsOnce = true;
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
     try {
       window.localStorage.setItem(STATS_CACHE_KEY_DEFAULT, JSON.stringify(newStats));
@@ -135,6 +139,9 @@ export function updateGlobalStats(newStats: CachedStats, userId?: string) {
         window.localStorage.setItem(`${STATS_CACHE_KEY_PREFIX}${userId}`, JSON.stringify(newStats));
       }
     } catch {}
+  } else {
+    const key = userId ? `${STATS_CACHE_KEY_PREFIX}${userId}` : STATS_CACHE_KEY_DEFAULT;
+    void AppStorage.setItem(key, JSON.stringify(newStats)).catch(() => {});
   }
   for (const listener of statsListeners) {
     listener(globalStatsCache);
@@ -143,6 +150,7 @@ export function updateGlobalStats(newStats: CachedStats, userId?: string) {
 
 export function clearStatsCache() {
   globalStatsCache = { earnedXp: 0, completedLessonsCount: 0, rank: null, practicedMinutes: 0 };
+  hasResolvedStatsOnce = false;
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
     try {
       window.localStorage.removeItem(STATS_CACHE_KEY_DEFAULT);
@@ -153,6 +161,8 @@ export function clearStatsCache() {
         }
       }
     } catch {}
+  } else {
+    void AppStorage.removeItem(STATS_CACHE_KEY_DEFAULT).catch(() => {});
   }
   for (const listener of statsListeners) {
     listener(globalStatsCache);
@@ -166,20 +176,37 @@ OnboardingStore.subscribe((state) => {
   }
 });
 
+function formatDurationLeft(diffMs: number): string {
+  const totalMins = Math.max(1, Math.ceil(diffMs / 60000));
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  if (days >= 1) {
+    return hours > 0 ? `Resets in ${days}d ${hours}h` : `Resets in ${days}d`;
+  }
+  if (hours >= 1) {
+    return `Resets in ${hours}h ${mins}m`;
+  }
+  return `Resets in ${mins}m`;
+}
+
 function calculateResetsIn(resetAt?: string, isStarter: boolean = false): string {
+  const now = Date.now();
+  if (resetAt) {
+    try {
+      const target = new Date(resetAt).getTime();
+      if (Number.isFinite(target) && target > now) {
+        return formatDurationLeft(target - now);
+      }
+    } catch {}
+  }
   if (isStarter) {
-    return 'Resets daily';
+    // Daily starter quota resets at next midnight
+    const nextMidnight = new Date(now);
+    nextMidnight.setHours(24, 0, 0, 0);
+    return formatDurationLeft(nextMidnight.getTime() - now);
   }
-  if (!resetAt) return 'Resets in 30 days';
-  try {
-    const diffMs = new Date(resetAt).getTime() - Date.now();
-    const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-    if (diffDays <= 0) return 'Resets today';
-    if (diffDays === 1) return 'Resets tomorrow';
-    return `Resets in ${diffDays} days`;
-  } catch {
-    return 'Resets in 30 days';
-  }
+  return 'Resets in 30d';
 }
 
 function computeInitials(name: string): string {
@@ -218,16 +245,47 @@ export function useUserStats(): UserStats {
     return globalStatsCache;
   });
 
+  const [isStatsLoading, setIsStatsLoading] = useState<boolean>(() => !hasResolvedStatsOnce);
+
   useEffect(() => {
     // Keep local component state in sync with global cache updates
     const listener = (newStats: CachedStats) => {
       setStatsState(newStats);
+      if (hasResolvedStatsOnce) setIsStatsLoading(false);
     };
     statsListeners.add(listener);
     return () => {
       statsListeners.delete(listener);
     };
   }, []);
+
+  // Hydrate cached stats from AppStorage on native so Level/XP appear immediately
+  useEffect(() => {
+    if (Platform.OS === 'web' || hasResolvedStatsOnce) return;
+    let mounted = true;
+    const key = user?.id ? `${STATS_CACHE_KEY_PREFIX}${user.id}` : STATS_CACHE_KEY_DEFAULT;
+    AppStorage.getItem(key)
+      .then((raw) => raw ?? (user?.id ? AppStorage.getItem(STATS_CACHE_KEY_DEFAULT) : null))
+      .then((raw) => {
+        if (!mounted || !raw || hasResolvedStatsOnce) return;
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.earnedXp === 'number') {
+          updateGlobalStats(
+            {
+              earnedXp: parsed.earnedXp,
+              completedLessonsCount: parsed.completedLessonsCount || 0,
+              rank: typeof parsed.rank === 'number' && parsed.rank > 0 ? parsed.rank : null,
+              practicedMinutes: parsed.practicedMinutes || 0,
+            },
+            user?.id,
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [user?.id]);
 
   // When user ID is hydrated, load user-specific stats cache if available
   useEffect(() => {
@@ -391,6 +449,8 @@ export function useUserStats(): UserStats {
         );
       } catch {}
       finally {
+        hasResolvedStatsOnce = true;
+        setIsStatsLoading(false);
         inFlightRefreshPromise = null;
       }
     })();
@@ -484,6 +544,7 @@ export function useUserStats(): UserStats {
     nativeLanguageDisplay,
     memberSinceText,
     dailyGoalDisplay,
+    isStatsLoading,
     refreshStats,
     xpSnapshot: serverXpSnapshot,
   };

@@ -4229,7 +4229,10 @@ ${memoryPart}`;
    *   when it is opened, via getUserSessions(userId, { sessionId })).
    * options.sessionId: only that session (must belong to userId), with full details.
    */
-  async getUserSessions(userId?: string, options: { light?: boolean; sessionId?: string } = {}) {
+  async getUserSessions(
+    userId?: string,
+    options: { light?: boolean; sessionId?: string; limit?: number; offset?: number } = {},
+  ) {
     if (!this.supabase) {
       return [];
     }
@@ -4260,8 +4263,11 @@ ${memoryPart}`;
         query = query.eq('id', options.sessionId);
       }
 
-      // Bound to latest 50 sessions for high responsiveness
-      const { data: rawSessions, error } = await query.order('created_at', { ascending: false }).limit(50);
+      const pageLimit = options.limit && options.limit > 0 ? Math.min(options.limit, 50) : 50;
+      const pageOffset = options.offset && options.offset >= 0 ? options.offset : 0;
+      const { data: rawSessions, error } = await query
+        .order('created_at', { ascending: false })
+        .range(pageOffset, pageOffset + pageLimit - 1);
 
       if (error) {
         this.logger.error(`Error querying user sessions from Supabase: ${error.message}`);

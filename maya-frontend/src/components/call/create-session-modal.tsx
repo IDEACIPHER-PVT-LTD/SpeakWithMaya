@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
   Animated,
   Easing,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
@@ -193,9 +194,11 @@ export function CreateSessionModal({
   // Smooth Entry / Exit Animations
   const modalAnim = useRef(new Animated.Value(0)).current;
   const pickerAnim = useRef(new Animated.Value(0)).current;
+  const [isStarting, setIsStarting] = useState(false);
 
   useEffect(() => {
     if (visible) {
+      setIsStarting(false);
       setSelectedMinutes(starterMinutes);
       setLanguageHelp(userDefaultLanguageHelp);
       setAiCorrections(userDefaultCorrection);
@@ -281,6 +284,8 @@ export function CreateSessionModal({
   };
 
   const handleStart = () => {
+    if (isStarting) return;
+    setIsStarting(true);
     let langMode: LanguageHelpMode = 'english';
     let sStyle: SinhalaStyleMode | undefined = undefined;
 
@@ -305,16 +310,19 @@ export function CreateSessionModal({
 
     const finalTopic = initialTopic?.trim() || (scenarioTitle ? `${scenarioTitle} practice` : 'General Spoken English Practice');
 
-    onStartSession({
-      durationMinutes: selectedMinutes,
-      durationSeconds: selectedMinutes * 60,
-      languageMode: langMode,
-      sinhalaStyle: sStyle,
-      aiSuggestions,
-      aiCorrectionsMode,
-      topic: finalTopic,
-      scenarioId,
-      scenarioTitle,
+    // Let the "Starting..." spinner paint on frame 1 before closing & pushing /call
+    requestAnimationFrame(() => {
+      onStartSession({
+        durationMinutes: selectedMinutes,
+        durationSeconds: selectedMinutes * 60,
+        languageMode: langMode,
+        sinhalaStyle: sStyle,
+        aiSuggestions,
+        aiCorrectionsMode,
+        topic: finalTopic,
+        scenarioId,
+        scenarioTitle,
+      });
     });
   };
 
@@ -728,12 +736,23 @@ export function CreateSessionModal({
 
               <Pressable
                 ref={startTourRef}
-                style={({ pressed }) => [styles.startBtn, pressed && styles.startBtnPressed]}
+                style={({ pressed }) => [styles.startBtn, (pressed || isStarting) && styles.startBtnPressed]}
                 onPress={handleStart}
+                disabled={isStarting}
                 accessibilityRole="button"
+                accessibilityState={{ disabled: isStarting, busy: isStarting }}
               >
-                <Text style={styles.startBtnText}>Start Session</Text>
-                <Feather name="arrow-right" size={17} color="#FFFFFF" />
+                {isStarting ? (
+                  <>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <Text style={styles.startBtnText}>Starting...</Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.startBtnText}>Start Session</Text>
+                    <Feather name="arrow-right" size={17} color="#FFFFFF" />
+                  </>
+                )}
               </Pressable>
             </View>
 

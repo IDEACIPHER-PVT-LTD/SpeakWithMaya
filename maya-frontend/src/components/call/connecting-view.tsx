@@ -289,60 +289,69 @@ export function ConnectingView({
     useNative,
   ]);
 
-  // Looping micro-motion for tip icons (skipped when the user prefers reduced motion)
+  // Looping micro-motion for tip icons (skipped when the user prefers reduced motion).
+  // Use setTimeout for the stagger instead of Animated.sequence([delay, Animated.loop(...)])
+  // because Android's native driver can stall nested sequence+loop composites, and reset
+  // rippleAnims[i] back to 0 each cycle so the ring keeps expanding after the first pulse.
   useEffect(() => {
     if (reduceMotion) return;
+    let cancelled = false;
     const loops: Animated.CompositeAnimation[] = [];
+    const timers: ReturnType<typeof setTimeout>[] = [];
 
     TIPS.forEach((tip, i) => {
       const startDelay = 500 + i * 250;
-
-      // Back-and-forth motion on the icon itself
-      loops.push(
-        Animated.sequence([
-          Animated.delay(startDelay),
-          Animated.loop(
-            Animated.sequence([
-              Animated.timing(iconIdleAnims[i], {
-                toValue: 1,
-                duration: tip.duration,
-                easing: Easing.inOut(Easing.sin),
-                useNativeDriver: useNative,
-              }),
-              Animated.timing(iconIdleAnims[i], {
-                toValue: 0,
-                duration: tip.duration,
-                easing: Easing.inOut(Easing.sin),
-                useNativeDriver: useNative,
-              }),
-            ])
-          ),
-        ])
-      );
-
-      // Expanding ring behind the badge (wifi signal / mic sound)
-      if (tip.ripple) {
-        loops.push(
+      const t = setTimeout(() => {
+        if (cancelled) return;
+        const idleLoop = Animated.loop(
           Animated.sequence([
-            Animated.delay(startDelay),
-            Animated.loop(
-              Animated.sequence([
-                Animated.timing(rippleAnims[i], {
-                  toValue: 1,
-                  duration: 1500,
-                  easing: Easing.out(Easing.quad),
-                  useNativeDriver: useNative,
-                }),
-                Animated.delay(600),
-              ])
-            ),
-          ])
+            Animated.timing(iconIdleAnims[i], {
+              toValue: 1,
+              duration: tip.duration,
+              easing: Easing.inOut(Easing.sin),
+              useNativeDriver: useNative,
+            }),
+            Animated.timing(iconIdleAnims[i], {
+              toValue: 0,
+              duration: tip.duration,
+              easing: Easing.inOut(Easing.sin),
+              useNativeDriver: useNative,
+            }),
+          ]),
         );
-      }
+        loops.push(idleLoop);
+        idleLoop.start();
+
+        if (tip.ripple) {
+          rippleAnims[i].setValue(0);
+          const rippleLoop = Animated.loop(
+            Animated.sequence([
+              Animated.timing(rippleAnims[i], {
+                toValue: 1,
+                duration: 1500,
+                easing: Easing.out(Easing.quad),
+                useNativeDriver: useNative,
+              }),
+              Animated.delay(600),
+              Animated.timing(rippleAnims[i], {
+                toValue: 0,
+                duration: 0,
+                useNativeDriver: useNative,
+              }),
+            ]),
+          );
+          loops.push(rippleLoop);
+          rippleLoop.start();
+        }
+      }, startDelay);
+      timers.push(t);
     });
 
-    loops.forEach((l) => l.start());
-    return () => loops.forEach((l) => l.stop());
+    return () => {
+      cancelled = true;
+      timers.forEach(clearTimeout);
+      loops.forEach((l) => l.stop());
+    };
   }, [reduceMotion, iconIdleAnims, rippleAnims, useNative]);
 
   // 5. Spring pop when `isConnected` turns true

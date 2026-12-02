@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, Profiler } from 'react';
+import { AUDIO_DEBUG } from '@/utils/audio-debug';
 import {
   View,
   Text,
@@ -16,7 +17,7 @@ import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { AmbientGlow } from '@/components/call/ambient-glow';
 import { Radii } from '@/theme/tokens';
 import { EndCallIcon } from '@/components/icons/call-icons';
-import { ToastPill, ToastPillPreset } from '@/components/ui/toast-pill';
+import { ToastPill, ToastPillPreset, ToastSpeakerLoudIcon } from '@/components/ui/toast-pill';
 import {
   GrammarFeedbackModal,
 } from '@/components/call/grammar-feedback-modal';
@@ -48,7 +49,7 @@ import { OnboardingStore } from '@/services/store/onboarding-store';
 import { authService } from '@/services/auth/auth-service';
 import { useUserStats } from '@/hooks/useUserStats';
 
-export default function CallScreen() {
+function CallScreenInner() {
   const params = useLocalSearchParams<{
     phone?: string;
     name?: string;
@@ -269,8 +270,14 @@ export default function CallScreen() {
       return;
     }
 
-    liveCall.startCall();
+    // Let ConnectingView paint its first frame before audio/mic/WebSocket setup runs
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (!cancelled) liveCall.startCall();
+    });
     return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
       liveCallRef.current.endCall(false);
     };
   }, []);
@@ -287,7 +294,6 @@ export default function CallScreen() {
   const hintsHistoryRef = useRef<string[]>([]);
   const hintsUsedCountRef = useRef<number>(0);
   const hasRevealedHintThisTurnRef = useRef<boolean>(false);
-  const lastPrefetchedHintPromptRef = useRef<string>('');
   const hintPromptRef = useRef<string>('');
   const isFetchingHintRef = useRef<boolean>(false);
 
@@ -308,7 +314,6 @@ export default function CallScreen() {
       setHintData(null);
       hintPromptRef.current = '';
       hasRevealedHintThisTurnRef.current = false;
-      lastPrefetchedHintPromptRef.current = '';
       isFetchingHintRef.current = false;
     }
   }, [liveCall.status]);
@@ -374,10 +379,16 @@ export default function CallScreen() {
   // Timer & Farewell logic
   const hasTriggeredFarewellRef = useRef(false);
   const farewellGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isTimeUp = liveCall.secondsElapsed >= targetDuration && liveCall.secondsElapsed > 0;
+  // The server can shorten the call when the minute balance runs out before the picked duration
+  const callDuration =
+    !isIntro && liveCall.sessionLimitSeconds && liveCall.sessionLimitSeconds < targetDuration
+      ? liveCall.sessionLimitSeconds
+      : targetDuration;
+  const isMinutesExhausted = !isIntro && liveCall.wrapupReason === 'minutes_exhausted';
+  const isTimeUp =liveCall.secondsElapsed >= callDuration && liveCall.secondsElapsed > 0;
 
-  const displayedElapsed = Math.min(liveCall.secondsElapsed, targetDuration);
-  const remainingSeconds = Math.max(0, targetDuration - displayedElapsed);
+  const displayedElapsed = Math.min(liveCall.secondsElapsed, callDuration);
+  const remainingSeconds = Math.max(0, callDuration - displayedElapsed);
   const isFarewellPhase = isTimeUp && hasTriggeredFarewellRef.current;
   const [isConcludingCall, setIsConcludingCall] = useState(false);
 
@@ -391,54 +402,7 @@ export default function CallScreen() {
     }
   }, [isWrappingUp]);
 
-  // Background prefetch: when Maya finishes speaking a prompt, silently fetch hint in background so it displays instantly on tap
-  useEffect(() => {
-    if (liveCall.status !== 'listening' || isWrappingUp) return;
-
-    // Use current spoken subtitles from Maya for the current turn (never stale previousSubtitles)
-    const question = (liveCall.subtitles || '').trim() || effectiveTopic;
-    if (!question || question.length < 3) return;
-
-    const norm = question.toLowerCase().trim().replace(/[?!.,]/g, '');
-    if (lastPrefetchedHintPromptRef.current === norm || isFetchingHintRef.current) {
-      return;
-    }
-
-    lastPrefetchedHintPromptRef.current = norm;
-    isFetchingHintRef.current = true;
-
-    fetchHint(question, {
-      topic: effectiveTopic,
-      level: params.level,
-      scenarioId: params.scenarioId,
-      userName: effectiveUserName,
-      sessionId: liveCall.sessionId,
-      isPrefetch: true,
-    })
-      .then((res) => {
-        isFetchingHintRef.current = false;
-        // Verify Maya is still listening and the active question has not changed during fetch
-        const currentActive = (liveCall.subtitles || '').trim() || effectiveTopic;
-        const currentNorm = currentActive.toLowerCase().trim().replace(/[?!.,]/g, '');
-        if (currentNorm === norm && res && res.hintEnglish) {
-          hintPromptRef.current = norm;
-          setHintData(res);
-          setIsHintLoading(false);
-        }
-      })
-      .catch(() => {
-        isFetchingHintRef.current = false;
-      });
-  }, [
-    liveCall.status,
-    liveCall.subtitles,
-    isWrappingUp,
-    effectiveTopic,
-    effectiveUserName,
-    liveCall.sessionId,
-    params.level,
-    params.scenarioId,
-  ]);
+  // Hints are fetched on-demand when the student taps the Hint button (prevents burning Flash quota every turn)
 
   const handleToggleHint = async () => {
     // Only allow hint interaction while Maya is done speaking and waiting/listening for user
@@ -547,7 +511,7 @@ export default function CallScreen() {
       (liveCall.status === 'speaking' || liveCall.status === 'listening')
     ) {
       hasTriggeredFarewellRef.current = true;
-      console.log(`[call.tsx] ⏰ Session time reached (${targetDuration}s) -> dispatching farewell cue to Maya`);
+      console.log(`[call.tsx] ⏰ Session time reached (${callDuration}s) -> dispatching farewell cue to Maya`);
       liveCall.sendTimeWrapupCue(0);
 
       farewellGraceTimerRef.current = setTimeout(() => {
@@ -828,13 +792,18 @@ export default function CallScreen() {
 
   // Animate glows reactively based on voice strength and call status
   // (Yields when Intro Guide is actively demonstrating glows on steps 0 & 1)
+  // Native: levels arrive by subscription (no re-render per volume change); web: from state.
+  const { subscribeVoiceLevels, getVoiceLevels } = liveCall;
   useEffect(() => {
     if (guideStepIndex !== null) return;
 
+    const animateGlows = () => {
+    const userVolume = useNative ? getVoiceLevels().user : liveCall.userVolume;
+    const modelVolume = useNative ? getVoiceLevels().model : liveCall.modelVolume;
     if (liveCall.status === 'speaking') {
-      const isMayaProjecting = liveCall.modelVolume > 0.04;
-      const targetBlueOpacity = 0.42 + Math.min(1, liveCall.modelVolume * 1.15) * 0.58;
-      const targetBlueScale = 1.0 + Math.min(1, liveCall.modelVolume * 1.2) * 0.11;
+      const isMayaProjecting = modelVolume > 0.04;
+      const targetBlueOpacity = 0.42 + Math.min(1, modelVolume * 1.15) * 0.58;
+      const targetBlueScale = 1.0 + Math.min(1, modelVolume * 1.2) * 0.11;
 
       Animated.parallel([
         Animated.timing(purpleGlowAnim, {
@@ -860,8 +829,8 @@ export default function CallScreen() {
         }),
       ]).start();
     } else {
-      const isUserSpeaking = liveCall.userVolume > 0.02;
-      const boostedUserVol = Math.min(1, liveCall.userVolume * 1.3);
+      const isUserSpeaking = userVolume > 0.02;
+      const boostedUserVol = Math.min(1, userVolume * 1.3);
       const targetPurpleOpacity = 0.38 + boostedUserVol * 0.62;
       const targetPurpleScale = 1.0 + boostedUserVol * 0.34;
 
@@ -889,7 +858,12 @@ export default function CallScreen() {
         }),
       ]).start();
     }
-  }, [liveCall.status, liveCall.userVolume, liveCall.modelVolume, guideStepIndex, useNative]);
+    };
+
+    animateGlows();
+    if (!useNative) return;
+    return subscribeVoiceLevels(animateGlows);
+  }, [liveCall.status, liveCall.userVolume, liveCall.modelVolume, guideStepIndex, useNative, subscribeVoiceLevels, getVoiceLevels]);
 
   // Format mm:ss
   const formatTime = (secs: number) => {
@@ -917,7 +891,7 @@ export default function CallScreen() {
       ? 'user'
       : 'idle';
   const orbLevel =
-    guideStepIndex === 0 ? 0.12 : guideStepIndex === 1 ? 0.12 : orbMode === 'maya' ? liveCall.modelVolume : liveCall.userVolume;
+    guideStepIndex === 0 ? 0.12 : guideStepIndex === 1 ? 0.12 : useNative ? 0 : orbMode === 'maya' ? liveCall.modelVolume : liveCall.userVolume;
 
   const rewardsBlocked =
     liveCall.feedbackVisible ||
@@ -945,6 +919,38 @@ export default function CallScreen() {
   useEffect(() => {
     streakBonusXpRef.current = rewards.streakBonusXp;
   }, [rewards.streakBonusXp, rewards.sessionXp]);
+
+  const mobileOrbChild = useMemo(
+    () => (
+      <GoalRing size={52} progress={rewards.goalProgress}>
+        <View style={styles.avatarWrapperMobile}>
+          <Image
+            source={require('@/assets/images/maya-avatar.png')}
+            style={styles.avatarImage}
+            resizeMode="cover"
+            accessibilityLabel="Maya"
+          />
+        </View>
+      </GoalRing>
+    ),
+    [rewards.goalProgress],
+  );
+
+  const desktopOrbChild = useMemo(
+    () => (
+      <GoalRing size={88} progress={rewards.goalProgress}>
+        <View style={styles.avatarWrapperDesktop}>
+          <Image
+            source={require('@/assets/images/maya-avatar.png')}
+            style={styles.avatarImage}
+            resizeMode="cover"
+            accessibilityLabel="Maya"
+          />
+        </View>
+      </GoalRing>
+    ),
+    [rewards.goalProgress],
+  );
 
   const handleHangup = () => {
     if (isIntro) {
@@ -1154,17 +1160,8 @@ export default function CallScreen() {
 
                 <View style={styles.mobileHeaderInfo}>
                   <View ref={mobileAvatarRef} collapsable={false} style={styles.avatarDockLayer}>
-                  <VoiceOrb size={52} mode={orbMode} level={orbLevel} wakeKey={wakeKey} liveMaya={orbMode === 'maya' && guideStepIndex === null}>
-                  <GoalRing size={52} progress={rewards.goalProgress}>
-                    <View style={styles.avatarWrapperMobile}>
-                      <Image
-                        source={require('@/assets/images/maya-avatar.png')}
-                        style={styles.avatarImage}
-                        resizeMode="cover"
-                        accessibilityLabel="Maya"
-                      />
-                    </View>
-                  </GoalRing>
+                  <VoiceOrb size={52} mode={orbMode} level={orbLevel} wakeKey={wakeKey} liveMaya={orbMode === 'maya' && guideStepIndex === null} liveUser={useNative && orbMode === 'user' && guideStepIndex === null}>
+                    {mobileOrbChild}
                   </VoiceOrb>
                   <XpCounter sessionXp={rewards.sessionXp} gain={rewards.gain} busy={!!rewards.milestone} />
                   </View>
@@ -1187,7 +1184,7 @@ export default function CallScreen() {
                       />
                       <Text style={styles.timerText}>
                         {formatTime(displayedElapsed)}{' '}
-                        <Text style={styles.timerMax}>/ {formatTime(targetDuration)}</Text>
+                        <Text style={styles.timerMax}>/ {formatTime(callDuration)}</Text>
                       </Text>
                     </View>
                     <Text
@@ -1237,17 +1234,8 @@ export default function CallScreen() {
               {isWebOrDesktop && (
                 <View style={styles.desktopAvatarCard}>
                   <View ref={desktopAvatarRef} collapsable={false} style={styles.avatarDockLayer}>
-                  <VoiceOrb size={88} mode={orbMode} level={orbLevel} wakeKey={wakeKey} liveMaya={orbMode === 'maya' && guideStepIndex === null}>
-                  <GoalRing size={88} progress={rewards.goalProgress}>
-                    <View style={styles.avatarWrapperDesktop}>
-                      <Image
-                        source={require('@/assets/images/maya-avatar.png')}
-                        style={styles.avatarImage}
-                        resizeMode="cover"
-                        accessibilityLabel="Maya"
-                      />
-                    </View>
-                  </GoalRing>
+                  <VoiceOrb size={88} mode={orbMode} level={orbLevel} wakeKey={wakeKey} liveMaya={orbMode === 'maya' && guideStepIndex === null} liveUser={useNative && orbMode === 'user' && guideStepIndex === null}>
+                    {desktopOrbChild}
                   </VoiceOrb>
                   <XpCounter sessionXp={rewards.sessionXp} gain={rewards.gain} busy={!!rewards.milestone} />
                   </View>
@@ -1270,7 +1258,7 @@ export default function CallScreen() {
                       />
                       <Text style={styles.timerTextDesktop}>
                         {formatTime(displayedElapsed)}{' '}
-                        <Text style={styles.timerMax}>/ {formatTime(targetDuration)}</Text>
+                        <Text style={styles.timerMax}>/ {formatTime(callDuration)}</Text>
                       </Text>
                     </View>
                     <Text
@@ -1293,7 +1281,17 @@ export default function CallScreen() {
 
               {/* Session Ending & Network Connection Toast Pill */}
               <View style={styles.noticeWrapper}>
-                {introLockedNotice ? (
+                {liveCall.audioBlocked ? (
+                  // Only when the browser blocks sound: iPhone Safari after a page refresh (no
+                  // tap yet). Maya's voice is held until this tap, so nothing is missed.
+                  <ToastPill
+                    variant="info"
+                    text="Tap to hear Maya"
+                    icon={<ToastSpeakerLoudIcon color="#0284C7" size={15} />}
+                    visible={true}
+                    onPress={liveCall.unlockAudio}
+                  />
+                ) : introLockedNotice ? (
                   <ToastPill
                     variant="warning"
                     text={introLockedNotice}
@@ -1303,7 +1301,13 @@ export default function CallScreen() {
                   <ToastPill
                     preset={activeToastPreset}
                     secondsRemaining={activeToastPreset === 'session-ends' && remainingSeconds > 0 ? remainingSeconds : undefined}
-                    text={activeToastPreset === 'session-ends' && remainingSeconds === 0 ? 'Wrapping up session...' : undefined}
+                    text={
+                      activeToastPreset === 'session-ends' && remainingSeconds === 0
+                        ? isMinutesExhausted
+                          ? 'Your minutes are over · wrapping up...'
+                          : 'Wrapping up session...'
+                        : undefined
+                    }
                     visible={true}
                   />
                 ) : null}
@@ -1410,8 +1414,9 @@ export default function CallScreen() {
               type="purple-bottom"
               opacity={purpleGlowAnim}
               scale={purpleScaleAnim}
-              volume={guideStepIndex === 1 ? 0.75 : shapeVoiceLevel(liveCall.userVolume)}
+              volume={guideStepIndex === 1 ? 0.75 : useNative ? 0 : shapeVoiceLevel(liveCall.userVolume)}
               isActive={guideStepIndex === 1 || (liveCall.status === 'listening' && liveCall.userVolume > 0.02)}
+              liveUser={useNative && guideStepIndex !== 1}
             />
           </View>
         </Pressable>
@@ -1980,3 +1985,38 @@ const styles = StyleSheet.create({
     zIndex: 35,
   },
 });
+
+/**
+ * Diagnostics (AUDIO_DEBUG only): logs slow renders of the call screen and how often it re-renders,
+ * to find JS-thread stalls that freeze captions. No effect when the flag is off.
+ */
+let renderWindowStart = 0;
+let renderCount = 0;
+let renderMs = 0;
+function onCallScreenRender(_id: string, phase: string, actualDuration: number) {
+  const now = Date.now();
+  if (actualDuration > 30) {
+    console.log(`[RenderProfile] CallScreen ${phase} took ${Math.round(actualDuration)}ms`);
+  }
+  if (!renderWindowStart) renderWindowStart = now;
+  renderCount++;
+  renderMs += actualDuration;
+  if (now - renderWindowStart >= 2000) {
+    const secs = (now - renderWindowStart) / 1000;
+    console.log(
+      `[RenderProfile] CallScreen ${(renderCount / secs).toFixed(1)} renders/s, ${Math.round(renderMs / secs)}ms render time per second`,
+    );
+    renderWindowStart = now;
+    renderCount = 0;
+    renderMs = 0;
+  }
+}
+
+export default function CallScreen() {
+  if (!AUDIO_DEBUG) return <CallScreenInner />;
+  return (
+    <Profiler id="CallScreen" onRender={onCallScreenRender}>
+      <CallScreenInner />
+    </Profiler>
+  );
+}

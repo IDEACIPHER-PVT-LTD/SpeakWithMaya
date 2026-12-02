@@ -7,6 +7,7 @@ import { useOnboardingStore } from '@/services/store/onboarding-store';
 
 import { Ionicons } from '@expo/vector-icons';
 import { XpStarDock, type XpGainSignal } from '@/components/ui/xp-star-dock';
+import { Skeleton } from '@/components/ui/skeleton';
 
 export interface UserLevelBadgeProps {
   /** e.g. "Level 4" */
@@ -31,6 +32,8 @@ export interface UserLevelBadgeProps {
   accessibilityLabel?: string;
   /** New XP: a ⭐ "+N" docks on the avatar while the XP number counts up. */
   xpGain?: XpGainSignal | null;
+  /** Show skeleton placeholders while stats are still loading (avoids flashing Level 1 / 0 XP). */
+  loading?: boolean;
 }
 
 /**
@@ -51,6 +54,7 @@ export function UserLevelBadge({
   onPress,
   accessibilityLabel = 'View level progress',
   xpGain = null,
+  loading = false,
 }: UserLevelBadgeProps) {
   const progressWidth = `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%` as DimensionValue;
 
@@ -118,24 +122,34 @@ export function UserLevelBadge({
       accessibilityLabel={accessibilityLabel}
     >
       <View style={styles.levelProgressCol}>
-        <View style={styles.levelNameRow}>
-          <Text style={styles.levelName}>{levelLabel}</Text>
-          {isInactive ? (
-            <View style={styles.inactiveBadge}>
-              <View style={styles.inactiveDot} />
-              <Text style={styles.inactiveBadgeText}>INACTIVE</Text>
+        {loading ? (
+          <>
+            <Skeleton width={68} height={13} borderRadius={6} style={{ marginBottom: 4 }} />
+            <Skeleton width={76} height={10} borderRadius={5} style={{ marginBottom: 4 }} />
+            <Skeleton width={82} height={4} borderRadius={2} />
+          </>
+        ) : (
+          <>
+            <View style={styles.levelNameRow}>
+              <Text style={styles.levelName}>{levelLabel}</Text>
+              {isInactive ? (
+                <View style={styles.inactiveBadge}>
+                  <View style={styles.inactiveDot} />
+                  <Text style={styles.inactiveBadgeText}>INACTIVE</Text>
+                </View>
+              ) : badgeConfig.show ? (
+                <View style={[styles.proBadge, { backgroundColor: badgeConfig.bgColor }]}>
+                  {badgeConfig.icon}
+                  <Text style={styles.proBadgeText}>{badgeConfig.label}</Text>
+                </View>
+              ) : null}
             </View>
-          ) : badgeConfig.show ? (
-            <View style={[styles.proBadge, { backgroundColor: badgeConfig.bgColor }]}>
-              {badgeConfig.icon}
-              <Text style={styles.proBadgeText}>{badgeConfig.label}</Text>
+            <Text style={[styles.xpText, isInactive && styles.xpTextInactive]}>{xpLabel}</Text>
+            <View style={styles.miniProgressTrack}>
+              <View style={[styles.miniProgressFill, { width: progressWidth }]} />
             </View>
-          ) : null}
-        </View>
-        <Text style={[styles.xpText, isInactive && styles.xpTextInactive]}>{xpLabel}</Text>
-        <View style={styles.miniProgressTrack}>
-          <View style={[styles.miniProgressFill, { width: progressWidth }]} />
-        </View>
+          </>
+        )}
       </View>
       <View>
       {uploadedPhotoUri ? (

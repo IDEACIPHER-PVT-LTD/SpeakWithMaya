@@ -597,9 +597,12 @@ export function playSoundAsset(
   fallbackFn?: () => void,
   onEnded?: () => void,
   maxDurationMs?: number,
+  suppressMic: boolean = true,
 ): void {
   const estimatedDuration = maxDurationMs || 1000;
-  suppressMicDuringSound(estimatedDuration + 250);
+  if (suppressMic) {
+    suppressMicDuringSound(estimatedDuration + 250);
+  }
 
   let hasTriggeredEnded = false;
   const notifyEnded = () => {
@@ -806,7 +809,15 @@ export function playRewardSound(kind: 'xp' | 'streak' | 'milestone' | 'charge'):
           ? REWARD_STREAK_ASSET
           : REWARD_XP_ASSET;
   const volume = kind === 'milestone' || kind === 'charge' ? 0.6 : 0.45;
-  playSoundAsset(asset, volume, undefined, undefined, kind === 'milestone' ? 1300 : kind === 'charge' ? 1000 : 600);
+  const shouldSuppressMic = kind === 'milestone' || kind === 'charge';
+  playSoundAsset(
+    asset,
+    volume,
+    undefined,
+    undefined,
+    kind === 'milestone' ? 1300 : kind === 'charge' ? 1000 : 600,
+    shouldSuppressMic,
+  );
 }
 
 export function playGoodJobSound(): void {

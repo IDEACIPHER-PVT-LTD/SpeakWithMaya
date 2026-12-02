@@ -78,6 +78,23 @@ export function getMayaVoiceLevel(): number {
   }
 }
 
+// The learner's mic loudness (native calls). Visuals read it every frame instead of the call
+// screen re-rendering on every volume change (that cost 40-240ms per render and froze captions).
+let userSource: (() => number) | null = null;
+
+export function setUserVoiceLevelSource(fn: (() => number) | null) {
+  userSource = fn;
+}
+
+/** The learner's raw mic loudness right now (RMS 0..1), 0 when silent or blocked. */
+export function getUserVoiceLevel(): number {
+  try {
+    return userSource ? userSource() : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Maps the RMS loudness to a visible 0..1: speech RMS is ~0.03-0.25, so boost with a gentle
  * curve; quiet gaps between words drop to near zero, which is what makes the motion follow words.

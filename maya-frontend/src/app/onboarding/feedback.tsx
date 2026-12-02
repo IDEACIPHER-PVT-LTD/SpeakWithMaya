@@ -21,6 +21,7 @@ import {
   FeedbackItem,
 } from '@/utils/session-report-store';
 import { speakAsCallirrhoe, stopMayaVoiceFallback, isMayaVoiceCached } from '@/utils/maya-voice-fallback';
+import { playVoiceClip, type VoiceClipHandle } from '@/utils/maya-voice-clip';
 import { playableRecordingUrl } from '@/utils/recording-url';
 import { feedbackIntroText, feedbackLeadInText, feedbackBetterWaySentence, YOU_SAID_TEXT } from '@/utils/feedback-narration';
 import { playUnderstoodTapSound, playFinishReviewFanfare } from '@/services/sound/sound-service';
@@ -217,7 +218,7 @@ export default function SessionFeedbackScreen() {
   const [currentSpeakingCard, setCurrentSpeakingCard] = useState<
     'intro' | 'youSaid' | 'betterWay' | 'explanation' | null
   >(null);
-  const activeAudioElementRef = useRef<HTMLAudioElement | null>(null);
+  const activeUserClipRef = useRef<VoiceClipHandle | null>(null);
   const activeAudioResolveRef = useRef<(() => void) | null>(null);
   const sequenceIdRef = useRef<number>(0);
 
@@ -236,16 +237,11 @@ export default function SessionFeedbackScreen() {
   // Stop active playback on unmount, blur, slide change, or manual stop
   const stopActiveAudio = useCallback(() => {
     sequenceIdRef.current++;
-    if (activeAudioElementRef.current) {
+    if (activeUserClipRef.current) {
       try {
-        activeAudioElementRef.current.onended = null;
-        activeAudioElementRef.current.onerror = null;
-        activeAudioElementRef.current.pause();
-        activeAudioElementRef.current.currentTime = 0;
-        activeAudioElementRef.current.removeAttribute('src');
-        activeAudioElementRef.current.load();
+        activeUserClipRef.current.stop();
       } catch {}
-      activeAudioElementRef.current = null;
+      activeUserClipRef.current = null;
     }
     if (activeAudioResolveRef.current) {
       const resolveFn = activeAudioResolveRef.current;
@@ -361,57 +357,41 @@ export default function SessionFeedbackScreen() {
       const userAudioUrl = rawUrl.replace(/cl+fjfhdsjwkzgxwoolgp/g, 'clfjfhdsjwkzgxwoolgp');
 
       // Only load remote persistent HTTPS audio (Supabase storage), ignore expired in-memory blob: URLs
-      const isPersistentRemoteAudio = userAudioUrl &&
-        typeof window !== 'undefined' &&
-        (userAudioUrl.startsWith('http://') || userAudioUrl.startsWith('https://'));
+      const isPersistentRemoteAudio = Boolean(
+        userAudioUrl && (userAudioUrl.startsWith('http://') || userAudioUrl.startsWith('https://')),
+      );
 
       if (isPersistentRemoteAudio) {
         try {
-          const audio = new Audio(playableRecordingUrl(userAudioUrl));
-          audio.preload = 'auto';
-          activeAudioElementRef.current = audio;
-
-          audio.onplay = () => {
-            if (sequenceIdRef.current !== startSeqId) {
-              try {
-                audio.pause();
-              } catch {}
+          const handle = playVoiceClip(playableRecordingUrl(userAudioUrl), undefined, {
+            onPlay: () => {
+              if (sequenceIdRef.current !== startSeqId) {
+                try {
+                  handle.stop();
+                } catch {}
+                safeResolve();
+              }
+            },
+            onEnd: () => {
+              if (activeUserClipRef.current === handle) {
+                activeUserClipRef.current = null;
+              }
               safeResolve();
-            }
-          };
-
-          audio.onended = () => {
-            if (activeAudioElementRef.current === audio) {
-              activeAudioElementRef.current = null;
-            }
-            safeResolve();
-          };
-
-          audio.onerror = (e) => {
-            if (sequenceIdRef.current === startSeqId) {
-              console.warn('[SessionFeedback] Progressive audio stream error:', e);
-            }
-            if (activeAudioElementRef.current === audio) {
-              activeAudioElementRef.current = null;
-            }
-            safeResolve();
-          };
-
-          const playPromise = audio.play();
-          if (playPromise !== undefined) {
-            playPromise.catch((err) => {
+            },
+            onError: (err) => {
               if (sequenceIdRef.current === startSeqId) {
-                console.warn('[SessionFeedback] audio.play() rejected:', err);
+                console.warn('[SessionFeedback] User audio playback error:', err);
               }
-              if (activeAudioElementRef.current === audio) {
-                activeAudioElementRef.current = null;
+              if (activeUserClipRef.current === handle) {
+                activeUserClipRef.current = null;
               }
               safeResolve();
-            });
-          }
+            },
+          });
+          activeUserClipRef.current = handle;
         } catch (err) {
           console.warn('[SessionFeedback] Audio playback error:', err);
-          activeAudioElementRef.current = null;
+          activeUserClipRef.current = null;
           safeResolve();
         }
         return;

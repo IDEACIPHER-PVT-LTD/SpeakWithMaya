@@ -9,6 +9,8 @@ export interface AmbientGlowProps {
   volume?: number;
   /** Optional active flag to speed up fluid wave motion when voice is detected */
   isActive?: boolean;
+  /** Native: follow the learner's live mic level every frame instead of `volume` (no re-renders). */
+  liveUser?: boolean;
   /** Changes once when the call comes alive (web: edge sweep; native: ignored). */
   wakeKey?: number;
 }

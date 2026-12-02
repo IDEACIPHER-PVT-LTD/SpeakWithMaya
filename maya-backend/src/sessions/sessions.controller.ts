@@ -104,7 +104,12 @@ export class SessionsController {
 
   @Get('sessions')
   @UseGuards(AuthGuard)
-  async getSessions(@GetUser('id') userId: string, @Query('view') view?: string) {
+  async getSessions(
+    @GetUser('id') userId: string,
+    @Query('view') view?: string,
+    @Query('limit') limitRaw?: string,
+    @Query('offset') offsetRaw?: string,
+  ) {
     // ?view=summary: lightweight list for periodic stats sync (no transcripts,
     // corrections, storage listing or roadmap lookups)
     if (view === 'summary') {
@@ -117,7 +122,11 @@ export class SessionsController {
     }
     // ?view=list: history list without transcripts/corrections; details are loaded per session
     if (view === 'list') {
-      return this.sessionsService.getUserSessions(userId, { light: true });
+      const parsedLimit = limitRaw ? parseInt(limitRaw, 10) : NaN;
+      const parsedOffset = offsetRaw ? parseInt(offsetRaw, 10) : NaN;
+      const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 50) : 50;
+      const offset = Number.isFinite(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
+      return this.sessionsService.getUserSessions(userId, { light: true, limit, offset });
     }
     return this.sessionsService.getUserSessions(userId);
   }
