@@ -12,6 +12,14 @@ import { AuthService } from '../auth/auth.service.js';
 import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
 import { randomUUID } from 'node:crypto';
 import { isFakeLiveUpstreamEnabled, connectFakeLiveSession } from './fake-live-upstream.js';
+import {
+  createImaAdpcmState,
+  decodeImaAdpcm,
+  encodeImaAdpcm,
+  isImaAdpcmFrame,
+  pcmBytesToInt16,
+  type ImaAdpcmState,
+} from './ima-adpcm.js';
 import { isAllowedOrigin } from '../realtime/events.gateway.js';
 import type { IncomingMessage } from 'http';
 
@@ -38,6 +46,14 @@ interface ClientSessionState {
   opusEncoder?: any;
   /** Decodes client mic Opus (16kHz mono) back to PCM; set when the client advertised supportsUplinkOpus. */
   uplinkOpusDecoder?: any;
+  /**
+   * Native clients (Opus is too slow in JS on Hermes): Maya's audio goes out as binary IMA ADPCM
+   * frames (24 kHz, ~96 kbps) instead of base64 PCM in JSON (~512 kbps). Opus still wins when both are offered.
+   */
+  supportsAdpcm?: boolean;
+  adpcmEncState?: ImaAdpcmState;
+  /** Client may send mic audio as IMA ADPCM frames (16 kHz, ~64 kbps); confirmed to it in 'ready'. */
+  uplinkAdpcm?: boolean;
   opusPcmBuffer: Buffer;
   /**
    * Whether any mic audio arrived. The whole-call user/model PCM used to be kept here as well
@@ -953,7 +969,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   // ─── SAFE SEND WITH BACKPRESSURE ─────────────────────────────────────────────
 
-  private safeSendToClient(state: ClientSessionState, data: string) {
+  private safeSendToClient(state: ClientSessionState, data: string | Buffer) {
     const { ws } = state;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
@@ -1216,6 +1232,14 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           }
         }
 
+        // ADPCM (native clients). Downlink only when Opus is not in use; uplink is confirmed in 'ready'.
+        state.supportsAdpcm = !state.supportsOpus && !!message.supportsAdpcm;
+        state.adpcmEncState = createImaAdpcmState();
+        state.uplinkAdpcm = !!message.supportsUplinkAdpcm;
+        if (state.supportsAdpcm || state.uplinkAdpcm) {
+          this.addSessionLog(state, 'adpcm_enabled', `down=${state.supportsAdpcm} up=${state.uplinkAdpcm}`);
+        }
+
         // Uplink Opus: client compresses mic audio (~32 kbps instead of 256 kbps PCM). Only enabled when we
         // can decode it; the 'ready' message tells the client, and it keeps sending raw PCM until then.
         state.uplinkOpusDecoder = null;
@@ -1375,6 +1399,23 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return pcmParts.length > 0 ? Buffer.concat(pcmParts) : null;
   }
 
+  /** Mic audio from native clients: one self-contained IMA ADPCM frame -> 16 kHz PCM16 LE. */
+  private decodeUplinkAdpcm(state: ClientSessionState, frame: Buffer): Buffer | null {
+    const pcm = decodeImaAdpcm(frame);
+    if (!pcm) {
+      this.addSessionLog(state, 'uplink_adpcm_decode_error', `len=${frame.length}`);
+      return null;
+    }
+    return Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  }
+
+  /** Maya's audio to a native client: 24 kHz PCM16 chunk -> one binary IMA ADPCM frame. */
+  private sendAdpcmAudio(state: ClientSessionState, pcmChunk: Buffer) {
+    if (!state.adpcmEncState) state.adpcmEncState = createImaAdpcmState();
+    const frame = encodeImaAdpcm(pcmBytesToInt16(pcmChunk), state.adpcmEncState);
+    this.safeSendToClient(state, Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength));
+  }
+
   private async handleAudioChunk(client: WebSocket, rawBuffer: Buffer) {
     const state = this.clients.get(client);
     if (!state) return;
@@ -1385,6 +1426,9 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       rawBuffer.subarray(0, LiveGateway.UPLINK_OPUS_MAGIC.length).equals(LiveGateway.UPLINK_OPUS_MAGIC)
     ) {
       buffer = this.decodeUplinkOpus(state, rawBuffer);
+      if (!buffer) return;
+    } else if (state.uplinkAdpcm && isImaAdpcmFrame(rawBuffer)) {
+      buffer = this.decodeUplinkAdpcm(state, rawBuffer);
       if (!buffer) return;
     }
 
@@ -1808,6 +1852,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         model: this.liveModel,
         voiceName,
         uplinkOpus: !!state.uplinkOpusDecoder,
+        uplinkAdpcm: !!state.uplinkAdpcm,
         sessionLimitSeconds: state.sessionLimitSec,
         wrapupReason: state.wrapupReason,
       }));
@@ -2156,6 +2201,9 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 this.logger.warn(`[${state.sessionId}] Opus encode error: ${err?.message}`);
               }
             }
+          } else if (state.supportsAdpcm) {
+            // Native clients: binary IMA ADPCM (~96 kbps instead of ~512 kbps base64 PCM in JSON)
+            this.sendAdpcmAudio(state, chunkBuffer);
           } else {
             // Send legacy raw base64 PCM audio chunk to client (with backpressure check)
             this.safeSendToClient(state, JSON.stringify({
