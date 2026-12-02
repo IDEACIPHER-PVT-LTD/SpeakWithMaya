@@ -103,6 +103,9 @@ export default function RootHtml({ children }: PropsWithChildren) {
           }}
         />
 
+        {/* Preload mascot cutout so the pre-bundle splash paints immediately */}
+        <link rel="preload" as="image" href="/maya-cutout.webp" />
+
         {/* Preconnect & High-Speed Google Fonts CDN (WOFF2 instant browser caching) */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -435,7 +438,7 @@ export default function RootHtml({ children }: PropsWithChildren) {
               <div className="maya-boot-disc" />
               <div className="maya-boot-cutout-wrap">
                 <img
-                  src="/maya-cutout.png"
+                  src="/maya-cutout.webp"
                   alt="Maya AI"
                   className="maya-boot-cutout"
                   decoding="async"
