@@ -864,10 +864,26 @@ export default function LeaderboardScreen() {
           visible={activePopup !== null}
           preset={activePopup || 'unlock-premium'}
           levelNumber={stats.currentLevelNumber}
+          isPastDue={stats.isPastDue}
+          pastDueReason={stats.lastPaymentFailureReason}
           onClose={() => setActivePopup(null)}
           onPrimaryPress={() => {
+            const currentPop = activePopup;
             setActivePopup(null);
-            router.push('/upgrade');
+            if (currentPop === 'reactivate-plan' && stats.isPastDue) {
+              router.push('/(tabs)/account');
+            } else {
+              router.push('/upgrade');
+            }
+          }}
+          onFooterButtonPress={() => {
+            const currentPop = activePopup;
+            setActivePopup(null);
+            if (currentPop === 'reactivate-plan' && stats.isPastDue) {
+              router.push('/(tabs)/account');
+            } else {
+              router.push('/upgrade');
+            }
           }}
         />
       </View>

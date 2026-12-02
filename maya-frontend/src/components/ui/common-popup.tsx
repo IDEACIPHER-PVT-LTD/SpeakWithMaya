@@ -94,6 +94,8 @@ export interface CommonPopupProps {
   showImageFade?: boolean;
   containerStyle?: ViewStyle;
   onSelectPackage?: (pkg: { id: string; minutes: number; price: string }) => void;
+  isPastDue?: boolean;
+  pastDueReason?: string | null;
 }
 
 // Default images for presets
@@ -225,6 +227,8 @@ export function CommonPopup({
   showImageFade = true,
   containerStyle,
   onSelectPackage,
+  isPastDue = false,
+  pastDueReason = null,
 }: CommonPopupProps) {
   // Preset defaults resolution
   const resolvedPreset = preset;
@@ -331,20 +335,40 @@ export function CommonPopup({
     }
     if (finalShowClose === undefined) finalShowClose = true;
   } else if (resolvedPreset === 'reactivate-plan') {
-    if (!finalTitle) {
-      finalTitle = 'Upgrade Your Plan\nto Continue';
-      finalHighlight = 'to Continue';
+    if (isPastDue) {
+      if (!finalTitle) {
+        finalTitle = 'Auto-Payment Failed\nAccess Paused';
+        finalHighlight = 'Access Paused';
+      }
+      if (!finalSubtitle) {
+        const reason =
+          pastDueReason ||
+          'Your automatic renewal could not be deducted due to insufficient balance or a bank decline.';
+        finalSubtitle = `${reason}\n\nYour access is paused until payment settles.`;
+      }
+      if (!finalBtnText) finalBtnText = 'Pay Now';
+      if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
+      if (finalShowArrow === undefined) finalShowArrow = true;
+      if (finalFooterBtn === undefined) {
+        finalFooterBtn = 'Change Card →';
+      }
+      if (finalShowClose === undefined) finalShowClose = true;
+    } else {
+      if (!finalTitle) {
+        finalTitle = 'Upgrade Your Plan\nto Continue';
+        finalHighlight = 'to Continue';
+      }
+      if (!finalSubtitle) {
+        finalSubtitle = 'Your subscription was cancelled. Upgrade your plan to continue practicing with Maya.';
+      }
+      if (!finalBtnText) finalBtnText = 'Upgrade Your Plan';
+      if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
+      if (finalShowArrow === undefined) finalShowArrow = true;
+      if (finalFooterBtn === undefined) {
+        finalFooterBtn = 'Reactivate Starter Plan →';
+      }
+      if (finalShowClose === undefined) finalShowClose = true;
     }
-    if (!finalSubtitle) {
-      finalSubtitle = 'Your subscription was cancelled. Upgrade your plan to continue practicing with Maya.';
-    }
-    if (!finalBtnText) finalBtnText = 'Upgrade Your Plan';
-    if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
-    if (finalShowArrow === undefined) finalShowArrow = true;
-    if (finalFooterBtn === undefined) {
-      finalFooterBtn = 'Reactivate Starter Plan →';
-    }
-    if (finalShowClose === undefined) finalShowClose = true;
   }
 
   // Render Title with optional highlighted word

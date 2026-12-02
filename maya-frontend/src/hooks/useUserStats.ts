@@ -28,6 +28,7 @@ export interface UserStats {
   isSubscriptionLocked: boolean;
   isGracePeriodActive: boolean;
   gracePeriodEndDate: string | null;
+  lastPaymentFailureReason: string | null;
 
   // Level, XP & Rank
   completedLessonsCount: number;
@@ -522,12 +523,14 @@ export function useUserStats(): UserStats {
       telcoProvider: user?.telcoProvider || null,
       isSubscriptionLocked: Boolean(
         user?.isSubscriptionLocked ||
+        user?.planStatus === 'past_due' ||
         (user?.hasTelcoSubscription && user?.telcoStatus === 'UNSUBSCRIBED') ||
         // Ended Pro Pass learners are back on Starter: show them as normal Starter, not locked
         (user?.planStatus === 'expired' && user?.planTier !== 'starter')
       ),
       isGracePeriodActive: Boolean(user?.isGracePeriodActive),
       gracePeriodEndDate: user?.gracePeriodEndDate || null,
+      lastPaymentFailureReason: user?.lastPaymentFailureReason || null,
       completedLessonsCount: statsState.completedLessonsCount,
       currentLevelNumber,
       levelLabel,

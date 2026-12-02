@@ -48,6 +48,9 @@ export interface SubscriptionRecord {
   payment_method?: string;
   has_saved_card?: boolean;
   can_auto_charge?: boolean;
+  last_failure_reason?: string | null;
+  retry_count?: number;
+  next_retry_at?: string | null;
   created_at: string;
   updated_at: string;
   profile?: {

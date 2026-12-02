@@ -47,3 +47,10 @@ export class ChargeSavedCardDto {
   @IsIn(['basic', 'pro', 'premium', '3-months-pro'])
   planTier?: 'basic' | 'pro' | 'premium' | '3-months-pro';
 }
+
+export class RetryMySubscriptionDto {
+  @IsString()
+  @IsOptional()
+  @IsIn(['basic'])
+  planTier?: 'basic';
+}

@@ -4,6 +4,11 @@ import { ConfigService } from '@nestjs/config';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { PayHereService } from './payhere.service.js';
 import { hasActivePaidSubscription, trialEndStatus } from './paid-status.js';
+import {
+  formatPaymentFailureReason,
+  computeNextRetryAt,
+  MAX_SUBSCRIPTION_RETRIES,
+} from './payment-failure.util.js';
 
 export interface ReconciliationReport {
   timestamp: string;
@@ -255,42 +260,10 @@ export class SubscriptionReconciliationService {
             }
           }
 
-          // If past due for > 7 days and not reinstated: downgrade to canceled/starter
+          // Keep PAST_DUE subscriptions locked until payment settles (no automatic downgrade to Starter)
           if (daysPastDue >= 7) {
-            await this.supabase
-              .from('subscriptions')
-              .update({
-                status: 'CANCELLED',
-                cancelled_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              })
-              .eq('id', sub.id);
-
-            if (sub.user_id) {
-              const { data: downProf } = await this.supabase
-                .from('profiles')
-                .select('add_on_minutes_balance')
-                .eq('id', sub.user_id)
-                .maybeSingle();
-              const downAddOn = downProf?.add_on_minutes_balance || 0;
-
-              await this.supabase
-                .from('profiles')
-                .update({
-                  plan_tier: 'starter',
-                  plan_status: 'canceled',
-                  billing_cycle: 'daily',
-                  monthly_minutes_allowance: 5,
-                  minutes_balance: 5 + downAddOn,
-                  minutes_reset_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
-                  updated_at: new Date().toISOString(),
-                })
-                .eq('id', sub.user_id);
-            }
-
-            report.pastDueDowngraded++;
             this.logger.log(
-              `Downgraded past-due subscription ${sub.id} (user ${sub.user_id}) after ${Math.round(daysPastDue)} days`,
+              `[PastDue] Subscription ${sub.id} (user ${sub.user_id}) remains locked in PAST_DUE after ${Math.round(daysPastDue)} days awaiting payment/card update.`,
             );
           }
         } catch (itemErr: any) {
@@ -363,6 +336,9 @@ export class SubscriptionReconciliationService {
     report.renewalsAttempted = renewalStats.renewalsAttempted;
     report.renewalsSucceeded = renewalStats.renewalsSucceeded;
     report.renewalsFailed = renewalStats.renewalsFailed;
+
+    // 3b. Scheduled retries for PAST_DUE tokenized subscriptions due for retry
+    await this.processPastDueRetries();
 
     // 4. Sweep pending orders between 5 mins and 24 hours old with PayHere Gateway
     const sweepResult = await this.handlePendingOrdersReconciliation();
@@ -493,22 +469,32 @@ export class SubscriptionReconciliationService {
           results.renewalsSucceeded++;
           this.logger.log(`[PayHereRenewals] ✅ Renewal succeeded for user ${userId}. Next billing: ${nextBillingDateStr}`);
         } else {
-          // Charge failed: mark subscription PAST_DUE
-          this.logger.warn(`[PayHereRenewals] ❌ Renewal charge failed for user ${userId}: ${chargeResult.error}`);
+          // Charge failed: mark subscription PAST_DUE and schedule first retry (+24h)
+          const friendlyReason = formatPaymentFailureReason(chargeResult.error, chargeResult.data);
+          const nowIso = new Date().toISOString();
+          const nextRetryAt = computeNextRetryAt(0, new Date());
+          this.logger.warn(`[PayHereRenewals] ❌ Renewal charge failed for user ${userId}: ${chargeResult.error} (${friendlyReason})`);
 
           await this.supabase
             .from('subscriptions')
             .update({
               status: 'PAST_DUE',
-              updated_at: new Date().toISOString(),
+              updated_at: nowIso,
             })
             .eq('id', sub.id);
+
+          await this.payhereService.updateSubscriptionRetryMeta(sub.id, {
+            retry_count: 0,
+            last_retry_at: nowIso,
+            next_retry_at: nextRetryAt,
+            last_failure_reason: friendlyReason,
+          });
 
           await this.supabase
             .from('profiles')
             .update({
               plan_status: 'past_due',
-              updated_at: new Date().toISOString(),
+              updated_at: nowIso,
             })
             .eq('id', userId);
 
@@ -522,7 +508,12 @@ export class SubscriptionReconciliationService {
             payment_gateway: 'payhere_token',
             gateway_payment_id: renewalOrderId,
             status: 'failed',
-            raw_payload: chargeResult.data,
+            raw_payload: {
+              ...(chargeResult.data || {}),
+              rawError: chargeResult.error,
+              friendlyReason,
+              retryAttempt: 0,
+            },
           });
 
           results.renewalsFailed++;
@@ -534,5 +525,65 @@ export class SubscriptionReconciliationService {
     }
 
     return results;
+  }
+
+  /**
+   * Production Retry Cron (every 6 hours):
+   * Retries PAST_DUE tokenized subscriptions according to the backoff schedule
+   * (Day 1 -> Day 2 -> Day 4 -> Day 7, max 4 automated retries).
+   */
+  @Cron(CronExpression.EVERY_6_HOURS)
+  async handlePastDueRetries(): Promise<void> {
+    try {
+      await this.processPastDueRetries();
+    } catch (err: any) {
+      this.logger.error(`[PayHereRetries] Cron failed: ${err?.message}`, err?.stack);
+    }
+  }
+
+  async processPastDueRetries(): Promise<{ attempted: number; succeeded: number; failed: number }> {
+    const summary = { attempted: 0, succeeded: 0, failed: 0 };
+    const now = new Date();
+
+    const { data: pastDueSubs, error } = await this.supabase
+      .from('subscriptions')
+      .select('*')
+      .eq('status', 'PAST_DUE')
+      .not('customer_token', 'is', null)
+      .limit(100);
+
+    if (error || !pastDueSubs || pastDueSubs.length === 0) {
+      return summary;
+    }
+
+    for (const sub of pastDueSubs) {
+      const retryCount = typeof sub.retry_count === 'number' ? sub.retry_count : 0;
+      if (retryCount >= MAX_SUBSCRIPTION_RETRIES) {
+        continue;
+      }
+
+      if (sub.next_retry_at) {
+        if (new Date(sub.next_retry_at).getTime() > now.getTime()) {
+          continue;
+        }
+      } else {
+        const lastAttemptMs = new Date(sub.last_retry_at || sub.updated_at || sub.created_at).getTime();
+        if (now.getTime() - lastAttemptMs < 24 * 60 * 60 * 1000) {
+          continue;
+        }
+      }
+
+      summary.attempted++;
+      try {
+        await this.payhereService.retrySubscription(sub.id);
+        summary.succeeded++;
+        this.logger.log(`[PayHereRetries] ✅ Retry succeeded for subscription ${sub.id} (user ${sub.user_id})`);
+      } catch (retryErr: any) {
+        summary.failed++;
+        this.logger.warn(`[PayHereRetries] ❌ Retry failed for subscription ${sub.id} (user ${sub.user_id}): ${retryErr?.message}`);
+      }
+    }
+
+    return summary;
   }
 }

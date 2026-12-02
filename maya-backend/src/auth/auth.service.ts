@@ -14,6 +14,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as crypto from 'crypto';
 import { renderSmsTemplate } from './sms/sms-template.js';
 import { hasActivePaidSubscription, trialEndStatus } from '../payments/paid-status.js';
+import { formatPaymentFailureReason } from '../payments/payment-failure.util.js';
 import {
   SendOtpDto,
   VerifyOtpDto,
@@ -82,6 +83,7 @@ export interface UserProfileData {
   is_subscription_locked?: boolean;
   is_grace_period_active?: boolean;
   grace_period_end?: string | null;
+  last_payment_failure_reason?: string | null;
 }
 
 const OTP_SECRET_SALT = process.env.OTP_SALT || 'maya_ai_secure_otp_salt_2026';
@@ -852,7 +854,9 @@ export class AuthService {
         hasTelcoSubscription: hasTelcoSub,
         // An ended campaign Pro Pass is 'expired' on the Starter tier: a normal Starter user, not locked
         isSubscriptionLocked:
-          isTelcoLocked || (userProfile.plan_status === 'expired' && userProfile.plan_tier !== 'starter'),
+          isTelcoLocked ||
+          userProfile.plan_status === 'past_due' ||
+          (userProfile.plan_status === 'expired' && userProfile.plan_tier !== 'starter'),
         isGracePeriodActive: false,
         gracePeriodEndDate: null,
       },
@@ -1651,8 +1655,29 @@ export class AuthService {
     let isSubscriptionLocked = false;
     let isGracePeriodActive = false;
     let gracePeriodEnd: string | null = null;
+    let lastPaymentFailureReason: string | null = null;
 
-    if (hasTelco && isTelcoUnsubscribed) {
+    if (profile.plan_status === 'past_due') {
+      // Immediate lock from the very first failed subscription deduction
+      isSubscriptionLocked = true;
+      try {
+        const { data: failedOrder } = await this.supabase
+          .from('orders')
+          .select('raw_payload')
+          .eq('user_id', userId)
+          .eq('order_type', 'subscription_renewal')
+          .eq('status', 'failed')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        const raw = failedOrder?.raw_payload as any;
+        lastPaymentFailureReason = raw
+          ? raw.friendlyReason || formatPaymentFailureReason(raw.rawError || raw.msg, raw)
+          : formatPaymentFailureReason();
+      } catch {
+        lastPaymentFailureReason = formatPaymentFailureReason();
+      }
+    } else if (hasTelco && isTelcoUnsubscribed) {
       isSubscriptionLocked = true;
     } else if (profile.plan_tier !== 'starter' && profile.plan_status === 'canceled') {
       // User cancelled a paid Pro/Premium subscription. Check if within grace period
@@ -1688,6 +1713,7 @@ export class AuthService {
     profile.is_subscription_locked = isSubscriptionLocked;
     profile.is_grace_period_active = isGracePeriodActive;
     profile.grace_period_end = gracePeriodEnd;
+    profile.last_payment_failure_reason = lastPaymentFailureReason;
 
     return profile;
   }

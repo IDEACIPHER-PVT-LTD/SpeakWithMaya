@@ -522,6 +522,38 @@ function AccountScreen() {
   }>();
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null);
   const [isUpdatingCard, setIsUpdatingCard] = useState(false);
+  const [isRetryingPayment, setIsRetryingPayment] = useState(false);
+
+  const handleRetryPastDuePayment = async (targetPlanTier?: 'basic') => {
+    if (targetPlanTier === 'basic') {
+      const confirmed = await mayaAlert.confirm({
+        title: 'Switch to Basic & Pay',
+        message: 'Switch to the Basic plan (LKR 3,600 / month) and charge your saved card now to restore access?',
+        confirmText: 'Switch & Pay',
+        cancelText: 'Cancel',
+        type: 'info',
+      });
+      if (!confirmed) return;
+    }
+
+    setIsRetryingPayment(true);
+    try {
+      const res = await paymentApi.retryMySubscription(targetPlanTier);
+      await stats.refreshStats();
+      await fetchSubscription();
+      await mayaAlert.success(
+        res.msg || 'Your payment succeeded and your subscription is now active!',
+        'Payment Successful'
+      );
+    } catch (err: any) {
+      await mayaAlert.error(
+        err?.message || 'Automatic card charge failed. Please check your balance or change your card.',
+        'Payment Failed'
+      );
+    } finally {
+      setIsRetryingPayment(false);
+    }
+  };
 
   const fetchSubscription = async () => {
     try {
@@ -710,9 +742,13 @@ function AccountScreen() {
     isSubscriptionLocked: stats.isSubscriptionLocked,
     isGracePeriodActive: stats.isGracePeriodActive,
     gracePeriodEndDate: stats.gracePeriodEndDate,
+    lastPaymentFailureReason: stats.lastPaymentFailureReason || subscription?.last_failure_reason || null,
+    isRetryingPayment,
     onUpgrade: () => router.push('/upgrade'),
     onGetExtraTime: () => setActivePopup('get-extra-time'),
     onChangePayment: handleChangePayment,
+    onRetryPayment: () => handleRetryPastDuePayment(),
+    onSwitchToBasic: () => handleRetryPastDuePayment('basic'),
     onReactivate: () => setActivePopup('reactivate-plan'),
   };
 
@@ -1494,12 +1530,16 @@ function AccountScreen() {
           primaryButtonText={activePopup === 'level-up' ? 'View Learning Roadmap' : undefined}
           primaryButtonIcon={activePopup === 'level-up' ? 'arrow' : undefined}
           showPrimaryArrow={activePopup === 'level-up' ? true : undefined}
+          isPastDue={stats.isPastDue}
+          pastDueReason={stats.lastPaymentFailureReason || subscription?.last_failure_reason || null}
           onClose={() => setActivePopup(null)}
           onPrimaryPress={() => {
             const currentPop = activePopup;
             setActivePopup(null);
             if (currentPop === 'level-up') {
               router.push('/(tabs)/roadmap');
+            } else if (currentPop === 'reactivate-plan' && stats.isPastDue) {
+              handleRetryPastDuePayment();
             } else if (
               currentPop === 'reactivate-plan' ||
               currentPop === 'unlock-premium' ||
@@ -1512,7 +1552,11 @@ function AccountScreen() {
             const currentPop = activePopup;
             setActivePopup(null);
             if (currentPop === 'reactivate-plan') {
-              handleReactivateSubscription();
+              if (stats.isPastDue) {
+                handleChangePayment();
+              } else {
+                handleReactivateSubscription();
+              }
               return;
             }
             router.push('/upgrade');
@@ -1882,9 +1926,13 @@ function CurrentPlanCard({
   isSubscriptionLocked = false,
   isGracePeriodActive = false,
   gracePeriodEndDate = null,
+  lastPaymentFailureReason = null,
+  isRetryingPayment = false,
   onUpgrade,
   onGetExtraTime,
   onChangePayment,
+  onRetryPayment,
+  onSwitchToBasic,
   onReactivate,
 }: {
   planTier: string;
@@ -1906,9 +1954,13 @@ function CurrentPlanCard({
   isSubscriptionLocked?: boolean;
   isGracePeriodActive?: boolean;
   gracePeriodEndDate?: string | null;
+  lastPaymentFailureReason?: string | null;
+  isRetryingPayment?: boolean;
   onUpgrade: () => void;
   onGetExtraTime: () => void;
   onChangePayment: () => void;
+  onRetryPayment?: () => void;
+  onSwitchToBasic?: () => void;
   onReactivate?: () => void;
 }) {
   const { isPhone } = useBreakpoint();
@@ -2021,13 +2073,13 @@ function CurrentPlanCard({
       )}
 
       {/* Warning banner if payment deduction failed */}
-      {isPastDue && !isSubscriptionLocked && (
+      {isPastDue && (
         <View style={styles.pastDueBanner}>
           <Feather name="alert-triangle" size={18} color="#D97706" style={{ marginTop: 2 }} />
           <View style={{ flex: 1, marginLeft: 10 }}>
-            <Text style={styles.pastDueBannerTitle}>Monthly Deduction Unsuccessful</Text>
+            <Text style={styles.pastDueBannerTitle}>Auto-Payment Failed — Access Paused</Text>
             <Text style={styles.pastDueBannerSubtitle}>
-              Your subscription renewal could not be deducted. PayHere is retrying your card. You can also re-authorize or change your payment plan now.
+              {lastPaymentFailureReason || 'Your automatic renewal could not be deducted due to insufficient balance or a bank decline.'} Please pay now or change your card to continue.
             </Text>
           </View>
         </View>
@@ -2038,12 +2090,12 @@ function CurrentPlanCard({
         {isTrialing ? '3-Day Pro Pass (Trial)' : `${planDisplayName} (${cycleLabel})`}
       </Text>
       <Text style={styles.planMainSubtitle}>
-        {isSubscriptionLocked
+        {isPastDue
+          ? 'Your account is paused until your overdue renewal payment succeeds.'
+          : isSubscriptionLocked
           ? 'Your subscription is paused. Upgrade to Pro or reactivate your plan to continue practicing with Maya.'
           : isGracePeriodActive
           ? `Your plan remains active until ${formatBillingDate(gracePeriodEndDate)}.`
-          : isPastDue
-          ? 'Payment retry in progress. Paid features are frozen until payment settles.'
           : isTrialing
           ? 'Enjoy full Pro access with 120 minutes during your 3-day trial period.'
           : 'Perfect for getting started with Maya.'}
@@ -2167,7 +2219,64 @@ function CurrentPlanCard({
 
       {/* Action Buttons */}
       <View style={[styles.planBottomBtnContainer, isPhone && styles.planBottomBtnContainerPhone]}>
-        {isSubscriptionLocked ? (
+        {isPastDue ? (
+          <View style={{ gap: 10 }}>
+            <Pressable
+              onPress={onRetryPayment}
+              disabled={isRetryingPayment}
+              style={({ pressed }) => [
+                styles.planUpgradeBtn,
+                { backgroundColor: '#D97706' },
+                pressed && styles.buttonPressed,
+                isRetryingPayment && { opacity: 0.7 },
+              ]}
+            >
+              {isRetryingPayment ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Feather name="refresh-cw" size={18} color="#FFFFFF" />
+              )}
+              <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>
+                {isRetryingPayment ? 'Processing Payment...' : 'Pay Now'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onChangePayment}
+              disabled={isUpdatingPayment}
+              style={({ pressed }) => [
+                styles.planUpgradeBtn,
+                { backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#0D4EFD' },
+                pressed && styles.buttonPressed,
+                isUpdatingPayment && { opacity: 0.7 },
+              ]}
+            >
+              {isUpdatingPayment ? (
+                <ActivityIndicator size="small" color="#0D4EFD" />
+              ) : (
+                <Feather name="credit-card" size={18} color="#0D4EFD" />
+              )}
+              <Text style={[styles.planUpgradeBtnText, { marginLeft: 10, color: '#0D4EFD' }]}>
+                {isUpdatingPayment ? 'Opening Card Update...' : 'Change Card'}
+              </Text>
+            </Pressable>
+
+            {(planTier === 'pro' || planTier === 'premium') && onSwitchToBasic && (
+              <Pressable
+                onPress={onSwitchToBasic}
+                disabled={isRetryingPayment}
+                style={({ pressed }) => [
+                  { paddingVertical: 8, alignItems: 'center' },
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <Text style={{ fontSize: 13.5, color: '#475569', ...fontStyle('inter', 'medium') }}>
+                  Switch to Basic Plan (LKR 3,600 / mo) →
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        ) : isSubscriptionLocked ? (
           <MayaPrimaryButton
             label="Reactivate Maya"
             onPress={onReactivate}

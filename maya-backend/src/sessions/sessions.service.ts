@@ -2240,6 +2240,14 @@ ${memoryPart}`;
         );
       }
 
+      // 0. Recurring subscription payment failed (past_due): immediate lock from first failed deduction
+      if (userProfile.plan_status === 'past_due') {
+        throw new HttpException(
+          'Your automatic renewal payment failed. Please pay now or update your payment card to continue practicing.',
+          HttpStatus.PAYMENT_REQUIRED,
+        );
+      }
+
       // 1. Telco user cancelled
       if (userProfile.telco_subscriber_id && userProfile.plan_status === 'canceled') {
         throw new HttpException(

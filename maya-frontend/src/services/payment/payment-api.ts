@@ -128,8 +128,23 @@ class PaymentApiService {
   }
 
   /**
-   * User self-service cancellation of active recurring plan.
+   * User self-service retry for a past-due subscription charge on saved card.
+   * Pro/Premium users may pass planTier='basic' to switch down to Basic and settle.
    */
+  async retryMySubscription(planTier?: 'basic'): Promise<{ success: boolean; msg: string }> {
+    const res = await fetch(`${this.baseUrl}/v1/subscriptions/retry`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(planTier ? { planTier } : {}),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.message || 'Automatic card charge failed. Please update your card.');
+    }
+
+    return data;
+  }
   async cancelSubscription(subscriptionId?: string, reason?: string): Promise<{ success: boolean; msg: string }> {
     const res = await fetch(`${this.baseUrl}/v1/subscriptions/cancel`, {
       method: 'POST',

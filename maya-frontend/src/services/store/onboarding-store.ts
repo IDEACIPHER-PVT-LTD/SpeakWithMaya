@@ -32,6 +32,7 @@ export interface UserSessionData {
   isSubscriptionLocked?: boolean;
   isGracePeriodActive?: boolean;
   gracePeriodEndDate?: string | null;
+  lastPaymentFailureReason?: string | null;
   activePromoCode?: string | null;
 }
 

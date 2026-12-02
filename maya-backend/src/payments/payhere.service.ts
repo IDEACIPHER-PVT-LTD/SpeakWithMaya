@@ -18,6 +18,10 @@ import {
   PayHereSubscriptionPaymentItem,
 } from './payhere.types.js';
 import { GenerateCheckoutParamsDto, ChargeSavedCardDto } from './dto/payhere.dto.js';
+import {
+  formatPaymentFailureReason,
+  computeNextRetryAt,
+} from './payment-failure.util.js';
 
 @Injectable()
 export class PayHereService {
@@ -32,6 +36,50 @@ export class PayHereService {
   private readonly notifyUrl: string;
 
   private cachedToken: { token: string; expiresAt: number } | null = null;
+  private retryMetaColsMissing = false;
+
+  /**
+   * Safely persists retry_count / last_retry_at / next_retry_at / last_failure_reason
+   * on subscriptions, gracefully skipping if migration 031 has not been applied yet.
+   */
+  async updateSubscriptionRetryMeta(
+    subId: string,
+    patch: {
+      retry_count?: number;
+      last_retry_at?: string | null;
+      next_retry_at?: string | null;
+      last_failure_reason?: string | null;
+    },
+  ): Promise<void> {
+    if (this.retryMetaColsMissing) return;
+    const { error } = await this.supabase
+      .from('subscriptions')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('id', subId);
+    if (error && (error.code === 'PGRST204' || error.code === '42703' || /column .* does not exist/i.test(error.message || ''))) {
+      this.retryMetaColsMissing = true;
+    }
+  }
+
+  /**
+   * Resolves the latest user-facing failure reason from subscriptions.last_failure_reason
+   * or the most recent failed subscription_renewal order.
+   */
+  async getLatestFailureReason(userId: string, sub?: any): Promise<string | null> {
+    if (sub?.last_failure_reason) return sub.last_failure_reason;
+    const { data: failedOrder } = await this.supabase
+      .from('orders')
+      .select('raw_payload')
+      .eq('user_id', userId)
+      .eq('order_type', 'subscription_renewal')
+      .eq('status', 'failed')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!failedOrder?.raw_payload) return null;
+    const raw = failedOrder.raw_payload as any;
+    return raw.friendlyReason || formatPaymentFailureReason(raw.rawError || raw.msg, raw);
+  }
 
   constructor(
     private readonly config: ConfigService,
@@ -415,6 +463,7 @@ export class PayHereService {
           .maybeSingle();
 
         if (existingSub) {
+          const wasPastDue = existingSub.status === 'PAST_DUE';
           const { error: subUpdateErr } = await this.supabase
             .from('subscriptions')
             .update({
@@ -424,7 +473,6 @@ export class PayHereService {
               payment_method: payload.method || existingSub.payment_method,
               customer_token: newCustomerToken || existingSub.customer_token,
               last_payment_id: payload.payment_id,
-              status: existingSub.status === 'PAST_DUE' ? 'ACTIVE' : existingSub.status,
               updated_at: new Date().toISOString(),
             })
             .eq('id', existingSub.id);
@@ -433,6 +481,16 @@ export class PayHereService {
             this.logger.error(`[PayHereWebhook] Error updating subscription with new card: ${subUpdateErr.message}`);
           } else {
             this.logger.log(`[PayHereWebhook] 💾 Updated subscription ${existingSub.id} with new card: ${payload.card_no}`);
+          }
+
+          // If the subscription was PAST_DUE, immediately attempt to settle the overdue renewal on the new card
+          if (wasPastDue && (newCustomerToken || existingSub.customer_token)) {
+            try {
+              await this.retrySubscription(existingSub.id);
+              this.logger.log(`[PayHereWebhook] ✅ Auto-settled PAST_DUE subscription ${existingSub.id} after card update.`);
+            } catch (settleErr: any) {
+              this.logger.warn(`[PayHereWebhook] Auto-settle after card update failed for ${existingSub.id}: ${settleErr?.message}`);
+            }
           }
         } else {
           await this.supabase.from('subscriptions').insert({
@@ -1265,9 +1323,44 @@ export class PayHereService {
   }
 
   /**
+   * User Self-Service: Retry a past-due subscription charge on the saved card.
+   * Pro/Premium users may optionally switch down to Basic when settling; Basic users cannot downgrade.
+   */
+  async retryMySubscription(
+    userId: string,
+    targetPlanTier?: string,
+  ): Promise<{ success: boolean; msg: string }> {
+    if (targetPlanTier === 'starter') {
+      throw new BadRequestException('Downgrading to the free Starter plan is not available.');
+    }
+
+    const { data: sub, error } = await this.supabase
+      .from('subscriptions')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error || !sub) {
+      throw new BadRequestException('No subscription found for your account.');
+    }
+
+    const isSwitchingToBasic = targetPlanTier === 'basic';
+    if (isSwitchingToBasic && sub.plan_tier === 'basic') {
+      throw new BadRequestException('You are already on the Basic plan. Please pay now or change your card.');
+    }
+
+    return this.retrySubscription(sub.id, isSwitchingToBasic ? { targetPlanTier: 'basic' } : undefined);
+  }
+
+  /**
    * Retries a failed subscription charge via pre-approved card token (or fallback PayHere API).
    */
-  async retrySubscription(subscriptionId: string): Promise<{ success: boolean; msg: string }> {
+  async retrySubscription(
+    subscriptionId: string,
+    options?: { targetPlanTier?: 'basic' },
+  ): Promise<{ success: boolean; msg: string }> {
     // 1. Look up subscription record from database
     const { data: sub, error } = await this.supabase
       .from('subscriptions')
@@ -1279,12 +1372,14 @@ export class PayHereService {
       throw new BadRequestException('Subscription not found');
     }
 
+    const switchingToBasic = options?.targetPlanTier === 'basic' && sub.plan_tier !== 'basic';
+
     // 2. If subscription has preapproved token, charge via PayHere Automated Charging API
     if (sub.customer_token && String(sub.customer_token).trim().length > 0) {
-      const planTier = sub.plan_tier || 'pro';
-      const isQuarterly = sub.billing_cycle === '3 Month';
+      const planTier = switchingToBasic ? 'basic' : (sub.plan_tier || 'pro');
+      const isQuarterly = !switchingToBasic && sub.billing_cycle === '3 Month';
       const defaultAmount = isQuarterly ? 8640 : planTier === 'basic' ? 3600 : planTier === 'premium' ? 7200 : 5400;
-      const amount = parseFloat(sub.amount_lkr || String(defaultAmount));
+      const amount = switchingToBasic ? 3600 : parseFloat(sub.amount_lkr || String(defaultAmount));
       const cycleDays = isQuarterly ? 90 : 30;
       const allowance = isQuarterly ? 1800 : planTier === 'basic' ? 600 : planTier === 'premium' ? 1200 : 900;
       const retryOrderId = `MAYA-RENEW-RETRY-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -1310,12 +1405,22 @@ export class PayHereService {
           .from('subscriptions')
           .update({
             status: 'ACTIVE',
+            plan_tier: planTier,
+            billing_cycle: isQuarterly ? '3 Month' : '1 Month',
+            amount_lkr: amount,
             next_billing_date: nextBillingDateStr,
             installments_paid: (sub.installments_paid || 1) + 1,
             last_payment_id: chargeResult.data?.data?.payment_id || retryOrderId,
             updated_at: new Date().toISOString(),
           })
           .eq('id', sub.id);
+
+        await this.updateSubscriptionRetryMeta(sub.id, {
+          retry_count: 0,
+          last_retry_at: new Date().toISOString(),
+          next_retry_at: null,
+          last_failure_reason: null,
+        });
 
         const { data: retryProfile } = await this.supabase
           .from('profiles')
@@ -1327,7 +1432,9 @@ export class PayHereService {
         await this.supabase
           .from('profiles')
           .update({
+            plan_tier: planTier,
             plan_status: 'active',
+            billing_cycle: isQuarterly ? 'quarterly' : 'monthly',
             monthly_minutes_allowance: allowance,
             minutes_balance: allowance + retryAddOn,
             minutes_reset_at: nextBilling.toISOString(),
@@ -1348,8 +1455,25 @@ export class PayHereService {
           raw_payload: chargeResult.data,
         });
 
-        return { success: true, msg: 'Saved card successfully charged! Subscription is now ACTIVE.' };
+        return {
+          success: true,
+          msg: switchingToBasic
+            ? 'Switched to Basic and charged successfully! Your subscription is now ACTIVE.'
+            : 'Saved card successfully charged! Subscription is now ACTIVE.',
+        };
       } else {
+        const friendlyReason = formatPaymentFailureReason(chargeResult.error, chargeResult.data);
+        const now = new Date();
+        const nextRetryCount = (sub.retry_count || 0) + 1;
+        const nextRetryAt = computeNextRetryAt(nextRetryCount, now);
+
+        await this.updateSubscriptionRetryMeta(sub.id, {
+          retry_count: nextRetryCount,
+          last_retry_at: now.toISOString(),
+          next_retry_at: nextRetryAt,
+          last_failure_reason: friendlyReason,
+        });
+
         await this.supabase.from('orders').insert({
           user_id: sub.user_id,
           subscription_id: sub.id,
@@ -1360,10 +1484,15 @@ export class PayHereService {
           payment_gateway: 'payhere_token',
           gateway_payment_id: retryOrderId,
           status: 'failed',
-          raw_payload: chargeResult.data,
+          raw_payload: {
+            ...(chargeResult.data || {}),
+            rawError: chargeResult.error,
+            friendlyReason,
+            retryAttempt: nextRetryCount,
+          },
         });
 
-        throw new BadRequestException(`Card charge declined: ${chargeResult.error || 'Gateway error'}`);
+        throw new BadRequestException(friendlyReason);
       }
     }
 
@@ -1515,12 +1644,15 @@ export class PayHereService {
 
     const hasCustomerToken = Boolean(data.customer_token && String(data.customer_token).trim().length > 0);
     const isSubActive = data.status === 'ACTIVE' || data.status === 'PAST_DUE';
+    const lastFailureReason =
+      data.status === 'PAST_DUE' ? await this.getLatestFailureReason(userId, data) : null;
 
     return {
       ...data,
       has_saved_card: Boolean(data.card_masked),
       can_auto_charge: hasCustomerToken && isSubActive,
       customer_token: isSubActive ? data.customer_token || null : null,
+      last_failure_reason: lastFailureReason,
     };
   }
 

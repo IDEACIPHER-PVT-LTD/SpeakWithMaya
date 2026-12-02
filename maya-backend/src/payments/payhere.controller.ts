@@ -26,6 +26,7 @@ import {
   GenerateCheckoutParamsDto,
   CancelSubscriptionDto,
   RetrySubscriptionDto,
+  RetryMySubscriptionDto,
   ChargeSavedCardDto,
 } from './dto/payhere.dto.js';
 import type { PayHereWebhookPayload } from './payhere.types.js';
@@ -157,6 +158,23 @@ export class PayHereController {
     }
 
     return this.payHereService.cancelSubscription(subId, userId);
+  }
+
+  /**
+   * User Self-Service: Retry a failed/past-due subscription charge on saved card
+   * (optionally switching from Pro/Premium down to Basic).
+   */
+  @Post('subscriptions/retry')
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+  async retryMySubscription(
+    @Body() dto: RetryMySubscriptionDto,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    if (!authHeader) {
+      throw new UnauthorizedException('Missing Authorization header');
+    }
+    const userId = this.authService.validateAuthToken(authHeader);
+    return this.payHereService.retryMySubscription(userId, dto?.planTier);
   }
 
   /**

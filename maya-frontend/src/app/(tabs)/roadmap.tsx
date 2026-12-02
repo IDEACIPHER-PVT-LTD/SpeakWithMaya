@@ -1226,24 +1226,39 @@ const scrollTopBottomOffset = isDesktop
           onClose={() => {
             setActivePopup(null);
           }}
+          isPastDue={stats.isPastDue}
+          pastDueReason={stats.lastPaymentFailureReason}
           onPrimaryPress={async () => {
-            const popupToActOn = activePopup || lastActivePopupRef.current;
-            setActivePopup(null);
+              const popupToActOn = activePopup || lastActivePopupRef.current;
+              setActivePopup(null);
 
-            if (popupToActOn === 'reactivate-plan' || popupToActOn === 'unlock-premium' || popupToActOn === 'daily-limit') {
-              router.push('/upgrade');
-            } else if (popupToActOn === 'level-locked') {
-              if (currentActiveLevel) {
-                setSelectedMission(currentActiveLevel);
+              if (popupToActOn === 'reactivate-plan' && stats.isPastDue) {
+                try {
+                  const res = await paymentApi.retryMySubscription();
+                  await stats.refreshStats();
+                  await mayaAlert.success(res.msg || 'Payment succeeded! Your account is now active.', 'Payment Successful');
+                } catch (err: any) {
+                  await mayaAlert.error(err?.message || 'Automatic card charge failed. Please update your card on your Account page.', 'Payment Failed');
+                  router.push('/(tabs)/account');
+                }
+              } else if (popupToActOn === 'reactivate-plan' || popupToActOn === 'unlock-premium' || popupToActOn === 'daily-limit') {
+                router.push('/upgrade');
+              } else if (popupToActOn === 'level-locked') {
+                if (currentActiveLevel) {
+                  setSelectedMission(currentActiveLevel);
+                }
               }
-            }
-          }}
-          onFooterButtonPress={async () => {
-            const popupToActOn = activePopup || lastActivePopupRef.current;
-            setActivePopup(null);
+            }}
+            onFooterButtonPress={async () => {
+              const popupToActOn = activePopup || lastActivePopupRef.current;
+              setActivePopup(null);
 
-            if (popupToActOn === 'reactivate-plan') {
-              if (stats.hasTelcoSubscription) {
+              if (popupToActOn === 'reactivate-plan') {
+                if (stats.isPastDue) {
+                  router.push('/(tabs)/account');
+                  return;
+                }
+                if (stats.hasTelcoSubscription) {
                 try {
                   const res = await paymentApi.reactivateTelcoSubscription();
                   await stats.refreshStats();
