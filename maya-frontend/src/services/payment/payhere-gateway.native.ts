@@ -1,4 +1,5 @@
 import { Alert } from 'react-native';
+import { mayaAlert } from '@/components/ui/alert-modal';
 import { PayHereCheckoutParams, PayHerePaymentResult } from './payhere-types';
 
 export class PayHereGatewayNative {
@@ -28,13 +29,16 @@ export class PayHereGatewayNative {
             resolve({ status: 'dismissed' });
           }
         );
-      } catch (err: any) {
-        Alert.alert(
-          'Mobile Payment',
-          'PayHere mobile checkout is available in production native builds. Error: ' +
-            (err.message || String(err))
-        );
-        resolve({ status: 'error', error: err.message });
+      } catch {
+        mayaAlert
+          .alert(
+            'In-app payments for Android and iOS are coming soon! Please complete your payment on our web app at speakwithmaya.com.',
+            'Coming Soon',
+            'info'
+          )
+          .finally(() => {
+            resolve({ status: 'dismissed' });
+          });
       }
     });
   }

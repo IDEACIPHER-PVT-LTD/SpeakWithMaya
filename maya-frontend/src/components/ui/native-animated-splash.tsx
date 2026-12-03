@@ -364,8 +364,8 @@ export function NativeAnimatedSplash({
               <Text style={styles.chipText}>+10 XP</Text>
             </Animated.View>
 
-            {/* 7 day streak Chip (right 12, top 156, above her head) */}
-            <Animated.View style={[styles.chip, { right: s(12), top: s(156) }, streakChipStyle]}>
+            {/* 7 day streak Chip (right 12, top 214, below tagline & beside her head) */}
+            <Animated.View style={[styles.chip, { right: s(12), top: s(214) }, streakChipStyle]}>
               <View style={[styles.chipIconCircle, { backgroundColor: '#FFEDD5' }]}>
                 <Ionicons name="flame" size={14} color="#F97316" />
               </View>

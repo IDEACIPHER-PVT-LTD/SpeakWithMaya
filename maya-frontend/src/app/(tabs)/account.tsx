@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   TextInput,
   ActivityIndicator,
   KeyboardAvoidingView,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -113,6 +114,7 @@ function AccountScreen() {
   const resetsInText = stats.resetsInText;
 
   const { isPhone } = useBreakpoint();
+  const [refreshing, setRefreshing] = useState(false);
   const isDesktop = !isPhone;
 
   const [activeTab, setActiveTab] = useState<DashboardTab>('account');
@@ -555,14 +557,26 @@ function AccountScreen() {
     }
   };
 
-  const fetchSubscription = async () => {
+  const fetchSubscription = useCallback(async () => {
     try {
       const sub = await paymentApi.getMySubscription();
       setSubscription(sub);
     } catch (e) {
       // silent fallback
     }
-  };
+  }, []);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.allSettled([
+        stats.refreshStats(),
+        fetchSubscription(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [stats.refreshStats, fetchSubscription]);
 
   useEffect(() => {
     fetchSubscription();
@@ -804,6 +818,16 @@ function AccountScreen() {
               isDesktop && styles.mainScrollContentDesktop,
             ]}
             showsVerticalScrollIndicator={false}
+            refreshControl={
+              !isDesktop ? (
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={onRefresh}
+                  tintColor="#0052FF"
+                  colors={['#0052FF']}
+                />
+              ) : undefined
+            }
           >
             {/* MOBILE HEADING */}
             {!isDesktop && (
@@ -1618,6 +1642,7 @@ function ProfileCard({
   onLogout: () => void;
 }) {
   const { isPhone } = useBreakpoint();
+  const [refreshing, setRefreshing] = useState(false);
   const displayInitials = (initials || (name || 'U').trim().charAt(0)).toUpperCase();
   return (
     <View style={styles.cardContainer}>
@@ -1964,6 +1989,7 @@ function CurrentPlanCard({
   onReactivate?: () => void;
 }) {
   const { isPhone } = useBreakpoint();
+  const [refreshing, setRefreshing] = useState(false);
   // Any paid tier (drives the billing rows below); the name shown is the learner's own tier.
   const isPro = planTier === 'pro' || planTier === 'premium' || planTier === 'basic';
   const planDisplayName = isTrialing

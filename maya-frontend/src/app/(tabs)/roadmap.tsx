@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
+  RefreshControl,
 } from 'react-native';
 
 // import { SafeAreaView } from 'react-native-safe-area-context';
@@ -153,6 +154,7 @@ function RoadmapScreen() {
   const [activePopup, setActivePopup] = useState<PopupPreset | null>(null);
   const [lockedTargetLevel, setLockedTargetLevel] = useState<MilestoneItem | null>(null);
   const [selectedMission, setSelectedMission] = useState<MilestoneItem | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const lastActivePopupRef = useRef<PopupPreset>('level-locked');
   const lastLockedTargetRef = useRef<MilestoneItem | null>(null);
@@ -401,6 +403,18 @@ const scrollTopBottomOffset = isDesktop
     // without triggering skeleton flash or freezing user interactions
     fetchRoadmapData(getInitialMilestones(ownerKey).length > 0);
   }, [fetchRoadmapData]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.allSettled([
+        fetchRoadmapData(true),
+        stats.refreshStats(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [fetchRoadmapData, stats.refreshStats]);
 
 
 
@@ -751,6 +765,16 @@ const scrollTopBottomOffset = isDesktop
   ]}
   showsVerticalScrollIndicator={false}
   scrollEventThrottle={16}
+  refreshControl={
+    !isDesktop ? (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        tintColor="#0052FF"
+        colors={['#0052FF']}
+      />
+    ) : undefined
+  }
   onScroll={(e) => {
     scrollMetrics.current.y = e.nativeEvent.contentOffset.y;
     updateScrollHint();

@@ -12,6 +12,7 @@ import {
   Image,
   ActivityIndicator,
   BackHandler,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
@@ -901,6 +902,7 @@ function HistoryScreen() {
   const HISTORY_PAGE_SIZE = 12;
   const [hasMoreHistory, setHasMoreHistory] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const historyOffsetRef = useRef(0);
   const loadingMoreRef = useRef(false);
 
@@ -946,10 +948,11 @@ function HistoryScreen() {
     [loadMoreHistory],
   );
 
-  useEffect(() => {
+  const reloadHistory = useCallback(async () => {
     historyOffsetRef.current = 0;
     setHasMoreHistory(true);
-    fetchPracticeSessionList({ limit: HISTORY_PAGE_SIZE, offset: 0 }).then((records) => {
+    try {
+      const records = await fetchPracticeSessionList({ limit: HISTORY_PAGE_SIZE, offset: 0 });
       const rawCount = records?.length ?? 0;
       historyOffsetRef.current = rawCount;
       setHasMoreHistory(rawCount >= HISTORY_PAGE_SIZE);
@@ -975,10 +978,26 @@ function HistoryScreen() {
         setDetailSessionId(null);
         setIsLoading(false);
       }
-    }).catch(() => {
+    } catch {
       setIsLoading(false);
-    });
+    }
   }, [isDesktop]);
+
+  useEffect(() => {
+    reloadHistory();
+  }, [reloadHistory]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.allSettled([
+        reloadHistory(),
+        stats.refreshStats(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [reloadHistory, stats.refreshStats]);
 
 
 
@@ -1958,6 +1977,14 @@ function HistoryScreen() {
                 contentContainerStyle={styles.mobileListScrollContent}
                 onScroll={handleHistoryListScroll}
                 scrollEventThrottle={100}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshing}
+                    onRefresh={onRefresh}
+                    tintColor="#0052FF"
+                    colors={['#0052FF']}
+                  />
+                }
               >
                 {/* Header */}
                 <View style={styles.mobileTitleSection}>

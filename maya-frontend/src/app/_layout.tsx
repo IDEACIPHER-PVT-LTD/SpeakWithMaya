@@ -39,6 +39,9 @@ import { useRouteGuard } from '@/hooks/useRouteGuard';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { syncAppConfigAudioSettings } from '@/services/sound/sound-service';
 import { reportSmsLinkClick } from '@/utils/sms-click';
+import { installResilientFetch } from '@/utils/network-fetch';
+
+installResilientFetch();
 if (Platform.OS === 'web' && typeof console !== 'undefined') {
   const originalWarn = console.warn;
   console.warn = (...args: any[]) => {
