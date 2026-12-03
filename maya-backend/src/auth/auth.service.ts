@@ -871,7 +871,7 @@ export class AuthService {
   private async getOrCreateAuthUserId(phone: string): Promise<string> {
     const rawDigits = phone.replace('+', '');
     try {
-      const { data: createData } = await this.supabase.auth.admin.createUser({
+      const { data: createData, error: createError } = await this.supabase.auth.admin.createUser({
         phone: phone,
         phone_confirm: true,
         user_metadata: { phone_number: phone },
@@ -880,16 +880,23 @@ export class AuthService {
       if (createData?.user?.id) {
         return createData.user.id;
       }
+      if (createError) {
+        this.logger.warn(`auth.admin.createUser note for ${phone}: ${createError.message}`);
+      }
     } catch (err: any) {
       this.logger.warn(`auth.admin.createUser note: ${err?.message}`);
     }
 
-    // If user already exists in auth.users, scan across pages to find their existing ID
+    // If user already exists in auth.users, scan across all pages (1000/page) to find their existing ID
     try {
       let page = 1;
-      let hasMore = true;
-      while (hasMore && page <= 5) {
-        const { data: listData } = await this.supabase.auth.admin.listUsers({ page, perPage: 100 });
+      const perPage = 1000;
+      while (true) {
+        const { data: listData, error: listErr } = await this.supabase.auth.admin.listUsers({ page, perPage });
+        if (listErr) {
+          this.logger.warn(`auth.admin.listUsers error on page ${page}: ${listErr.message}`);
+          break;
+        }
         const users = listData?.users || [];
         const existing = users.find(
           (u) =>
@@ -901,17 +908,16 @@ export class AuthService {
         if (existing?.id) {
           return existing.id;
         }
-        if (users.length < 100) {
-          hasMore = false;
-        } else {
-          page++;
+        if (users.length < perPage) {
+          break;
         }
+        page++;
       }
     } catch (listErr: any) {
       this.logger.warn(`Error scanning auth users for existing phone: ${listErr?.message}`);
     }
 
-    return crypto.randomUUID();
+    throw new InternalServerErrorException('Unable to provision authentication user.');
   }
 
   /**
@@ -4309,6 +4315,16 @@ export class AuthService {
     if (delError) {
       this.logger.error(`Failed to delete profile ${userId}: ${delError.message}`);
       throw new InternalServerErrorException(`Failed to delete user profile: ${delError.message}`);
+    }
+
+    // 5. Delete corresponding auth.users record so re-registration creates a clean account
+    try {
+      const { error: authDelError } = await this.supabase.auth.admin.deleteUser(userId);
+      if (authDelError) {
+        this.logger.warn(`[AdminDelete] Note deleting auth.users ${userId}: ${authDelError.message}`);
+      }
+    } catch (authDelErr: any) {
+      this.logger.warn(`[AdminDelete] Exception deleting auth.users ${userId}: ${authDelErr?.message}`);
     }
 
     const userLabel = profile.display_name || profile.phone_number;
