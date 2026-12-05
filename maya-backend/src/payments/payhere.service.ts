@@ -23,6 +23,10 @@ import {
   computeNextRetryAt,
 } from './payment-failure.util.js';
 
+
+/** A PayHere token with fewer seconds left than this is waited out (see getOAuthAccessToken). */
+const PAYHERE_MIN_TOKEN_LIFETIME_S = 30;
+
 @Injectable()
 export class PayHereService {
   private readonly logger = new Logger(PayHereService.name);
@@ -1122,30 +1126,15 @@ export class PayHereService {
     const tokenUrl = `${this.getBaseUrl()}/merchant/v1/oauth/token`;
 
     try {
-      const response = await fetch(tokenUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${authCode}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: 'grant_type=client_credentials',
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        if (response.status === 403 && /cloudflare/i.test(errorText)) {
-          // Not a credentials problem: PayHere's Cloudflare firewall refused this server's IP
-          // (seen for the server's IPv6 address). Log it plainly instead of the whole HTML page.
-          const ray = /Ray ID:\s*<strong[^>]*>([^<]+)</i.exec(errorText)?.[1];
-          throw new Error(
-            `Blocked by PayHere's Cloudflare firewall (HTTP 403${ray ? `, Ray ID ${ray}` : ''}). ` +
-              `This server's IP is not allowed; check outbound IPv4/IPv6 (OUTBOUND_DNS_ORDER) or ask PayHere to allow-list it.`,
-          );
-        }
-        throw new Error(`OAuth error HTTP ${response.status}: ${errorText.slice(0, 300)}`);
+      let data = await this.requestOAuthToken(tokenUrl, authCode);
+      // PayHere's OAuth server returns the SAME token on every request until it expires, with only
+      // the remaining seconds in expires_in. Asked in a token's last seconds, we got one that expired
+      // mid-request (HTTP 401 invalid_token "Access token expired"). Wait it out and take a fresh one.
+      if (data.expires_in < PAYHERE_MIN_TOKEN_LIFETIME_S) {
+        this.logger.log(`[PayHereOAuth] Token has only ${data.expires_in}s left; waiting for a fresh one`);
+        await new Promise((r) => setTimeout(r, (Math.max(0, data.expires_in) + 1) * 1000));
+        data = await this.requestOAuthToken(tokenUrl, authCode);
       }
-
-      const data = (await response.json()) as PayHereOAuthTokenResponse;
       // Expire 30s before official expiration
       const expiresAt = Date.now() + (data.expires_in - 30) * 1000;
       this.cachedToken = { token: data.access_token, expiresAt };
@@ -1154,6 +1143,38 @@ export class PayHereService {
       this.logger.error(`Failed to retrieve PayHere OAuth token: ${err.message}`);
       throw new InternalServerErrorException('PayHere authentication error');
     }
+  }
+
+  /** Drop the cached token (after PayHere rejects it) so the next call fetches a new one. */
+  private invalidateOAuthToken(): void {
+    this.cachedToken = null;
+  }
+
+  private async requestOAuthToken(tokenUrl: string, authCode: string): Promise<PayHereOAuthTokenResponse> {
+    const response = await fetch(tokenUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${authCode}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials',
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      if (response.status === 403 && /cloudflare/i.test(errorText)) {
+        // Not a credentials problem: PayHere's Cloudflare firewall refused this server's IP
+        // (seen for the server's IPv6 address). Log it plainly instead of the whole HTML page.
+        const ray = /Ray ID:\s*<strong[^>]*>([^<]+)</i.exec(errorText)?.[1];
+        throw new Error(
+          `Blocked by PayHere's Cloudflare firewall (HTTP 403${ray ? `, Ray ID ${ray}` : ''}). ` +
+            `This server's IP is not allowed; check outbound IPv4/IPv6 (OUTBOUND_DNS_ORDER) or ask PayHere to allow-list it.`,
+        );
+      }
+      throw new Error(`OAuth error HTTP ${response.status}: ${errorText.slice(0, 300)}`);
+    }
+
+    return (await response.json()) as PayHereOAuthTokenResponse;
   }
 
   /**
@@ -2627,17 +2648,25 @@ export class PayHereService {
     }
 
     try {
-      const accessToken = await this.getOAuthAccessToken();
       const url = `${this.getBaseUrl()}/merchant/v1/payment/search?order_id=${encodeURIComponent(orderId)}`;
       this.logger.log(`[PayHereRetrieval] 🔍 Querying PayHere Retrieval API for order: ${orderId}...`);
+      const search = async () =>
+        fetch(url, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${await this.getOAuthAccessToken()}`,
+            'Content-Type': 'application/json',
+          },
+        });
 
-      const res = await fetch(url, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-      });
+      let res = await search();
+      if (res.status === 401) {
+        // Token expired or revoked at PayHere: drop it and retry once with a fresh one
+        const errText = await res.text();
+        this.logger.warn(`[PayHereRetrieval] HTTP 401 (${errText.slice(0, 120)}); retrying once with a new token`);
+        this.invalidateOAuthToken();
+        res = await search();
+      }
 
       if (!res.ok) {
         const errText = await res.text();
