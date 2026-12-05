@@ -1124,6 +1124,13 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         if (rawSessionId) {
           state.sessionId = toValidUuid(rawSessionId);
         }
+        // This call was ended because the account started a newer one: don't let it take over again
+        if (this.replacedSessionIds.has(state.sessionId)) {
+          this.logger.warn(`[${state.sessionId}] Refusing reconnect of a call that was replaced by a newer call`);
+          this.safeSendToClient(state, JSON.stringify({ type: 'closed', reason: 'replaced_by_new_call' }));
+          client.close(1000, 'replaced_by_new_call');
+          return;
+        }
         state.dto = dto;
         if (state.startDeadlineTimer) {
           clearTimeout(state.startDeadlineTimer);
@@ -1164,6 +1171,8 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           }
           resolvedUserId = userId;
           state.userId = userId;
+          // One live call per account: two calls at once could together use more than the balance
+          const otherCalls = this.endOtherActiveCallsForUser(client, state, userId);
           try {
             const profile = await this.authService.getProfile(userId);
             if (profile?.display_name) {
@@ -1189,10 +1198,12 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
                 dto.isIntroCall = false;
               }
             }
+            // The ended call's minutes are deducted when it finalizes, a moment from now: count them here
+            const balanceSec = (profile?.minutes_balance ?? 0) * 60 - otherCalls.billableSec;
             if (!dto.isIntroCall && typeof profile?.minutes_balance === 'number') {
-              state.minutesBalanceSec = Math.max(0, profile.minutes_balance) * 60;
+              state.minutesBalanceSec = Math.max(0, balanceSec);
             }
-            if (!dto.isIntroCall && (profile.minutes_balance ?? 0) <= 0) {
+            if (!dto.isIntroCall && balanceSec <= 0) {
               this.logger.warn(`[${state.sessionId}] ⛔ Blocking live session for user ${userId}: 0 minutes remaining`);
               this.safeSendToClient(
                 state,
@@ -1453,6 +1464,52 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       default:
         this.logger.warn(`[${state.sessionId}] Unknown message type: ${message.type}`);
     }
+  }
+
+  /** Calls ended because the same account started a newer call; a reconnect of these is refused. */
+  private readonly replacedSessionIds = new Set<string>();
+
+  /**
+   * Ends this account's other live calls (another device or tab, or a stale socket) so only one
+   * call per account runs and two calls cannot together use more than the minute balance.
+   * A reconnect of the same call (same session id) is not affected. Returns the seconds the ended
+   * calls will be billed (whole minutes, at least 1, as finishSession bills) so the new call's
+   * balance check can count them before their deduction lands.
+   */
+  private endOtherActiveCallsForUser(
+    client: WebSocket,
+    state: ClientSessionState,
+    userId: string,
+  ): { endedCalls: number; billableSec: number } {
+    let endedCalls = 0;
+    let billableSec = 0;
+    for (const [otherClient, other] of this.clients.entries()) {
+      if (otherClient === client || other.userId !== userId || !other.dto) continue;
+      if (other.sessionId === state.sessionId) continue; // reconnect of the same call
+      if (this.isSocketGone(otherClient)) continue;
+      endedCalls++;
+      if (!other.dto.isIntroCall) {
+        const usedSec = Math.max(0, (Date.now() - (other.connectedAt || Date.now())) / 1000);
+        billableSec += Math.max(1, Math.ceil(usedSec / 60)) * 60;
+      }
+      this.replacedSessionIds.add(other.sessionId);
+      if (this.replacedSessionIds.size > 5000) {
+        const oldest = this.replacedSessionIds.values().next().value;
+        if (oldest) this.replacedSessionIds.delete(oldest);
+      }
+      other.disconnectReason = 'replaced_by_new_call';
+      this.addSessionLog(other, 'call_replaced', `account started call ${state.sessionId}`);
+      this.logger.warn(`[${other.sessionId}] Ending call: user ${userId} started another call (${state.sessionId})`);
+      // 'closed' (not an error) so the old device ends the call instead of reconnecting
+      this.safeSendToClient(other, JSON.stringify({ type: 'closed', reason: 'replaced_by_new_call' }));
+      try {
+        otherClient.close(1000, 'replaced_by_new_call');
+      } catch {}
+    }
+    if (endedCalls > 0) {
+      this.addSessionLog(state, 'previous_call_ended', `${endedCalls} call(s); ${billableSec}s counted against the balance`);
+    }
+    return { endedCalls, billableSec };
   }
 
   /** Max app-reported diagnostic events stored per session (the timeline itself keeps 400-500). */
