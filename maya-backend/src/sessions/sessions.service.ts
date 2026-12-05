@@ -26,6 +26,7 @@ export const MAX_TTS_TEXT_LENGTH = 1000;
 // int8-quantized and "low" models were measured on the VPS (2026-11-21) and were not faster.
 export const PIPER_MODEL_PREFERENCE = ['en_US-hfc_female-medium', 'en_US-amy-medium'];
 import { GoogleGenAI, Type, Behavior } from '@google/genai';
+import { GENAI_API_VERSION } from '../common/genai-config.js';
 import { isMissingFunctionError } from '../common/supabase-rpc.js';
 
 /** Runs `fn` over `items` with at most `limit` calls in flight. */
@@ -215,7 +216,7 @@ export class SessionsService {
     contents: any,
     config?: any,
   ): Promise<any> {
-    const ai = this.genAiClient || new GoogleGenAI({ apiKey, httpOptions: { timeout: 12000 } });
+    const ai = this.genAiClient || new GoogleGenAI({ apiKey, apiVersion: GENAI_API_VERSION, httpOptions: { timeout: 12000 } });
     const now = Date.now();
     const ready = this.flashCandidateModels.filter((m) => (this.flashModelCooldownUntil.get(m) || 0) <= now);
     const orderedModels = ready.length > 0 ? ready : this.flashCandidateModels;
@@ -302,7 +303,9 @@ export class SessionsService {
     const validId = toValidUuid(sessionId);
     let resolvedUserId = meta.userId;
     if (!resolvedUserId && this.supabase) {
-      resolvedUserId = (await this.getActiveProfileId()) || undefined;
+      // No fallback to "most recently updated profile": that billed/attributed sessions to the
+      // wrong person. Unknown user = no user.
+      resolvedUserId = undefined;
     }
 
     const entry = {
@@ -395,7 +398,7 @@ export class SessionsService {
     this.geminiApiKey = process.env.GEMINI_API_KEY;
     this.liveModel = process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live';
     if (this.geminiApiKey) {
-      this.genAiClient = new GoogleGenAI({ apiKey: this.geminiApiKey, httpOptions: { timeout: 30000 } });
+      this.genAiClient = new GoogleGenAI({ apiKey: this.geminiApiKey, apiVersion: GENAI_API_VERSION, httpOptions: { timeout: 30000 } });
     }
 
     const rawSupabaseUrl = process.env.SUPABASE_URL || 'https://clfjfhdsjwkzgxwoolgp.supabase.co';
@@ -866,7 +869,7 @@ export class SessionsService {
         const active = this.activeSessions.get(validSessionId) || this.activeSessions.get(sessionId);
         let sessionUserId = active?.userId;
         if (!sessionUserId) {
-          sessionUserId = (await this.getActiveProfileId()) || undefined;
+          sessionUserId = undefined; // never attribute turns to another profile
         }
         if (sessionUserId) {
           await this.supabase.from('sessions').insert({
@@ -2074,7 +2077,8 @@ ${memoryPart}`;
   }
 
   async enrichRoadmapDto(dto: CreateSessionTokenDto, userId?: string): Promise<void> {
-    const targetUserId = userId || (await this.getActiveProfileId()) || undefined;
+    // Only the caller's own roadmap: the old fallback loaded the most recently active profile's.
+    const targetUserId = userId || undefined;
 
     // Resolve user display name from profiles if not already supplied
     if (this.supabase && (!dto.userName || dto.userName.trim() === '' || dto.userName === 'Learner' || dto.userName === 'Student')) {
@@ -2209,7 +2213,7 @@ ${memoryPart}`;
   async createSessionToken(userId: string = 'guest-user', dto: CreateSessionTokenDto) {
     let resolvedUserId = (userId && userId !== 'guest-user' && userId !== 'auth-user') ? userId : null;
     if (!resolvedUserId) {
-      resolvedUserId = await this.getActiveProfileId();
+      resolvedUserId = null; // no "most recently active profile" fallback
     }
     if (!resolvedUserId) {
       throw new UnauthorizedException('No active user account found. Please sign in to practice.');
@@ -2501,7 +2505,9 @@ ${memoryPart}`;
     const active = this.activeSessions.get(validSessionId) || this.activeSessions.get(sessionId);
     let resolvedUserId = (userId && userId !== 'guest-user' && userId !== 'auth-user') ? userId : active?.userId;
     if (!resolvedUserId) {
-      resolvedUserId = (await this.getActiveProfileId()) || undefined;
+      // No fallback to "most recently updated profile": that billed/attributed sessions to the
+      // wrong person. Unknown user = no user.
+      resolvedUserId = undefined;
     }
     let remainingMinutes: number = 10;
     let awardedXp: number = 0;

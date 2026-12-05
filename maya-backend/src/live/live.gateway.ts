@@ -7,6 +7,7 @@ import {
 import { Logger } from '@nestjs/common';
 import { WebSocket, RawData } from 'ws';
 import { GoogleGenAI, Modality, ActivityHandling, FunctionResponseScheduling } from '@google/genai';
+import { GENAI_API_VERSION } from '../common/genai-config.js';
 import { SessionsService, toValidUuid } from '../sessions/sessions.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
@@ -123,6 +124,10 @@ interface ClientSessionState {
   backpressureWarningCount: number;
 
   // Session diagnostics log
+  /** Diagnostics for the Maya turn in progress: where its transcript was lost, if it was. */
+  turnDiag?: { audioChunks: number; rawTranscripts: number; keptTranscripts: number; strippedLogged: number };
+  /** App-reported timeline events accepted this session (capped, see client_event). */
+  clientEventCount?: number;
   sessionLog: Array<{
     ts: number;
     event: string;
@@ -257,7 +262,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly authService: AuthService,
   ) {
     const apiKey = process.env.GEMINI_API_KEY || '';
-    this.ai = new GoogleGenAI({ apiKey });
+    this.ai = new GoogleGenAI({ apiKey, apiVersion: GENAI_API_VERSION });
     this.liveModel = process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live';
 
     // Lets the orphan-session cron skip calls that are still running on this process.
@@ -1112,7 +1117,21 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         }
         this.bindAndRestorePersistentSessionState(client, state);
 
-        // Verify user token & quota balance if token is provided
+        // Every live call needs a signed-in account (product decision 2026-12-05). Without a token
+        // the call used to start anyway and was billed to whichever profile was updated last.
+        if (!message.accessToken) {
+          this.logger.warn(`[${state.sessionId}] ⛔ Rejecting live session: no access token`);
+          state.disconnectReason = 'no_token';
+          this.addSessionLog(state, 'rejected_no_token');
+          this.safeSendToClient(
+            state,
+            JSON.stringify({ type: 'error', message: 'Please sign in to your Maya account to start a call.' }),
+          );
+          client.close(1008, 'Authentication required');
+          return;
+        }
+
+        // Verify user token & quota balance
         let resolvedUserId: string | undefined;
         if (message.accessToken) {
           let userId: string;
@@ -1373,9 +1392,34 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         break;
       }
 
+      case 'client_event': {
+        // App-side diagnostics (player stuck, watchdog recovery, JS stalls, empty greeting text...)
+        // shown in the admin Session Event Timeline as app_<event>. Validated and capped per session.
+        const event = typeof message.event === 'string' ? message.event : '';
+        if (!/^[a-z0-9_]{1,40}$/.test(event)) break;
+        state.clientEventCount = (state.clientEventCount || 0) + 1;
+        if (state.clientEventCount > LiveGateway.MAX_CLIENT_EVENTS) {
+          if (state.clientEventCount === LiveGateway.MAX_CLIENT_EVENTS + 1) {
+            this.addSessionLog(state, 'app_events_capped', `limit=${LiveGateway.MAX_CLIENT_EVENTS}`);
+          }
+          break;
+        }
+        const detail = typeof message.detail === 'string' ? message.detail.slice(0, 300) : undefined;
+        this.addSessionLog(state, `app_${event}`, detail);
+        break;
+      }
+
       default:
         this.logger.warn(`[${state.sessionId}] Unknown message type: ${message.type}`);
     }
+  }
+
+  /** Max app-reported diagnostic events stored per session (the timeline itself keeps 400-500). */
+  private static readonly MAX_CLIENT_EVENTS = 150;
+
+  private turnDiag(state: ClientSessionState) {
+    if (!state.turnDiag) state.turnDiag = { audioChunks: 0, rawTranscripts: 0, keptTranscripts: 0, strippedLogged: 0 };
+    return state.turnDiag;
   }
 
   /** Binary frames starting with this magic carry Opus: 'OPU1' then repeated [u16BE length][packet]. */
@@ -1731,7 +1775,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
   ) {
     try {
       // Ensure roadmap curriculum details are fully loaded
-      await this.sessionsService.enrichRoadmapDto(dto);
+      await this.sessionsService.enrichRoadmapDto(dto, state.userId);
       if (this.isSocketGone(client)) return;
 
       const isSinhala = this.sessionsService.isSinhalaSession(dto);
@@ -2139,6 +2183,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           state.hasModelSpokenThisTurn = true;
           const chunkBuffer = Buffer.from(part.inlineData.data, 'base64');
           if (chunkBuffer.length > 0) {
+            this.turnDiag(state).audioChunks++;
             state.receivedModelAudio = true;
             state.currentModelTurnAudioChunks.push(chunkBuffer);
           }
@@ -2220,6 +2265,15 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (serverContent?.outputTranscription?.text) {
       const rawText = serverContent.outputTranscription.text;
       const text = this.cleanLiveTranscriptText(rawText);
+      // Diagnostics: Gemini sent text, but our script filter removed all of it (e.g. Sinhala speech
+      // transcribed in Tamil/Malayalam script). Logged so the admin timeline shows which side lost it.
+      const diag = this.turnDiag(state);
+      diag.rawTranscripts++;
+      if (text.trim()) diag.keptTranscripts++;
+      else if (rawText.trim() && diag.strippedLogged < 3) {
+        diag.strippedLogged++;
+        this.addSessionLog(state, 'transcript_stripped_by_filter', `raw="${rawText.slice(0, 60)}"`);
+      }
       state.modelTranscriptAccumulator += text;
       state.hasModelSpokenThisTurn = true;
 
@@ -2277,6 +2331,14 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     // 3. Turn Complete
     if (serverContent?.turnComplete) {
+      // Where did this Maya turn's text go? (only logged when something is off)
+      const diag = this.turnDiag(state);
+      if (diag.audioChunks > 0 && diag.rawTranscripts === 0) {
+        this.addSessionLog(state, 'transcript_missing_from_gemini', `audioChunks=${diag.audioChunks} (Gemini sent audio but no text)`);
+      } else if (diag.audioChunks > 0 && diag.keptTranscripts === 0) {
+        this.addSessionLog(state, 'transcript_all_stripped', `audioChunks=${diag.audioChunks} rawChunks=${diag.rawTranscripts} (our script filter removed every chunk)`);
+      }
+      state.turnDiag = undefined;
       // Flush residual Opus buffer if partial frame was pending
       if (state.supportsOpus && state.opusEncoder && state.opusPcmBuffer.length > 0) {
         const FRAME_SAMPLES = 480;
