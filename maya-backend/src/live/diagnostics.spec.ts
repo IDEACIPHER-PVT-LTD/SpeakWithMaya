@@ -113,3 +113,74 @@ describe('LiveGateway requires a signed-in account', () => {
     expect(state.geminiSession).toBeUndefined();
   });
 });
+
+describe('LiveGateway saves one learner turn per exchange', () => {
+  // Replays session 3dd7da27 (2026-12-05): one sentence was saved as turns 5, 6, 7 and 8
+  // because mic scraps kept arriving while Maya's reply started.
+  function turnSetup() {
+    const { gateway, client, state, events } = setup();
+    state.userTurnCount = 5;
+    state.userSpeechActive = false;
+    state.hasModelSpokenThisTurn = true;
+    state.userTranscriptAccumulator = 'I like eating rice and curry milk rice.';
+    const kb = (n: number) => Buffer.alloc(n * 1024, 1);
+    return { gateway, client, state, events, kb };
+  }
+
+  it('drops trailing mic scraps after the turn is saved (no phantom turns)', () => {
+    const { gateway, state, kb } = turnSetup();
+    state.currentUserTurnAudioChunks = [kb(190)];
+    gateway.commitPendingUserTurnAudio(state);
+    for (const size of [10, 2.5, 2.5]) {
+      state.currentUserTurnAudioChunks = [kb(size)];
+      gateway.commitPendingUserTurnAudio(state); // more Maya packets arrive
+    }
+    expect(state.userTurnCount).toBe(6);
+    expect([...state.userTurnAudioMap.keys()]).toEqual([5]);
+    expect(state.userTurnAudioMap.get(5).length).toBe(190 * 1024);
+    expect(state.chronologicalAudioTurns.filter((t: any) => t.speaker === 'user')).toHaveLength(1);
+    expect(state.currentUserTurnAudioChunks).toHaveLength(0);
+  });
+
+  it('notes a long dropped trail in the timeline', () => {
+    const { gateway, state, events, kb } = turnSetup();
+    state.currentUserTurnAudioChunks = [kb(100)];
+    gateway.commitPendingUserTurnAudio(state);
+    state.currentUserTurnAudioChunks = [kb(40)];
+    gateway.commitPendingUserTurnAudio(state);
+    expect(events()).toContain('user_trailing_audio_dropped');
+    expect(state.userTurnCount).toBe(6);
+  });
+
+  it('does not save half a turn while the learner is still speaking', () => {
+    const { gateway, state, kb } = turnSetup();
+    state.userSpeechActive = true;
+    state.currentUserTurnAudioChunks = [kb(50)];
+    gateway.commitPendingUserTurnAudio(state);
+    expect(state.userTurnCount).toBe(5);
+    expect(state.currentUserTurnAudioChunks).toHaveLength(1); // kept for when they finish
+    // ...unless the call is closing (forceCommit)
+    gateway.commitPendingUserTurnAudio(state, true);
+    expect(state.userTurnCount).toBe(6);
+  });
+
+  it('the next exchange gets the next turn number', async () => {
+    const { gateway, client, state, kb } = turnSetup();
+    state.currentUserTurnAudioChunks = [kb(190)];
+    gateway.commitPendingUserTurnAudio(state);
+    // Maya's turn completed; the learner starts speaking again (3 onset chunks start a new activity)
+    state.hasModelSpokenThisTurn = false;
+    state.isGreetingInProgress = false;
+    state.geminiSession = { sendRealtimeInput: vi.fn(), sendClientContent: vi.fn(), close: vi.fn() };
+    state.userSpeechActive = false;
+    state.pendingStartAudioChunks = [];
+    for (let i = 0; i < 3; i++) await gateway.handleAudioChunk(client, Buffer.alloc(2560, 3));
+    expect(state.userSpeechActive).toBe(true);
+    expect(state.userTurnSavedThisExchange).toBe(false);
+    state.userSpeechActive = false; // activityEnd
+    state.userTranscriptAccumulator = 'start';
+    state.currentUserTurnAudioChunks = [kb(32)];
+    gateway.commitPendingUserTurnAudio(state);
+    expect([...state.userTurnAudioMap.keys()]).toEqual([5, 6]);
+  });
+});

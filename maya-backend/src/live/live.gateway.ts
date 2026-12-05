@@ -130,6 +130,13 @@ interface ClientSessionState {
   /** Gemini Live model for this session (canary rollout), and the stable model to fall back to. */
   liveModel?: string;
   liveModelFallback?: string;
+  /**
+   * True once the learner's turn for the current exchange has been saved. Mic audio that still
+   * trickles in afterwards (the app keeps sending until it hears Maya) used to be saved as extra
+   * "turns" with the same text, shifting every later turn index (wrong "You said" clips).
+   * Reset when the learner starts speaking again.
+   */
+  userTurnSavedThisExchange?: boolean;
   /** App-reported timeline events accepted this session (capped, see client_event). */
   clientEventCount?: number;
   sessionLog: Array<{
@@ -1526,6 +1533,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         state.toolCallInCurrentTurn = false;
         state.turnWatchdogNudged = false;
         state.userSpeechActive = true;
+        state.userTurnSavedThisExchange = false;
         state.activityStartAt = Date.now();
         state.geminiSession.sendRealtimeInput({ activityStart: {} });
         this.addSessionLog(
@@ -1734,6 +1742,20 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private commitPendingUserTurnAudio(state: ClientSessionState, forceCommit: boolean = false) {
     if (state.currentUserTurnAudioChunks.length === 0) return;
 
+    // Learner still talking: save the whole turn once they finish, not a piece of it now
+    if (state.userSpeechActive && !forceCommit) return;
+
+    // This exchange's turn is already saved: what arrives now is trailing mic audio, not a new turn
+    if (state.userTurnSavedThisExchange) {
+      const trailingBytes = state.currentUserTurnAudioChunks.reduce((acc, c) => acc + c.length, 0);
+      state.currentUserTurnAudioChunks = [];
+      if (trailingBytes >= 16000) {
+        // Over 0.5 s: unusual, so keep a trace in the admin timeline
+        this.addSessionLog(state, 'user_trailing_audio_dropped', `${(trailingBytes / 1024).toFixed(1)} KB after turn ${state.userTurnCount - 1}`);
+      }
+      return;
+    }
+
     // Check if Gemini actually transcribed student words for this speech segment
     const transcribedText = (state.userTranscriptAccumulator || state.lastStudentTranscript).trim();
     const totalBytes = state.currentUserTurnAudioChunks.reduce((acc, c) => acc + c.length, 0);
@@ -1769,6 +1791,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         `[${state.sessionId}] 🎙️ Committed verified user turn ${currentTurnIdx} audio (${(turnBuffer.length / 1024).toFixed(1)} KB) for speech: "${effectiveText.slice(0, 50)}"`
       );
       state.userTurnCount++;
+      state.userTurnSavedThisExchange = true;
       this.syncPersistentSessionState(state);
 
       // Progressively upload turn audio in background so it is instantly available in Cloud storage
