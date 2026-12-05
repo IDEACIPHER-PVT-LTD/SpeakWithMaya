@@ -550,6 +550,13 @@ export class ServerLiveTransport implements ILiveTransport {
     }
   }
 
+  sendClientEvent(event: string, detail?: string): void {
+    if (!this.isOpen || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      this.ws.send(JSON.stringify({ type: 'client_event', event, detail: detail?.slice(0, 300) }));
+    } catch {}
+  }
+
   sendSessionMeta(meta: any): void {
     if (!this.isOpen || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {

@@ -565,36 +565,85 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     });
   }, []);
 
-  // Speaking Watchdog: prevents Maya from ever being frozen in 'speaking' with user mic muted
+  /**
+   * Call diagnostics that are kept: logged locally and sent to the server, which stores them in
+   * the session's admin Event Timeline as app_<event> (works in release builds, so real users'
+   * calls can be checked later). Throttled per event name; the server also caps them per session.
+   */
+  const lastEventAtRef = useRef<Record<string, number>>({});
+  const reportCallEvent = useCallback((event: string, detail?: string, minIntervalMs = 2000) => {
+    const now = Date.now();
+    const last = lastEventAtRef.current[event] || 0;
+    if (now - last < minIntervalMs) return;
+    lastEventAtRef.current[event] = now;
+    console.log(`[CallEvent] ${event}${detail ? `: ${detail}` : ''}`);
+    try {
+      transportRef.current?.sendClientEvent?.(event, detail);
+    } catch {}
+  }, []);
+
+  // Lightweight JS-freeze detector for every build (one timer every 250ms during a call). A frozen
+  // JS thread freezes captions and audio scheduling, so big freezes go to the session timeline.
+  useEffect(() => {
+    if (status === 'ended') return;
+    let last = Date.now();
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const lateMs = now - last - 250;
+      last = now;
+      if (lateMs >= 700) {
+        reportCallEvent('js_stall', `${lateMs}ms (status=${statusRef.current}, mayaSpeaking=${isModelSpeakingRef.current})`, 10000);
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [status === 'ended', reportCallEvent]);
+
+  // Speaking Watchdog: prevents Maya from ever being frozen in 'speaking' with user mic muted.
+  // It used to require modelVolume === 0 and !player.isPlaying(), which only become true when the
+  // player reports idle, so a player that never reported idle (Android playlist that did not
+  // restart) kept the call stuck in "speaking" with the mic gated. Now it checks whether playback
+  // is actually moving: native players report how much audio is still unheard.
+  const watchdogPendingRef = useRef<{ pending: number; progressAt: number }>({ pending: -1, progressAt: 0 });
   useEffect(() => {
     if (status === 'speaking' || isModelSpeakingRef.current) {
+      watchdogPendingRef.current = { pending: -1, progressAt: Date.now() };
       const interval = setInterval(() => {
         traceCallback('call.watchdog', () => {
           const now = Date.now();
           const timeSinceLastChunk = now - lastModelAudioChunkTimeRef.current;
           // Not while audio is blocked: Maya's voice is waiting for the learner's tap and must
           // not be thrown away (the call screen shows the tap prompt instead).
-          if (
-            isModelSpeakingRef.current &&
-            timeSinceLastChunk > 3500 &&
-            modelVolume === 0 &&
-            !playerRef.current.isPlaying() &&
-            !audioBlockedRef.current
-          ) {
-            console.warn(
-              `[useLiveCall] ⚠️ Model speaking watchdog elapsed: no audio received for 3.5s -> auto-recovering to listening (status=${status}, modelSpeakingRef=${isModelSpeakingRef.current}, modelVol=${modelVolume})`,
-            );
-            isModelSpeakingRef.current = false;
-            isFirstGreetingPendingRef.current = false;
-            speechSyncRef.current.interrupt(); // before clear(): freeze captions where the voice stopped
-            playerRef.current.clear();
-            setStatus('listening');
+          if (!isModelSpeakingRef.current || audioBlockedRef.current || timeSinceLastChunk <= 3500) return;
+
+          const pending = playerRef.current.getPendingSec?.();
+          let stuck: boolean;
+          let why: string;
+          if (typeof pending === 'number') {
+            const w = watchdogPendingRef.current;
+            if (w.pending < 0 || pending < w.pending - 0.05) w.progressAt = now; // playback moved
+            w.pending = pending;
+            const stalledMs = now - w.progressAt;
+            stuck = pending <= 0.05 || stalledMs > 3000;
+            why = pending <= 0.05 ? 'all audio played but player never reported idle' : `playback not moving for ${stalledMs}ms`;
+          } else {
+            stuck = modelVolume === 0 && !playerRef.current.isPlaying();
+            why = 'no audio for 3.5s';
           }
+          if (!stuck) return;
+
+          const detail = `${why}; unheard=${typeof pending === 'number' ? pending.toFixed(1) + 's' : 'n/a'}, lastAudio=${Math.round(timeSinceLastChunk / 1000)}s ago, playerPlaying=${playerRef.current.isPlaying()}, status=${status}`;
+          console.warn(`[useLiveCall] ⚠️ Model speaking watchdog: ${detail} -> auto-recovering to listening`);
+          reportCallEvent('speaking_watchdog_recovered', detail);
+          isModelSpeakingRef.current = false;
+          isFirstGreetingPendingRef.current = false;
+          speechSyncRef.current.interrupt(); // before clear(): freeze captions where the voice stopped
+          playerRef.current.clear();
+          setStatus('listening');
         });
       }, 1000);
       return () => clearInterval(interval);
     }
-  }, [status, modelVolume]);
+  }, [status, modelVolume, reportCallEvent]);
 
   const scheduleReconnect = useCallback(() => {
     if (statusRef.current === 'ended' || isConcludingRef.current) return;
@@ -755,6 +804,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           }
         },
         onError: (err: Error) => console.error('[AudioPlayer Error]:', err),
+        onDiagnostic: (event: string, detail?: string) => reportCallEvent(event, detail),
       });
 
       mark('audio player init');
@@ -2075,6 +2125,14 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       `[useLiveCall] 🚀 [Greeting Release] Unlocking initial greeting (${initialGreetingBufferRef.current.length} buffered audio chunks, turnComplete=${isInitialGreetingTurnCompleteRef.current}, transcript: "${initialGreetingTranscriptRef.current.slice(0, 60)}")`,
     );
     isInitialGreetingHeldRef.current = false;
+    if (!initialGreetingTranscriptRef.current.trim() && initialGreetingBufferRef.current.length > 0) {
+      // Audio but no words: subtitles stay empty for the greeting. The server timeline says
+      // whether Gemini sent no text or our filter removed it (transcript_* events).
+      reportCallEvent(
+        'greeting_no_text',
+        `${initialGreetingBufferRef.current.length} audio chunks, turnComplete=${isInitialGreetingTurnCompleteRef.current}`,
+      );
+    }
 
     const syncTl = speechSyncRef.current;
     initialGreetingBufferRef.current.forEach((item) => {

@@ -121,6 +121,14 @@ export class NativeAudioPlayer implements IAudioPlayer {
   private lastBatchSec: number = 0;
   /** Cache files backing the current playlist's tracks; deleted when the playlist is replaced. */
   private trackFiles: string[] = [];
+  /**
+   * Armed when an ENDED playlist is restarted via skipTo/play. If playback has not actually
+   * started when it fires, the player gives up and goes idle: a playlist that never restarts
+   * used to leave the call stuck in "Maya is speaking" with the mic gated (seen on Android).
+   */
+  private restartCheckTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly restartTimeoutMs: number = 1500;
+  private lastErrorReported: string = '';
   private firstAddAtMs: number = 0;
   private idleDebounceTimer: any = null;
   /**
@@ -223,7 +231,18 @@ export class NativeAudioPlayer implements IAudioPlayer {
               `[NativeAudioPlayer] ▶️ Playback started ${Date.now() - this.firstAddAtMs}ms after first track was added`,
             );
           }
-          if (isPlaying) this.hasStartedPlaying = true;
+          if (isPlaying) {
+            this.hasStartedPlaying = true;
+            this.clearRestartCheck();
+          }
+          const errMsg = status.error ? String(status.error?.message ?? status.error) : '';
+          if (errMsg && errMsg !== this.lastErrorReported) {
+            this.lastErrorReported = errMsg;
+            this.callbacks?.onDiagnostic?.(
+              'player_error',
+              `${errMsg.slice(0, 160)} (track ${status.currentIndex ?? '?'}/${status.trackCount ?? '?'})`,
+            );
+          }
           if (typeof status.currentTime === 'number' && Number.isFinite(status.currentTime)) {
             this.statusPosSec = Math.max(0, status.currentTime);
             this.statusAtMs = Date.now();
@@ -373,9 +392,34 @@ export class NativeAudioPlayer implements IAudioPlayer {
     try {
       if (this.isPlaylistEnded()) {
         this.playlist.skipTo(index);
+        this.armRestartCheck(index);
       }
       this.playlist.play();
-    } catch {}
+    } catch (err: any) {
+      this.callbacks?.onDiagnostic?.('playlist_restart_error', String(err?.message ?? err).slice(0, 160));
+    }
+  }
+
+  private armRestartCheck(index: number): void {
+    if (this.restartCheckTimer) return; // one pending check is enough
+    const trackCount = this.lastStatus?.trackCount ?? -1;
+    this.restartCheckTimer = setTimeout(() => {
+      this.restartCheckTimer = null;
+      if (!this.isPlayingAudio || this.lastStatus?.playing) return; // it restarted
+      const unheard = this.getPendingSec();
+      this.callbacks?.onDiagnostic?.(
+        'playlist_restart_failed',
+        `track ${index}/${trackCount} did not start within ${this.restartTimeoutMs}ms; dropped ${unheard.toFixed(1)}s of audio`,
+      );
+      this.clear(); // goes idle: releases "Maya is speaking" and the mic gate
+    }, this.restartTimeoutMs);
+  }
+
+  private clearRestartCheck(): void {
+    if (this.restartCheckTimer) {
+      clearTimeout(this.restartCheckTimer);
+      this.restartCheckTimer = null;
+    }
   }
 
   private assembleBatchWavUri(maxChunks?: number): string | null {
@@ -507,6 +551,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
     this.queueBytes = 0;
     this.isPlayingAudio = false;
     this.clearTailFlushTimer();
+    this.clearRestartCheck();
     this.trackDurSec = [];
 
     if (this.idleDebounceTimer) {

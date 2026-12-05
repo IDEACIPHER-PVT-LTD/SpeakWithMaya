@@ -6,6 +6,8 @@ export interface AudioPlayerCallbacks {
   onPlaybackStateChange?: (state: 'idle' | 'speaking') => void;
   onVolumeChange?: (volume: number) => void;
   onError?: (error: Error) => void;
+  /** Diagnostic events (stuck playlist, player errors) for the session timeline. */
+  onDiagnostic?: (event: string, detail?: string) => void;
 }
 
 export interface IAudioPlayer {

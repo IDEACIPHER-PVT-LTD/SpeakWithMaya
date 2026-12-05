@@ -119,6 +119,8 @@ export interface ILiveTransport {
   sendTimeWrapupCue(remainingSeconds?: number): void;
   sendCurriculumPacingCue?(nextObjectiveId?: string, nextObjectiveTitle?: string): void;
   sendSessionMeta?(meta: any): void;
+  /** App-side diagnostic event for the server's session timeline (shown as app_<event>). */
+  sendClientEvent?(event: string, detail?: string): void;
   close(reason?: string): void;
   isConnected(): boolean;
   getResumptionHandle?(): string | null;
