@@ -13,6 +13,7 @@ import { AuthService } from '../auth/auth.service.js';
 import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
 import { randomUUID } from 'node:crypto';
 import { isFakeLiveUpstreamEnabled, connectFakeLiveSession } from './fake-live-upstream.js';
+import { chooseLiveModel } from './live-models.js';
 import {
   createImaAdpcmState,
   decodeImaAdpcm,
@@ -126,6 +127,9 @@ interface ClientSessionState {
   // Session diagnostics log
   /** Diagnostics for the Maya turn in progress: where its transcript was lost, if it was. */
   turnDiag?: { audioChunks: number; rawTranscripts: number; keptTranscripts: number; strippedLogged: number };
+  /** Gemini Live model for this session (canary rollout), and the stable model to fall back to. */
+  liveModel?: string;
+  liveModelFallback?: string;
   /** App-reported timeline events accepted this session (capped, see client_event). */
   clientEventCount?: number;
   sessionLog: Array<{
@@ -660,7 +664,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
                   }
                 : undefined,
               userName: state.userName || snapshotDto?.userName || 'Learner',
-              model: this.liveModel,
+              model: state.liveModel || this.liveModel,
               topic: snapshotDto?.topic || 'English Speaking Practice',
               languageMode: snapshotDto?.languageMode || 'sinhala',
               sinhalaStyle: snapshotDto?.sinhalaStyle || 'balanced',
@@ -1181,11 +1185,17 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           if (this.isSocketGone(client)) return;
         }
 
+        // Model for this session: stable, or the canary (Gemini 4 Live) for a share of sessions.
+        const modelChoice = chooseLiveModel(state.sessionId, resolvedUserId);
+        state.liveModel = modelChoice.model;
+        state.liveModelFallback = modelChoice.fallbackModel;
+        this.addSessionLog(state, 'model_selected', `${modelChoice.model} (${modelChoice.reason})`);
+
         // Register active session in SessionsService so user_id, topic, and metadata are tracked on server
         await this.sessionsService.registerActiveSession(state.sessionId, {
           userId: resolvedUserId,
           userName: state.userName || dto.userName,
-          model: this.liveModel,
+          model: state.liveModel,
           topic: dto.topic,
           scenarioId: dto.scenarioId,
           languageMode: dto.languageMode,
@@ -1796,8 +1806,9 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const greetingPrompt = this.sessionsService.generateGreetingPrompt(dto);
       const voiceName = this.sessionsService.getVoiceForSession(dto);
 
-      this.logger.log(`[${state.sessionId}] Connecting to Gemini Live API (${this.liveModel}) [voice: ${voiceName}, scenario: ${isScenarioRoleplay}]...`);
-      this.addSessionLog(state, 'gemini_connecting', `model=${this.liveModel} voice=${voiceName}`);
+      const primaryModel = state.liveModel || this.liveModel;
+      this.logger.log(`[${state.sessionId}] Connecting to Gemini Live API (${primaryModel}) [voice: ${voiceName}, scenario: ${isScenarioRoleplay}]...`);
+      this.addSessionLog(state, 'gemini_connecting', `model=${primaryModel} voice=${voiceName}`);
 
       let session: any = null;
 
@@ -1806,73 +1817,102 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const connectLive = isFakeLiveUpstreamEnabled()
         ? (params: any) => connectFakeLiveSession(params)
         : (params: any) => this.ai.live.connect(params);
-      session = await connectLive({
-        model: this.liveModel,
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName,
-              },
-            },
-          },
-          // thinkingConfig omitted: unsupported on gemini-3.8-live and suppresses interleaved reasoning
-          systemInstruction: {
-            parts: [{ text: systemInstruction }],
-          },
-          tools: toolsDeclaration as any,
-          realtimeInputConfig: {
-            activityHandling: ActivityHandling.NO_INTERRUPTION,
-            automaticActivityDetection: {
-              disabled: true,  // Manual VAD: we control turns via activityStart/activityEnd
-            },
-          },
-          inputAudioTranscription: {
-            languageCodes: ['en-US', 'si-LK'],
-          },
-          outputAudioTranscription: {},
-          contextWindowCompression: {
-            triggerTokens: '16000',
-            slidingWindow: {
-              targetTokens: '8000',
+      const liveConfig: any = {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName,
             },
           },
         },
-        callbacks: {
-          onopen: () => {
-            this.logger.log(`[${state.sessionId}] 🔌 WebSocket transport opened with Gemini Live API`);
+        // thinkingConfig omitted: unsupported on gemini-3.8-live and suppresses interleaved reasoning
+        systemInstruction: {
+          parts: [{ text: systemInstruction }],
+        },
+        tools: toolsDeclaration as any,
+        realtimeInputConfig: {
+          activityHandling: ActivityHandling.NO_INTERRUPTION,
+          automaticActivityDetection: {
+            disabled: true,  // Manual VAD: we control turns via activityStart/activityEnd
           },
+        },
+        inputAudioTranscription: {
+          languageCodes: ['en-US', 'si-LK'],
+        },
+        outputAudioTranscription: {},
+        contextWindowCompression: {
+          triggerTokens: '16000',
+          slidingWindow: {
+            targetTokens: '8000',
+          },
+        },
+      };
 
-          onmessage: (response: any) => {
-            this.handleGeminiServerMessage(client, state, response, session);
-          },
+      // One callbacks set per attempt: while a canary model (Gemini 4) is still connecting, its
+      // errors/close must not end the learner's call, because we retry on the stable model.
+      type LiveAttempt = { model: string; quiet: boolean; superseded: boolean };
+      const makeCallbacks = (attempt: LiveAttempt) => ({
+        onopen: () => {
+          this.logger.log(`[${state.sessionId}] 🔌 WebSocket transport opened with Gemini Live API`);
+        },
 
-          onerror: (err: any) => {
-            this.logger.error(`[${state.sessionId}] Gemini Live error: ${err?.message || err}`);
-            this.addSessionLog(state, 'gemini_error', err?.message || String(err));
-            this.safeSendToClient(state, JSON.stringify({
-              type: 'error',
-              message: err?.message || 'Gemini Live error',
-            }));
-          },
+        onmessage: (response: any) => {
+          this.handleGeminiServerMessage(client, state, response, session);
+        },
 
-          onclose: (e: any) => {
-            this.logger.log(`[${state.sessionId}] Gemini Live closed: ${e?.reason || 'Normal'}`);
-            state.isConnectedToGemini = false;
-            state.awaitingGeminiResponse = false;
-            state.userSpeechActive = false;
-            state.pendingStartAudioChunks = [];
-            this.clearTurnTimers(state);
-            this.clearGuideKeepalive(state);
-            this.addSessionLog(state, 'gemini_closed', e?.reason || 'Normal');
-            this.safeSendToClient(state, JSON.stringify({
-              type: 'closed',
-              reason: e?.reason,
-            }));
-          },
+        onerror: (err: any) => {
+          if (attempt.quiet) {
+            // Canary attempt still connecting: don't tell the app the call failed, we retry on the stable model
+            this.addSessionLog(state, 'gemini_attempt_error', `${attempt.model}: ${err?.message || err}`);
+            return;
+          }
+          this.logger.error(`[${state.sessionId}] Gemini Live error: ${err?.message || err}`);
+          this.addSessionLog(state, 'gemini_error', err?.message || String(err));
+          this.safeSendToClient(state, JSON.stringify({
+            type: 'error',
+            message: err?.message || 'Gemini Live error',
+          }));
+        },
+
+        onclose: (e: any) => {
+          if (attempt.quiet || attempt.superseded) {
+            this.addSessionLog(state, 'gemini_attempt_closed', `${attempt.model}: ${e?.reason || 'closed'}`);
+            return;
+          }
+          this.logger.log(`[${state.sessionId}] Gemini Live closed: ${e?.reason || 'Normal'}`);
+          state.isConnectedToGemini = false;
+          state.awaitingGeminiResponse = false;
+          state.userSpeechActive = false;
+          state.pendingStartAudioChunks = [];
+          this.clearTurnTimers(state);
+          this.clearGuideKeepalive(state);
+          this.addSessionLog(state, 'gemini_closed', e?.reason || 'Normal');
+          this.safeSendToClient(state, JSON.stringify({
+            type: 'closed',
+            reason: e?.reason,
+          }));
         },
       });
+
+      const firstAttempt: LiveAttempt = { model: primaryModel, quiet: !!state.liveModelFallback, superseded: false };
+      try {
+        session = await connectLive({ model: primaryModel, config: liveConfig, callbacks: makeCallbacks(firstAttempt) });
+        firstAttempt.quiet = false;
+      } catch (primaryErr: any) {
+        firstAttempt.superseded = true;
+        const fallbackModel = state.liveModelFallback;
+        if (!fallbackModel || this.isSocketGone(client)) throw primaryErr;
+        this.logger.warn(
+          `[${state.sessionId}] ⚠️ ${primaryModel} failed to connect (${primaryErr?.message || primaryErr}); falling back to ${fallbackModel}`,
+        );
+        this.addSessionLog(state, 'model_fallback', `${primaryModel} -> ${fallbackModel}: ${String(primaryErr?.message || primaryErr).slice(0, 160)}`);
+        state.liveModel = fallbackModel;
+        state.liveModelFallback = undefined;
+        const fallbackAttempt: LiveAttempt = { model: fallbackModel, quiet: false, superseded: false };
+        session = await connectLive({ model: fallbackModel, config: liveConfig, callbacks: makeCallbacks(fallbackAttempt) });
+      }
+      this.addSessionLog(state, 'model_active', `${state.liveModel || primaryModel}`);
 
       // The client can leave while the Gemini handshake is in flight. handleDisconnect has then
       // already run and found no session to close, so close this one here or it stays open (and billed).
@@ -1893,7 +1933,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // Notify client that session is ready (sent AFTER Gemini handshake completed)
       this.safeSendToClient(state, JSON.stringify({
         type: 'ready',
-        model: this.liveModel,
+        model: state.liveModel || this.liveModel,
         voiceName,
         uplinkOpus: !!state.uplinkOpusDecoder,
         uplinkAdpcm: !!state.uplinkAdpcm,

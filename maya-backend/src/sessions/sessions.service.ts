@@ -26,6 +26,7 @@ export const MAX_TTS_TEXT_LENGTH = 1000;
 // int8-quantized and "low" models were measured on the VPS (2026-11-21) and were not faster.
 export const PIPER_MODEL_PREFERENCE = ['en_US-hfc_female-medium', 'en_US-amy-medium'];
 import { GoogleGenAI, Type, Behavior } from '@google/genai';
+import { modelFromTimeline } from '../live/live-models.js';
 import { GENAI_API_VERSION } from '../common/genai-config.js';
 import { isMissingFunctionError } from '../common/supabase-rpc.js';
 
@@ -4123,6 +4124,10 @@ ${memoryPart}`;
       };
     });
 
+    // Model the call actually ran on (canary rollout / fallback), from its saved timeline
+    const sessionDiagnostics: any = await this.getSessionDiagnostics(sessionId);
+    const sessionModel = modelFromTimeline(sessionDiagnostics?.events) || this.liveModel;
+
     return {
       id: sess.id,
       sessionCode: `SM-${sessionId.slice(0, 5).toUpperCase()}`,
@@ -4133,7 +4138,7 @@ ${memoryPart}`;
         initials: 'TF',
         color: '#0d9488',
       },
-      model: this.liveModel,
+      model: sessionModel,
       durationSeconds: durationSec,
       durationFormatted,
       inputTokens: (ledger?.audio_in_tokens || 0) + (ledger?.text_in_tokens || 0),
@@ -4172,7 +4177,7 @@ ${memoryPart}`;
       user_rating: sess.user_rating ?? null,
       user_feedback: sess.user_feedback ?? null,
       summary: sess.summary || null,
-      diagnostics: await this.getSessionDiagnostics(sessionId),
+      diagnostics: sessionDiagnostics,
     };
   }
 
