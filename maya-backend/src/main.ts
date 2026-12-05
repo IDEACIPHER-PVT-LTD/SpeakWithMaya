@@ -2,6 +2,7 @@ import type { LogLevel } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { WsAdapter } from '@nestjs/platform-ws';
 import express from 'express';
+import dns from 'node:dns';
 import { Agent, setGlobalDispatcher } from 'undici';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import {
@@ -9,6 +10,11 @@ import {
   requestDiagnosticsMiddleware,
   startEventLoopMonitor,
 } from './common/request-diagnostics.js';
+
+// Prefer IPv4 for outbound connections. PayHere's Cloudflare blocks this server's IPv6 address
+// (HTTP 403 "Sorry, you have been blocked") while IPv4 works, which broke token charges and
+// order checks after the move to the Leaseweb VPS. OUTBOUND_DNS_ORDER=verbatim restores the default.
+dns.setDefaultResultOrder(process.env.OUTBOUND_DNS_ORDER === 'verbatim' ? 'verbatim' : 'ipv4first');
 
 // Keep outbound HTTPS connections (Supabase, Gemini, etc.) alive between requests.
 // Node's default fetch closes idle sockets after ~4 s, so at low traffic almost every

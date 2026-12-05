@@ -1133,7 +1133,16 @@ export class PayHereService {
 
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(`OAuth error HTTP ${response.status}: ${errorText}`);
+        if (response.status === 403 && /cloudflare/i.test(errorText)) {
+          // Not a credentials problem: PayHere's Cloudflare firewall refused this server's IP
+          // (seen for the server's IPv6 address). Log it plainly instead of the whole HTML page.
+          const ray = /Ray ID:\s*<strong[^>]*>([^<]+)</i.exec(errorText)?.[1];
+          throw new Error(
+            `Blocked by PayHere's Cloudflare firewall (HTTP 403${ray ? `, Ray ID ${ray}` : ''}). ` +
+              `This server's IP is not allowed; check outbound IPv4/IPv6 (OUTBOUND_DNS_ORDER) or ask PayHere to allow-list it.`,
+          );
+        }
+        throw new Error(`OAuth error HTTP ${response.status}: ${errorText.slice(0, 300)}`);
       }
 
       const data = (await response.json()) as PayHereOAuthTokenResponse;
