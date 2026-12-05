@@ -8,7 +8,7 @@ import { Logger } from '@nestjs/common';
 import { WebSocket, RawData } from 'ws';
 import { GoogleGenAI, Modality, ActivityHandling, FunctionResponseScheduling } from '@google/genai';
 import { GENAI_API_VERSION } from '../common/genai-config.js';
-import { SessionsService, toValidUuid } from '../sessions/sessions.service.js';
+import { SessionsService, toValidUuid, MAX_INTRO_CALL_SECONDS } from '../sessions/sessions.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
 import { randomUUID } from 'node:crypto';
@@ -1173,6 +1173,22 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
               }
             }
             state.planTier = (profile?.plan_tier || 'starter').toLowerCase();
+            // Intro calls are free and skip the balance checks: the server decides, not the app
+            if (dto.isIntroCall) {
+              const intro = await this.sessionsService.checkIntroCallEligibility(
+                userId,
+                (profile as any)?.onboarding_completed_at,
+                state.sessionId,
+              );
+              if (intro.allowed) {
+                dto.durationSeconds = Math.min(Number(dto.durationSeconds) || MAX_INTRO_CALL_SECONDS, MAX_INTRO_CALL_SECONDS);
+                this.addSessionLog(state, 'intro_call_allowed', intro.reason);
+              } else {
+                this.logger.warn(`[${state.sessionId}] ⛔ Intro call denied for ${userId} (${intro.reason}); treating as a normal call`);
+                this.addSessionLog(state, 'intro_call_denied', intro.reason);
+                dto.isIntroCall = false;
+              }
+            }
             if (!dto.isIntroCall && typeof profile?.minutes_balance === 'number') {
               state.minutesBalanceSec = Math.max(0, profile.minutes_balance) * 60;
             }
@@ -1191,6 +1207,11 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           } catch (profileErr: any) {
             // Token is valid; only the profile read failed (DB hiccup), so the call goes ahead.
             this.logger.warn(`[${state.sessionId}] Profile check note in start_session: ${profileErr?.message}`);
+            // Without the profile the intro claim cannot be verified: run it as a normal (billed) call
+            if (dto.isIntroCall) {
+              this.addSessionLog(state, 'intro_call_denied', 'profile unavailable, cannot verify');
+              dto.isIntroCall = false;
+            }
           }
           if (this.isSocketGone(client)) return;
         }

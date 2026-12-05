@@ -193,6 +193,14 @@ export function getSriLankaMonthYear(dateInput: Date | string | number = new Dat
   return { month, year };
 }
 
+
+/** Topic stored on intro sessions; the server's record of "this was an intro call". */
+export const INTRO_SESSION_TOPIC = 'Introductory Practice';
+/** Intro calls one account may start before onboarding completes (allows retrying a dropped one). */
+export const MAX_INTRO_CALLS = 3;
+/** Longest intro call the server accepts (seconds); the app asks for 180. */
+export const MAX_INTRO_CALL_SECONDS = 300;
+
 @Injectable()
 export class SessionsService {
   private readonly logger = new Logger(SessionsService.name);
@@ -285,6 +293,54 @@ export class SessionsService {
   private lastSavedSessionId: string | null = null;
   private isReconcilingOrphans = false;
   private readonly completedSessionFilesCache = new BoundedMap<string, Set<string>>(2000);
+
+  /**
+   * Intro calls are free and skip the minute-balance checks, so the server decides who gets one;
+   * the app's isIntroCall flag alone used to be trusted (a modified app could make every call a
+   * free, unbilled "intro"). Allowed only while onboarding is not finished and fewer than
+   * MAX_INTRO_CALLS intro sessions exist for the account (a dropped intro can be retried).
+   */
+  async checkIntroCallEligibility(
+    userId: string,
+    onboardingCompletedAt: string | null | undefined,
+    currentSessionId?: string,
+  ): Promise<{ allowed: boolean; reason: string }> {
+    if (onboardingCompletedAt) return { allowed: false, reason: 'onboarding already completed' };
+    if (!this.supabase) return { allowed: true, reason: 'no database' };
+    try {
+      let query = this.supabase
+        .from('sessions')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .eq('topic', INTRO_SESSION_TOPIC);
+      if (currentSessionId) query = query.neq('id', toValidUuid(currentSessionId));
+      const { count, error } = await query;
+      if (error) {
+        // Onboarding is not finished, so this is a new account: allow (the call is still capped)
+        return { allowed: true, reason: `intro count unavailable (${error.message})` };
+      }
+      const used = count ?? 0;
+      if (used >= MAX_INTRO_CALLS) return { allowed: false, reason: `${used} intro calls already used` };
+      return { allowed: true, reason: `intro call ${used + 1} of ${MAX_INTRO_CALLS}` };
+    } catch (e: any) {
+      return { allowed: true, reason: `intro count unavailable (${e?.message})` };
+    }
+  }
+
+  /**
+   * Whether a finished session was an intro call (no minutes deducted), from what the live gateway
+   * verified and recorded, never from the client's finish payload.
+   */
+  async resolveVerifiedIntroFlag(validSessionId: string, active?: { topic?: string } | null): Promise<boolean> {
+    if (active?.topic) return active.topic === INTRO_SESSION_TOPIC;
+    if (!this.supabase) return false;
+    try {
+      const { data } = await this.supabase.from('sessions').select('topic').eq('id', validSessionId).maybeSingle();
+      return data?.topic === INTRO_SESSION_TOPIC;
+    } catch {
+      return false;
+    }
+  }
 
   async registerActiveSession(
     sessionId: string,
@@ -2224,7 +2280,7 @@ ${memoryPart}`;
     if (this.supabase && resolvedUserId) {
       let { data: userProfile, error: profileErr } = await this.supabase
         .from('profiles')
-        .select('minutes_balance, plan_tier, plan_status, telco_subscriber_id, display_name')
+        .select('minutes_balance, plan_tier, plan_status, telco_subscriber_id, display_name, onboarding_completed_at')
         .eq('id', resolvedUserId)
         .maybeSingle();
 
@@ -2232,7 +2288,7 @@ ${memoryPart}`;
         // Fallback: If telco_subscriber_id column has not been added to profiles table yet
         const fallback = await this.supabase
           .from('profiles')
-          .select('minutes_balance, plan_tier, plan_status, display_name')
+          .select('minutes_balance, plan_tier, plan_status, display_name, onboarding_completed_at')
           .eq('id', resolvedUserId)
           .maybeSingle();
         userProfile = fallback.data as any;
@@ -2280,6 +2336,16 @@ ${memoryPart}`;
       }
 
       const isStarterUser = (userProfile.plan_tier || 'starter').toLowerCase() === 'starter';
+
+      if (dto.isIntroCall) {
+        const intro = await this.checkIntroCallEligibility(resolvedUserId, userProfile.onboarding_completed_at);
+        if (!intro.allowed) {
+          this.logger.warn(`[createSessionToken] Intro call denied for ${resolvedUserId}: ${intro.reason}`);
+          dto.isIntroCall = false;
+        } else {
+          dto.durationSeconds = Math.min(Number(dto.durationSeconds) || MAX_INTRO_CALL_SECONDS, MAX_INTRO_CALL_SECONDS);
+        }
+      }
 
       if (!dto.isIntroCall && (userProfile.minutes_balance ?? 0) <= 0) {
         throw new HttpException(
@@ -2504,6 +2570,12 @@ ${memoryPart}`;
     );
 
     const active = this.activeSessions.get(validSessionId) || this.activeSessions.get(sessionId);
+    // Free intro or billed call: decided by what the live gateway verified, not the finish payload
+    const clientSaidIntro = Boolean(dto.isIntroCall);
+    dto.isIntroCall = await this.resolveVerifiedIntroFlag(validSessionId, active);
+    if (clientSaidIntro && !dto.isIntroCall) {
+      this.logger.warn(`[finishSession] ${validSessionId}: client marked the call as intro but it was not a verified intro call; billing normally`);
+    }
     let resolvedUserId = (userId && userId !== 'guest-user' && userId !== 'auth-user') ? userId : active?.userId;
     if (!resolvedUserId) {
       // No fallback to "most recently updated profile": that billed/attributed sessions to the
