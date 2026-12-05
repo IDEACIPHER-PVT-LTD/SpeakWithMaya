@@ -14,6 +14,7 @@ import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
 import { randomUUID } from 'node:crypto';
 import { isFakeLiveUpstreamEnabled, connectFakeLiveSession } from './fake-live-upstream.js';
 import { chooseLiveModel } from './live-models.js';
+import { hasForeignIndicScript, toSinhalaScript } from './sinhala-script.js';
 import {
   createImaAdpcmState,
   decodeImaAdpcm,
@@ -137,6 +138,8 @@ interface ClientSessionState {
    * Reset when the learner starts speaking again.
    */
   userTurnSavedThisExchange?: boolean;
+  /** How many wrong-script transcript fixes were logged this session (capped). */
+  scriptFixLogged?: number;
   /** App-reported timeline events accepted this session (capped, see client_event). */
   clientEventCount?: number;
   sessionLog: Array<{
@@ -2130,7 +2133,18 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return text
       .replace(/தேவையான/g, 'අවශ්‍ය')
       .replace(/வணக்கம்/g, 'ආයුබෝවන්')
-      .replace(/[\u0B80-\u0BFF\u0900-\u097F\u0600-\u06FF\u0980-\u0CFF\u0D00-\u0D7F]+/g, '');
+      // Sinhala speech written in another Indic alphabet (Malayalam/Telugu/Tamil letters): convert
+      // to the matching Sinhala letters instead of deleting them (deleting could empty Maya's text).
+      .replace(/[\u0900-\u0D7F]+/g, (m) => toSinhalaScript(m))
+      .replace(/[\u0600-\u06FF]+/g, '');
+  }
+
+  /** Notes a script correction in the admin timeline (first few per session). */
+  private logScriptFix(state: ClientSessionState, side: 'input' | 'output', raw: string, fixed: string) {
+    state.scriptFixLogged = (state.scriptFixLogged || 0) + 1;
+    if (state.scriptFixLogged <= 5) {
+      this.addSessionLog(state, 'transcript_script_fixed', `${side}: "${raw.slice(0, 50)}" -> "${fixed.slice(0, 50)}"`);
+    }
   }
 
   /**
@@ -2328,6 +2342,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (serverContent?.outputTranscription?.text) {
       const rawText = serverContent.outputTranscription.text;
       const text = this.cleanLiveTranscriptText(rawText);
+      if (hasForeignIndicScript(rawText)) this.logScriptFix(state, 'output', rawText, text);
       // Diagnostics: Gemini sent text, but our script filter removed all of it (e.g. Sinhala speech
       // transcribed in Tamil/Malayalam script). Logged so the admin timeline shows which side lost it.
       const diag = this.turnDiag(state);
@@ -2381,7 +2396,10 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           `[${state.sessionId}] 🔇 Suppressing ASR artifact during opening greeting generation: "${serverContent.inputTranscription.text}"`
         );
       } else {
-        const text = serverContent.inputTranscription.text;
+        const rawInput = serverContent.inputTranscription.text;
+        // Learner's Sinhala sometimes comes back partly in Malayalam/Telugu/Tamil letters
+        const text = toSinhalaScript(rawInput);
+        if (text !== rawInput) this.logScriptFix(state, 'input', rawInput, text);
         state.userTranscriptAccumulator += text;
         state.lastStudentTranscript += text;
         this.logger.log(`[${state.sessionId}] 📝 [Student Said Chunk]: "${text}"`);

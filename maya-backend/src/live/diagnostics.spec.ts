@@ -81,7 +81,7 @@ describe('LiveGateway diagnostics timeline', () => {
   it('flags a transcript that our script filter removed entirely (server side)', () => {
     const { events, audio, gemini, state } = setup();
     gemini({ modelTurn: { parts: [audio] } });
-    gemini({ outputTranscription: { text: 'நண்பரே எப்படி' } }); // Tamil script (no word the filter maps to Sinhala)
+    gemini({ outputTranscription: { text: 'مرحبا بك' } }); // Arabic: no Sinhala equivalent, so removed
     gemini({ turnComplete: true });
     expect(events()).toContain('transcript_stripped_by_filter');
     expect(events()).toContain('transcript_all_stripped');
@@ -182,5 +182,23 @@ describe('LiveGateway saves one learner turn per exchange', () => {
     state.currentUserTurnAudioChunks = [kb(32)];
     gateway.commitPendingUserTurnAudio(state);
     expect([...state.userTurnAudioMap.keys()]).toEqual([5, 6]);
+  });
+});
+
+describe('LiveGateway converts wrong-script Sinhala in transcripts', () => {
+  it('learner transcript: Malayalam/Telugu letters become Sinhala, and the fix is logged', () => {
+    const { state, events, gemini } = setup();
+    gemini({ inputTranscription: { text: 'මම කොහොమද ඒකට උത്തരം දෙන්න ඕన? මට തേരെന്നෑනේ.' } });
+    expect(state.userTranscriptAccumulator).toBe('මම කොහොමද ඒකට උත්තරං දෙන්න ඕන? මට තේරෙන්නෑනේ.');
+    expect(events()).toContain('transcript_script_fixed');
+  });
+
+  it("Maya's transcript keeps converted text instead of deleting it", () => {
+    const { state, audio, gemini, events } = setup();
+    gemini({ modelTurn: { parts: [audio] } });
+    gemini({ outputTranscription: { text: 'ആയുബോവൻ' } }); // "ආයුබෝවන්" written in Malayalam letters
+    gemini({ turnComplete: true });
+    expect(events()).not.toContain('transcript_all_stripped');
+    expect(state.authoritativeTurns.at(-1).text).toBe('ආයුබෝවන්');
   });
 });
