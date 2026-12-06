@@ -9,6 +9,12 @@ import {
   computeNextRetryAt,
   MAX_SUBSCRIPTION_RETRIES,
 } from './payment-failure.util.js';
+import {
+  PREMIUM_TIER,
+  PREMIUM_PERIOD_DAYS,
+  addDaysIso,
+  renewalChargeFor,
+} from '../billing/plan-rules.js';
 
 export interface ReconciliationReport {
   timestamp: string;
@@ -290,39 +296,53 @@ export class SubscriptionReconciliationService {
       for (const p of expiredProfiles) {
         try {
           const isStarterTier = (p.plan_tier || 'starter') === 'starter' || p.plan_status === 'canceled';
-          const isQuarterlyCycle = p.billing_cycle === 'quarterly';
-          const cycleMs = isStarterTier
-            ? 24 * 60 * 60 * 1000
-            : isQuarterlyCycle
-            ? 90 * 24 * 60 * 60 * 1000
-            : 30 * 24 * 60 * 60 * 1000;
+          const cycleMs = isStarterTier ? 24 * 60 * 60 * 1000 : PREMIUM_PERIOD_DAYS * 24 * 60 * 60 * 1000;
           const nextResetIso = new Date(now.getTime() + cycleMs).toISOString();
           let newBalance = 5;
           let tier = p.plan_tier;
           let status = p.plan_status;
 
+          const isPaidActive = !isStarterTier && p.plan_status === 'active';
+          const extra: Record<string, unknown> = {};
+
+          if (isPaidActive && (await hasActivePaidSubscription(this.supabase, p.id))) {
+            // Card subscribers get their new month (and hints) from the renewal charge below,
+            // and only if it succeeds. Nothing to reset here.
+            continue;
+          }
+
           if (p.plan_tier !== 'starter' && p.plan_status !== 'active') {
             if (p.plan_status === 'canceled') {
               tier = 'starter';
               newBalance = 5 + (p.add_on_minutes_balance || 0);
+              extra.hints_balance = 0; // monthly Premium hints end with the plan; bought hints stay
             } else if (p.plan_status === 'past_due') {
               newBalance = 0 + (p.add_on_minutes_balance || 0);
             }
+          } else if (isPaidActive) {
+            // Paid tier without a card subscription (set by admin, or an old PayHere-managed
+            // recurring plan): unlimited minutes, monthly hints refreshed here.
+            newBalance = p.add_on_minutes_balance || 0;
+            extra.hints_balance = (await this.payhereService.getPremiumConfig()).hintsPerPeriod;
           } else {
-            const baseMins = isStarterTier ? 5 : (p.monthly_minutes_allowance || 5);
-            newBalance = baseMins + (p.add_on_minutes_balance || 0);
+            newBalance = 5 + (p.add_on_minutes_balance || 0);
           }
 
-          await this.supabase
+          const update = {
+            plan_tier: tier,
+            plan_status: status,
+            minutes_balance: newBalance,
+            minutes_reset_at: nextResetIso,
+            updated_at: new Date().toISOString(),
+          };
+          const { error: resetErr } = await this.supabase
             .from('profiles')
-            .update({
-              plan_tier: tier,
-              plan_status: status,
-              minutes_balance: newBalance,
-              minutes_reset_at: nextResetIso,
-              updated_at: new Date().toISOString(),
-            })
+            .update({ ...update, ...extra })
             .eq('id', p.id);
+          if (resetErr && Object.keys(extra).length > 0) {
+            // Migration 032 missing: reset without hint columns
+            await this.supabase.from('profiles').update(update).eq('id', p.id);
+          }
 
           report.quotasReset++;
         } catch (resetErr: any) {
@@ -380,13 +400,15 @@ export class SubscriptionReconciliationService {
       results.renewalsAttempted++;
       try {
         const userId = sub.user_id;
-        const planTier = sub.plan_tier;
+        // Every paid plan renews as Premium, monthly. Intro months left -> intro price,
+        // otherwise the current Premium price (admin-editable). Old 3-month plans whose
+        // prepaid period has ended land here too and now renew monthly.
+        const planTier = PREMIUM_TIER;
         const customerToken = sub.customer_token;
-        const isQuarterly = sub.billing_cycle === '3 Month';
-        const defaultAmount = isQuarterly ? 8640 : planTier === 'basic' ? 3600 : planTier === 'premium' ? 7200 : 5400;
-        const amount = parseFloat(sub.amount_lkr || String(defaultAmount));
-        const cycleDays = isQuarterly ? 90 : 30;
-        const allowance = isQuarterly ? 1800 : planTier === 'basic' ? 600 : planTier === 'premium' ? 1200 : 900;
+        const renewal = renewalChargeFor(sub, await this.payhereService.getPremiumConfig());
+        const amount = renewal.amountLkr;
+        const cycleDays = PREMIUM_PERIOD_DAYS;
+        const allowance = 0;
 
         const renewalOrderId = `MAYA-RENEW-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -396,21 +418,23 @@ export class SubscriptionReconciliationService {
           userId,
           customerToken,
           amount,
-          itemName: `Maya AI ${isQuarterly ? '3 Months Pro' : planTier.toUpperCase()} Plan Renewal`,
+          itemName: `Maya AI Premium Monthly Renewal${renewal.isIntro ? ' (Intro Offer)' : ''}`,
           orderId: renewalOrderId,
           custom1: userId,
-          custom2: isQuarterly ? '3-months-pro' : planTier,
+          custom2: planTier,
         });
 
         if (chargeResult.success) {
-          const nextBilling = new Date();
-          nextBilling.setDate(nextBilling.getDate() + cycleDays);
-          const nextBillingDateStr = nextBilling.toISOString().split('T')[0];
+          const nextBillingDateStr = addDaysIso(new Date(), cycleDays);
 
           // Advance subscription billing date & increment installments
           await this.supabase
             .from('subscriptions')
             .update({
+              plan_tier: planTier,
+              billing_cycle: '1 Month',
+              amount_lkr: amount,
+              intro_cycles_remaining: renewal.introCyclesRemainingAfter,
               next_billing_date: nextBillingDateStr,
               installments_paid: (sub.installments_paid || 1) + 1,
               last_payment_id: chargeResult.data?.data?.payment_id || renewalOrderId,
@@ -418,27 +442,8 @@ export class SubscriptionReconciliationService {
             })
             .eq('id', sub.id);
 
-          // Preserve user's add-on top-up minutes on renewal
-          const { data: userProf } = await this.supabase
-            .from('profiles')
-            .select('add_on_minutes_balance')
-            .eq('id', userId)
-            .maybeSingle();
-          const retainedAddOn = userProf?.add_on_minutes_balance || 0;
-
-          // Refresh user profile minutes allowance
-          await this.supabase
-            .from('profiles')
-            .update({
-              plan_tier: planTier,
-              plan_status: 'active',
-              billing_cycle: isQuarterly ? 'quarterly' : 'monthly',
-              monthly_minutes_allowance: allowance,
-              minutes_balance: allowance + retainedAddOn,
-              minutes_reset_at: nextBilling.toISOString(),
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', userId);
+          // New Premium month: unlimited minutes, fresh monthly hints (bought hints kept)
+          await this.payhereService.applyPremiumPeriod(userId, nextBillingDateStr, { resetHints: true });
 
           // Record renewal order entry with full audit payload
           await this.supabase.from('orders').insert({
@@ -458,8 +463,9 @@ export class SubscriptionReconciliationService {
                 consentTimestamp: new Date().toISOString(),
                 renewalType: 'automated_scheduled_renewal',
                 authorizedAmountLkr: amount,
-                planTier: isQuarterly ? '3-months-pro' : planTier,
-                billingCycle: isQuarterly ? '3 Month' : '1 Month',
+                planTier,
+                introOffer: renewal.isIntro,
+                billingCycle: '1 Month',
                 cardMasked: sub.card_masked || '···· Card',
                 merchant: 'IDEACIPHER PVT LTD',
               },

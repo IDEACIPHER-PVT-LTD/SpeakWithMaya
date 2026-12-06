@@ -22,6 +22,23 @@ import {
   formatPaymentFailureReason,
   computeNextRetryAt,
 } from './payment-failure.util.js';
+import { PlanCatalogService } from '../billing/plan-catalog.service.js';
+import {
+  PREMIUM_TIER,
+  PREMIUM_PERIOD_DAYS,
+  addDaysIso,
+  firstChargeFor,
+  renewalChargeFor,
+  isPremiumPlanId,
+  isLegacyPlanId,
+  isLegacyMinutePackId,
+  isPaidTier,
+  hasUnlimitedMinutes,
+  hasPremiumEntitlements,
+  STARTER_HINTS_PER_CALL,
+  type PremiumConfig,
+} from '../billing/plan-rules.js';
+import { pickPlanAnnouncement, oldPlanLabel } from '../billing/announcement.js';
 
 
 /** A PayHere token with fewer seconds left than this is waited out (see getOAuthAccessToken). */
@@ -39,6 +56,7 @@ export class PayHereService {
   private readonly isSandbox: boolean;
   private readonly notifyUrl: string;
 
+  private readonly catalog: PlanCatalogService;
   private cachedToken: { token: string; expiresAt: number } | null = null;
   private retryMetaColsMissing = false;
 
@@ -88,7 +106,9 @@ export class PayHereService {
   constructor(
     private readonly config: ConfigService,
     @Optional() private readonly telcoService?: TelcoSubscriptionService,
+    @Optional() catalog?: PlanCatalogService,
   ) {
+    this.catalog = catalog ?? new PlanCatalogService(config);
     const supabaseUrl =
       this.config.get<string>('SUPABASE_URL') ||
       process.env.SUPABASE_URL ||
@@ -183,6 +203,281 @@ export class PayHereService {
     }
   }
 
+  // ── Plan helpers (prices come from PlanCatalogService) ─────────────────────────────────
+
+  /** Current Premium price, intro offer and hint allowance. */
+  async getPremiumConfig(): Promise<PremiumConfig> {
+    return this.catalog.getPremiumConfig();
+  }
+
+  /**
+   * True when the learner may still get the intro price: never used the intro offer and never
+   * paid for a plan before (old subscribers already had their first months).
+   */
+  async isIntroOfferAvailable(userId: string): Promise<boolean> {
+    const { data: profile } = await this.supabase
+      .from('profiles')
+      .select('intro_offer_used_at, migrated_from_plan')
+      .eq('id', userId)
+      .maybeSingle();
+    if (profile?.intro_offer_used_at || profile?.migrated_from_plan) return false;
+    const { data: paidSubs } = await this.supabase
+      .from('subscriptions')
+      .select('id')
+      .eq('user_id', userId)
+      .gt('installments_paid', 0)
+      .limit(1);
+    return !(Array.isArray(paidSubs) && paidSubs.length > 0);
+  }
+
+  /**
+   * Turns a requested plan / pack id into what is sold and its price.
+   * Old app builds may still send basic / pro / 3-months-pro: they buy Premium at full price.
+   * Extra-minute packs are no longer sold.
+   */
+  async resolveCheckoutItem(
+    userId: string,
+    requestedId: string,
+  ): Promise<{
+    planId: string;
+    name: string;
+    tier: string;
+    amount: number;
+    isPreapproval: boolean;
+    isHintPack: boolean;
+    isIntro: boolean;
+    introCyclesRemaining: number;
+    hints: number;
+  }> {
+    if (requestedId === 'card-update') {
+      return {
+        planId: 'card-update',
+        name: 'Update Payment Card',
+        tier: 'card-update',
+        amount: 1.0,
+        isPreapproval: true,
+        isHintPack: false,
+        isIntro: false,
+        introCyclesRemaining: 0,
+        hints: 0,
+      };
+    }
+    if (isLegacyMinutePackId(requestedId)) {
+      throw new BadRequestException('Extra minutes are no longer sold. Premium includes unlimited minutes.');
+    }
+    if (isPremiumPlanId(requestedId) || isLegacyPlanId(requestedId)) {
+      const cfg = await this.catalog.getPremiumConfig();
+      const introAvailable = requestedId === 'premium-intro' ? await this.isIntroOfferAvailable(userId) : false;
+      const charge = firstChargeFor(requestedId === 'premium-intro' ? 'premium-intro' : 'premium', cfg, !introAvailable);
+      return {
+        planId: charge.isIntro ? 'premium-intro' : 'premium',
+        name: charge.isIntro ? `Maya AI ${cfg.name} Monthly (Intro Offer)` : `Maya AI ${cfg.name} Monthly`,
+        tier: PREMIUM_TIER,
+        amount: charge.amountLkr,
+        isPreapproval: true,
+        isHintPack: false,
+        isIntro: charge.isIntro,
+        introCyclesRemaining: charge.introCyclesRemaining,
+        hints: cfg.hintsPerPeriod,
+      };
+    }
+    const pack = await this.catalog.findActiveHintPackage(requestedId);
+    if (!pack) {
+      throw new BadRequestException(`Invalid plan or hint pack: ${requestedId}`);
+    }
+    return {
+      planId: pack.id,
+      name: `Maya AI Hint Pack (+${pack.hints} Hints)`,
+      tier: 'hints',
+      amount: pack.priceLkr,
+      isPreapproval: false,
+      isHintPack: true,
+      isIntro: false,
+      introCyclesRemaining: 0,
+      hints: pack.hints,
+    };
+  }
+
+  /**
+   * Gives the learner a Premium period ending on `nextBillingDate` (YYYY-MM-DD): unlimited minutes
+   * and, when `resetHints`, a fresh monthly hint allowance. Bought hints are kept.
+   * Falls back to the pre-032 columns if migration 032 is missing, so a payment is never lost.
+   */
+  async applyPremiumPeriod(
+    userId: string,
+    nextBillingDate: string,
+    opts: { resetHints: boolean; markIntroUsed?: boolean },
+  ): Promise<void> {
+    const cfg = await this.catalog.getPremiumConfig();
+    const { data: prof } = await this.supabase
+      .from('profiles')
+      .select('add_on_minutes_balance')
+      .eq('id', userId)
+      .maybeSingle();
+    const nowIso = new Date().toISOString();
+    const base = {
+      plan_tier: PREMIUM_TIER,
+      plan_status: 'active',
+      active_promo_code: null, // bought plan, not a Pro Pass trial
+      billing_cycle: 'monthly',
+      // Premium minutes are unlimited (see hasUnlimitedMinutes). The balance only keeps old add-on
+      // minutes so they are not lost if the learner later goes back to Starter.
+      monthly_minutes_allowance: 0,
+      minutes_balance: prof?.add_on_minutes_balance || 0,
+      minutes_reset_at: new Date(nextBillingDate).toISOString(),
+      updated_at: nowIso,
+    };
+    const extra: Record<string, unknown> = {};
+    if (opts.resetHints) extra.hints_balance = cfg.hintsPerPeriod;
+    if (opts.markIntroUsed) extra.intro_offer_used_at = nowIso;
+
+    const { error } = await this.supabase.from('profiles').update({ ...base, ...extra }).eq('id', userId);
+    if (error && /column|PGRST204|42703/i.test(`${error.code} ${error.message}`)) {
+      this.logger.warn(`[Premium] Migration 032 missing; activating without hint columns: ${error.message}`);
+      await this.supabase.from('profiles').update(base).eq('id', userId);
+    } else if (error) {
+      this.logger.error(`[Premium] Could not apply Premium period for ${userId}: ${error.message}`);
+    }
+  }
+
+  /** Adds bought hints to the learner (atomic). Returns the new bought-hints balance. */
+  async creditHintPack(userId: string, hints: number): Promise<number | null> {
+    const { data, error } = await this.supabase.rpc('add_addon_hints', { p_user_id: userId, p_hints: hints });
+    if (!error) return typeof data === 'number' ? data : Number(data);
+    this.logger.warn(`[Hints] add_addon_hints RPC failed (${error.message}); using read-then-write`);
+    const { data: prof } = await this.supabase
+      .from('profiles')
+      .select('addon_hints_balance')
+      .eq('id', userId)
+      .maybeSingle();
+    const next = (prof?.addon_hints_balance || 0) + hints;
+    const { error: updErr } = await this.supabase
+      .from('profiles')
+      .update({ addon_hints_balance: next, updated_at: new Date().toISOString() })
+      .eq('id', userId);
+    if (updErr) {
+      this.logger.error(`[Hints] Could not credit ${hints} hints to ${userId}: ${updErr.message}`);
+      return null;
+    }
+    return next;
+  }
+
+  /** The plan catalog (prices, hint packs). Exposed for the admin and billing controllers. */
+  getCatalog(): PlanCatalogService {
+    return this.catalog;
+  }
+
+  /**
+   * Everything the app needs to show the learner's plan: Premium price and intro offer, hint
+   * balances, the next charge, hint packs on sale, and which one-time announcement to show.
+   */
+  async getMyPlan(userId: string) {
+    const [cfg, packs, cutoff] = await Promise.all([
+      this.catalog.getPremiumConfig(),
+      this.catalog.getActiveHintPackages(),
+      this.catalog.getAnnouncementCutoff(),
+    ]);
+    const { data: profile } = await this.supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+    const { data: sub } = await this.supabase
+      .from('subscriptions')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const tier = String(profile?.plan_tier || 'starter').toLowerCase();
+    const status = String(profile?.plan_status || 'active').toLowerCase();
+    const isPremium = hasPremiumEntitlements(profile);
+    const isTrial = status === 'trialing' && tier !== 'starter';
+    const introOfferAvailable = isPremium ? false : await this.isIntroOfferAvailable(userId);
+
+    const subActive = sub && (sub.status === 'ACTIVE' || sub.status === 'PAST_DUE') && sub.plan_tier !== 'starter';
+    const next = subActive ? renewalChargeFor(sub, cfg) : null;
+    const announcementKind = pickPlanAnnouncement(profile, cutoff);
+
+    return {
+      plan: {
+        tier: isPremium || isPaidTier(tier) ? PREMIUM_TIER : tier,
+        status,
+        isPremium,
+        isTrial,
+        unlimitedMinutes: hasUnlimitedMinutes(profile),
+        minutesBalance: profile?.minutes_balance ?? 0,
+        periodEndsAt: profile?.minutes_reset_at || null,
+      },
+      hints: {
+        monthly: Number(profile?.hints_balance || 0),
+        bought: Number(profile?.addon_hints_balance || 0),
+        total: Number(profile?.hints_balance || 0) + Number(profile?.addon_hints_balance || 0),
+        perMonth: cfg.hintsPerPeriod,
+        starterPerCall: STARTER_HINTS_PER_CALL,
+      },
+      premium: {
+        name: cfg.name,
+        priceLkr: cfg.priceLkr,
+        introPriceLkr: cfg.introPriceLkr,
+        introMonths: cfg.introMonths,
+        hintsPerMonth: cfg.hintsPerPeriod,
+      },
+      introOfferAvailable,
+      nextCharge: subActive
+        ? {
+            amountLkr: next!.amountLkr,
+            isIntro: next!.isIntro,
+            introChargesLeft: Math.max(0, Number(sub.intro_cycles_remaining || 0)),
+            date: sub.next_billing_date || null,
+            status: sub.status,
+            cardMasked: sub.card_masked || null,
+          }
+        : null,
+      hintPacks: packs.map((p) => ({ id: p.id, name: p.name, hints: p.hints, priceLkr: p.priceLkr })),
+      announcement: announcementKind
+        ? {
+            kind: announcementKind,
+            fromPlan: profile?.migrated_from_plan || null,
+            fromPlanLabel: oldPlanLabel(profile?.migrated_from_plan),
+          }
+        : null,
+    };
+  }
+
+  /** The learner closed the plan announcement: never show it again. */
+  async markPlanAnnouncementSeen(userId: string): Promise<{ success: boolean }> {
+    const { error } = await this.supabase
+      .from('profiles')
+      .update({ plan_announcement_seen_at: new Date().toISOString() })
+      .eq('id', userId);
+    if (error) this.logger.warn(`[Billing] Could not save announcement seen for ${userId}: ${error.message}`);
+    return { success: !error };
+  }
+
+  /** Reads the checkout details stored on a pending order (amount, intro months). */
+  private async getPendingCheckout(orderId: string): Promise<{
+    planId?: string;
+    amountLkr?: number;
+    isIntro?: boolean;
+    introCyclesRemaining?: number;
+    hints?: number;
+    hintPackageId?: string | null;
+  } | null> {
+    const { data } = await this.supabase
+      .from('orders')
+      .select('amount_lkr, hint_package_id, raw_payload')
+      .eq('gateway_payment_id', orderId)
+      .maybeSingle();
+    if (!data) return null;
+    const c = (data.raw_payload as any)?.checkout || {};
+    return {
+      planId: c.planId,
+      amountLkr: Number(c.amountLkr ?? data.amount_lkr) || undefined,
+      isIntro: Boolean(c.isIntro),
+      introCyclesRemaining: Number(c.introCyclesRemaining || 0),
+      hints: Number(c.hints || 0),
+      hintPackageId: data.hint_package_id || null,
+    };
+  }
+
   /**
    * Generates server-signed checkout parameters for the frontend client.
    * Merchant secret is protected on backend; client receives pre-computed hash.
@@ -191,77 +486,7 @@ export class PayHereService {
     userId: string,
     dto: GenerateCheckoutParamsDto
   ): Promise<PayHereCheckoutParams> {
-    const planConfigs: Record<string, {
-      name: string;
-      tier: string;
-      amount: number;
-      allowance: number;
-      isTopup?: boolean;
-      isPreapproval?: boolean;
-    }> = {
-      'card-update': {
-        name: 'Update Payment Card',
-        tier: 'card-update',
-        amount: 1.0,
-        allowance: 0,
-        isPreapproval: true,
-      },
-      '3-months-pro': {
-        name: 'Maya AI Pro (3 Months)',
-        tier: 'pro',
-        amount: 8640.0,
-        allowance: 1800,
-        isPreapproval: true,
-      },
-      basic: {
-        name: 'Maya AI Basic Monthly',
-        tier: 'basic',
-        amount: 3600.0,
-        allowance: 600,
-        isPreapproval: true,
-      },
-      pro: {
-        name: 'Maya AI Pro Monthly',
-        tier: 'pro',
-        amount: 5400.0,
-        allowance: 900,
-        isPreapproval: true,
-      },
-      premium: {
-        name: 'Maya AI Premium Monthly',
-        tier: 'premium',
-        amount: 7200.0,
-        allowance: 1200,
-        isPreapproval: true,
-      },
-      '30-min': {
-        name: 'Maya AI Extra Talk Time (+30 Min)',
-        tier: 'topup',
-        amount: 300.0,
-        allowance: 30,
-        isTopup: true,
-      },
-      '120-min': {
-        name: 'Maya AI Extra Talk Time (+120 Min)',
-        tier: 'topup',
-        amount: 900.0,
-        allowance: 120,
-        isTopup: true,
-      },
-      '300-min': {
-        name: 'Maya AI Extra Talk Time (+300 Min)',
-        tier: 'topup',
-        amount: 2000.0,
-        allowance: 300,
-        isTopup: true,
-      },
-    };
-
-    const plan = planConfigs[dto.planTier];
-    if (!plan) {
-      throw new BadRequestException(`Invalid plan tier: ${dto.planTier}`);
-    }
-
+    const plan = await this.resolveCheckoutItem(userId, dto.planTier);
     // Fetch user profile from Supabase
     const { data: profile } = await this.supabase
       .from('profiles')
@@ -275,8 +500,8 @@ export class PayHereService {
     const orderId = isCardUpdate
       ? `MAYA-CARD-UPDATE-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`
       : isPreapproval
-      ? `MAYA-PREAUTH-${dto.planTier.toUpperCase()}-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`
-      : `MAYA-TOPUP-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      ? `MAYA-PREAUTH-${plan.planId.toUpperCase()}-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`
+      : `MAYA-HINTS-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const currency = 'LKR';
 
@@ -299,17 +524,34 @@ export class PayHereService {
       .digest('hex')
       .toUpperCase();
 
-    // Record pending order transaction
-    await this.supabase.from('orders').insert({
+    // Record pending order transaction. The webhook reads the amount and intro months back from
+    // this row, so the price a learner saw at checkout is the price they are charged.
+    const { error: pendingErr } = await this.supabase.from('orders').insert({
       user_id: userId,
-      order_type: plan.isTopup ? 'add_on_topup' : isCardUpdate ? 'subscription_renewal' : 'subscription_new',
+      order_type: plan.isHintPack ? 'hint_topup' : isCardUpdate ? 'subscription_renewal' : 'subscription_new',
       plan_tier: plan.tier,
       amount_lkr: isCardUpdate ? 0 : plan.amount,
-      minutes_credited: plan.allowance,
+      minutes_credited: 0,
+      hint_package_id: plan.isHintPack ? plan.planId : null,
+      hints_credited: 0,
       payment_gateway: 'payhere',
       gateway_payment_id: orderId,
       status: 'pending',
+      raw_payload: {
+        checkout: {
+          planId: plan.planId,
+          requestedPlanId: dto.planTier,
+          amountLkr: plan.amount,
+          isIntro: plan.isIntro,
+          introCyclesRemaining: plan.introCyclesRemaining,
+          hints: plan.hints,
+        },
+      },
     });
+    if (pendingErr) {
+      this.logger.error(`[PayHereCheckout] Could not record pending order ${orderId}: ${pendingErr.message}`);
+      throw new InternalServerErrorException('Could not start checkout. Please try again.');
+    }
 
     const userFullName = (profile?.display_name || 'Learner').trim();
     const nameParts = userFullName.split(' ');
@@ -343,7 +585,7 @@ export class PayHereService {
       city: 'Colombo',
       country: 'Sri Lanka',
       custom_1: userId,
-      custom_2: dto.planTier,
+      custom_2: plan.planId,
     };
   }
 
@@ -446,8 +688,10 @@ export class PayHereService {
     }
     this.logger.log(`[PayHereWebhook] ✅ User resolved: ${userId}`);
 
-    const planTierKey = payload.custom_2 || 'pro';
-    const isTopup = ['30-min', '120-min', '300-min'].includes(planTierKey) || payload.order_id?.startsWith('MAYA-TOPUP');
+    const planTierKey = payload.custom_2 || PREMIUM_TIER;
+    const isHintPackOrder = Boolean(payload.order_id?.startsWith('MAYA-HINTS'));
+    // Old extra-minute orders started before the switch to hint packs are still credited.
+    const isTopup = !isHintPackOrder && (isLegacyMinutePackId(planTierKey) || Boolean(payload.order_id?.startsWith('MAYA-TOPUP')));
     const isCardUpdate = payload.custom_2 === 'card-update' || payload.order_id?.startsWith('MAYA-CARD-UPDATE');
     const isPreauthActivation = payload.order_id?.startsWith('MAYA-PREAUTH');
 
@@ -497,12 +741,14 @@ export class PayHereService {
             }
           }
         } else {
+          // A card saved without any plan: keep the token for later 1-click buys, but do not
+          // create an ACTIVE paid subscription (the learner has not bought one).
           await this.supabase.from('subscriptions').insert({
             user_id: userId,
-            plan_tier: 'pro',
+            plan_tier: 'starter',
             billing_cycle: '1 Month',
-            amount_lkr: 3600,
-            status: 'ACTIVE',
+            amount_lkr: 0,
+            status: 'CANCELLED',
             card_masked: payload.card_no,
             card_holder_name: payload.card_holder_name,
             card_expiry: payload.card_expiry,
@@ -547,11 +793,16 @@ export class PayHereService {
         }
 
         const customerToken = payload.customer_token || (payload as any).card_token;
-        const planTier = planTierKey === '3-months-pro' ? 'pro' : planTierKey;
-        const isQuarterly = planTierKey === '3-months-pro';
-        const amount = isQuarterly ? 8640 : planTier === 'basic' ? 3600 : planTier === 'premium' ? 7200 : 5400;
-        const allowance = isQuarterly ? 1800 : planTier === 'basic' ? 600 : planTier === 'premium' ? 1200 : 900;
-        const cycleDays = isQuarterly ? 90 : 30;
+        const planTier = PREMIUM_TIER;
+        // The price shown at checkout is stored on the pending order. Fall back to the current
+        // full price only for orders created before this change.
+        const pending = await this.getPendingCheckout(payload.order_id);
+        const premiumCfg = await this.catalog.getPremiumConfig();
+        const amount = pending?.amountLkr || premiumCfg.priceLkr;
+        const isIntroPurchase = Boolean(pending?.isIntro);
+        const introCyclesRemaining = isIntroPurchase ? Math.max(0, pending?.introCyclesRemaining || 0) : 0;
+        const allowance = 0; // unlimited minutes
+        const cycleDays = PREMIUM_PERIOD_DAYS;
 
         // Determine if PayHere captured Month 1 upfront in preapproval or if we charge via token
         const receivedAmount = parseFloat(payload.payhere_amount || '0');
@@ -611,8 +862,9 @@ export class PayHereService {
               .update({
                 customer_token: tokenToPersist,
                 plan_tier: planTier,
-                billing_cycle: isQuarterly ? '3 Month' : '1 Month',
+                billing_cycle: '1 Month',
                 amount_lkr: amount,
+                intro_cycles_remaining: introCyclesRemaining,
                 status: 'ACTIVE',
                 next_billing_date: nextBillingDate,
                 installments_paid: 1, // Fresh subscription / tier change always starts at installment 1
@@ -631,8 +883,9 @@ export class PayHereService {
                 user_id: userId,
                 customer_token: tokenToPersist,
                 plan_tier: planTier,
-                billing_cycle: isQuarterly ? '3 Month' : '1 Month',
+                billing_cycle: '1 Month',
                 amount_lkr: amount,
+                intro_cycles_remaining: introCyclesRemaining,
                 status: 'ACTIVE',
                 next_billing_date: nextBillingDate,
                 installments_paid: 1,
@@ -647,28 +900,11 @@ export class PayHereService {
             subId = newSub?.id;
           }
 
-          // Preserve user's existing add-on top-up minutes when activating/upgrading plan
-          const { data: existingProfile } = await this.supabase
-            .from('profiles')
-            .select('add_on_minutes_balance')
-            .eq('id', userId)
-            .maybeSingle();
-          const retainedAddOn = existingProfile?.add_on_minutes_balance || 0;
-
-          // Update User Profile Quotas & Plan Tier
-          await this.supabase
-            .from('profiles')
-            .update({
-              plan_tier: planTier,
-              plan_status: 'active',
-              active_promo_code: null, // bought plan, not a Pro Pass trial
-              billing_cycle: isQuarterly ? 'quarterly' : 'monthly',
-              monthly_minutes_allowance: allowance,
-              minutes_balance: allowance + retainedAddOn,
-              minutes_reset_at: new Date(nextBillingDate).toISOString(),
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', userId);
+          // Unlimited minutes + a fresh monthly hint allowance
+          await this.applyPremiumPeriod(userId, nextBillingDate, {
+            resetHints: true,
+            markIntroUsed: isIntroPurchase,
+          });
 
           // Automatically cancel any active mobile carrier billing (IdeaMart / mSpace)
           await this.autoUnsubscribeTelcoIfActive(userId, planTier);
@@ -710,8 +946,9 @@ export class PayHereService {
             user_id: userId,
             customer_token: customerToken,
             plan_tier: planTier,
-            billing_cycle: isQuarterly ? '3 Month' : '1 Month',
+            billing_cycle: '1 Month',
             amount_lkr: amount,
+            intro_cycles_remaining: introCyclesRemaining,
             status: 'PAST_DUE',
             next_billing_date: nextBillingDate,
             installments_paid: 0,
@@ -752,6 +989,68 @@ export class PayHereService {
         }
         return { received: true, status: 'PREAPPROVAL_FAILED' };
       }
+    }
+
+    if (isHintPackOrder) {
+      this.logger.log(`[PayHereWebhook] 💡 Processing Hint Pack payment: order=${payload.order_id}, pack=${planTierKey}`);
+      const { data: existingOrder } = await this.supabase
+        .from('orders')
+        .select('status, amount_lkr, hint_package_id, raw_payload')
+        .eq('gateway_payment_id', payload.order_id)
+        .maybeSingle();
+
+      if (statusCode === 2) {
+        if (existingOrder?.status === 'completed') {
+          return { received: true, status: 'ALREADY_COMPLETED' };
+        }
+        if (!existingOrder) {
+          this.logger.warn(`[PayHereWebhook] Hint pack order ${payload.order_id} not found; not crediting.`);
+          return { received: true, error: 'Order not found' };
+        }
+        // Credit what was sold at checkout, and only if the paid amount covers it.
+        const checkout = (existingOrder.raw_payload as any)?.checkout || {};
+        const hints = Number(checkout.hints || 0);
+        const expectedAmount = Number(existingOrder.amount_lkr || 0);
+        const paid = parseFloat(payload.payhere_amount || '0');
+        if (!hints || paid + 0.001 < expectedAmount) {
+          this.logger.error(
+            `[PayHereWebhook] Hint pack order ${payload.order_id}: paid ${paid}, expected ${expectedAmount}, hints ${hints}. Not crediting.`,
+          );
+          await this.supabase
+            .from('orders')
+            .update({ status: 'failed', payhere_payment_id: payload.payment_id, md5sig: payload.md5sig, raw_payload: { ...payload, checkout, error: 'amount_mismatch' } })
+            .eq('gateway_payment_id', payload.order_id);
+          return { received: true, status: 'HINTS_AMOUNT_MISMATCH' };
+        }
+
+        // Mark completed first (only if still pending) so a webhook retry cannot credit twice.
+        const { data: claimed } = await this.supabase
+          .from('orders')
+          .update({
+            status: 'completed',
+            hints_credited: hints,
+            payhere_payment_id: payload.payment_id,
+            md5sig: payload.md5sig,
+            raw_payload: { ...payload, checkout },
+          })
+          .eq('gateway_payment_id', payload.order_id)
+          .neq('status', 'completed')
+          .select('id');
+        if (!claimed || claimed.length === 0) {
+          return { received: true, status: 'ALREADY_COMPLETED' };
+        }
+        const newAddon = await this.creditHintPack(userId, hints);
+        this.logger.log(`[PayHereWebhook] 💡 Credited +${hints} hints to user ${userId} (bought hints now ${newAddon})`);
+        return { received: true, status: 'HINTS_COMPLETED' };
+      }
+
+      if (statusCode === -2 || statusCode === -1 || statusCode === -3) {
+        await this.supabase
+          .from('orders')
+          .update({ status: 'failed', payhere_payment_id: payload.payment_id, md5sig: payload.md5sig, raw_payload: payload })
+          .eq('gateway_payment_id', payload.order_id);
+      }
+      return { received: true, status: 'HINTS_FAILED' };
     }
 
     if (isTopup) {
@@ -827,17 +1126,12 @@ export class PayHereService {
       }
     }
 
-    const planTier = planTierKey === '3-months-pro' ? 'pro' : planTierKey;
-    const isQuarterlySub = planTierKey === '3-months-pro' || Boolean(payload.item_recurrence?.includes('3'));
-    const minutesAllowance = isQuarterlySub
-      ? 1800
-      : planTier === 'basic'
-      ? 600
-      : planTier === 'premium'
-      ? 1200
-      : 900;
+    // Legacy PayHere-managed recurring subscriptions (created before saved-card billing).
+    // Every paid plan is Premium now: unlimited minutes + monthly hints.
+    const planTier = PREMIUM_TIER;
+    const minutesAllowance = 0;
 
-    this.logger.log(`[PayHereWebhook] 📦 Subscription Plan: tier=${planTier}, minutes_allowance=${minutesAllowance} min/mo`);
+    this.logger.log(`[PayHereWebhook] 📦 Legacy recurring subscription message -> tier=${planTier}`);
 
     // 2. Handle Success Events
     if (statusCode === 2) {
@@ -919,34 +1213,8 @@ export class PayHereService {
           }
         }
 
-        // Preserve user's existing add-on top-up minutes
-        const { data: existingProfile } = await this.supabase
-          .from('profiles')
-          .select('add_on_minutes_balance')
-          .eq('id', userId)
-          .maybeSingle();
-        const retainedAddOn = existingProfile?.add_on_minutes_balance || 0;
-
-        // Update User Profile Quotas & Plan Tier
-        const { error: profileErr } = await this.supabase
-          .from('profiles')
-          .update({
-            plan_tier: planTier,
-            plan_status: 'active',
-            active_promo_code: null, // bought plan, not a Pro Pass trial
-            billing_cycle: isQuarterlySub ? 'quarterly' : 'monthly',
-            monthly_minutes_allowance: minutesAllowance,
-            minutes_balance: minutesAllowance + retainedAddOn,
-            minutes_reset_at: new Date(nextBillingDate).toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', userId);
-
-        if (profileErr) {
-          this.logger.error(`[PayHereWebhook] ❌ Error updating user profile: ${profileErr.message}`);
-        } else {
-          this.logger.log(`[PayHereWebhook] 👤 Updated user profile ${userId}: tier=${planTier}, balance=${minutesAllowance}m, reset_at=${nextBillingDate}`);
-        }
+        await this.applyPremiumPeriod(userId, nextBillingDate, { resetHints: true });
+        this.logger.log(`[PayHereWebhook] 👤 User ${userId} is Premium until ${nextBillingDate}`);
 
         // Automatically cancel any active mobile carrier billing (IdeaMart / mSpace)
         await this.autoUnsubscribeTelcoIfActive(userId, planTier);
@@ -1012,30 +1280,8 @@ export class PayHereService {
           }
         }
 
-        // Reset user's practice minutes allowance while preserving add-on minutes
-        const { data: existingRenewalProfile } = await this.supabase
-          .from('profiles')
-          .select('add_on_minutes_balance')
-          .eq('id', userId)
-          .maybeSingle();
-        const retainedRenewalAddOn = existingRenewalProfile?.add_on_minutes_balance || 0;
-
-        const { error: profResetErr } = await this.supabase
-          .from('profiles')
-          .update({
-            plan_status: 'active',
-            monthly_minutes_allowance: minutesAllowance,
-            minutes_balance: minutesAllowance + retainedRenewalAddOn,
-            minutes_reset_at: new Date(nextBillingDate).toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', userId);
-
-        if (profResetErr) {
-          this.logger.error(`[PayHereWebhook] ❌ Error updating profile: ${profResetErr.message}`);
-        } else {
-          this.logger.log(`[PayHereWebhook] ⏱️ Refreshed practice balance (+${minutesAllowance}m) for user ${userId}`);
-        }
+        await this.applyPremiumPeriod(userId, nextBillingDate, { resetHints: true });
+        this.logger.log(`[PayHereWebhook] ⏱️ Renewed Premium (hints refreshed) for user ${userId}`);
 
         // Record renewal order
         const { error: renewalOrderErr } = await this.supabase.from('orders').insert({
@@ -1402,16 +1648,16 @@ export class PayHereService {
       throw new BadRequestException('Subscription not found');
     }
 
-    const switchingToBasic = options?.targetPlanTier === 'basic' && sub.plan_tier !== 'basic';
+    // There is only one paid plan now; the old "switch to Basic" option is accepted and ignored.
+    void options;
 
     // 2. If subscription has preapproved token, charge via PayHere Automated Charging API
     if (sub.customer_token && String(sub.customer_token).trim().length > 0) {
-      const planTier = switchingToBasic ? 'basic' : (sub.plan_tier || 'pro');
-      const isQuarterly = !switchingToBasic && sub.billing_cycle === '3 Month';
-      const defaultAmount = isQuarterly ? 8640 : planTier === 'basic' ? 3600 : planTier === 'premium' ? 7200 : 5400;
-      const amount = switchingToBasic ? 3600 : parseFloat(sub.amount_lkr || String(defaultAmount));
-      const cycleDays = isQuarterly ? 90 : 30;
-      const allowance = isQuarterly ? 1800 : planTier === 'basic' ? 600 : planTier === 'premium' ? 1200 : 900;
+      const planTier = PREMIUM_TIER;
+      const renewal = renewalChargeFor(sub, await this.catalog.getPremiumConfig());
+      const amount = renewal.amountLkr;
+      const cycleDays = PREMIUM_PERIOD_DAYS;
+      const allowance = 0;
       const retryOrderId = `MAYA-RENEW-RETRY-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
       this.logger.log(`[PayHereRetry] ⚡ Executing token charge retry for user ${sub.user_id}, plan=${planTier}, amount=${amount} LKR...`);
@@ -1427,17 +1673,16 @@ export class PayHereService {
       });
 
       if (chargeResult.success) {
-        const nextBilling = new Date();
-        nextBilling.setDate(nextBilling.getDate() + cycleDays);
-        const nextBillingDateStr = nextBilling.toISOString().split('T')[0];
+        const nextBillingDateStr = addDaysIso(new Date(), cycleDays);
 
         await this.supabase
           .from('subscriptions')
           .update({
             status: 'ACTIVE',
             plan_tier: planTier,
-            billing_cycle: isQuarterly ? '3 Month' : '1 Month',
+            billing_cycle: '1 Month',
             amount_lkr: amount,
+            intro_cycles_remaining: renewal.introCyclesRemainingAfter,
             next_billing_date: nextBillingDateStr,
             installments_paid: (sub.installments_paid || 1) + 1,
             last_payment_id: chargeResult.data?.data?.payment_id || retryOrderId,
@@ -1452,25 +1697,7 @@ export class PayHereService {
           last_failure_reason: null,
         });
 
-        const { data: retryProfile } = await this.supabase
-          .from('profiles')
-          .select('add_on_minutes_balance')
-          .eq('id', sub.user_id)
-          .maybeSingle();
-        const retryAddOn = retryProfile?.add_on_minutes_balance || 0;
-
-        await this.supabase
-          .from('profiles')
-          .update({
-            plan_tier: planTier,
-            plan_status: 'active',
-            billing_cycle: isQuarterly ? 'quarterly' : 'monthly',
-            monthly_minutes_allowance: allowance,
-            minutes_balance: allowance + retryAddOn,
-            minutes_reset_at: nextBilling.toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', sub.user_id);
+        await this.applyPremiumPeriod(sub.user_id, nextBillingDateStr, { resetHints: true });
 
         await this.supabase.from('orders').insert({
           user_id: sub.user_id,
@@ -1487,9 +1714,7 @@ export class PayHereService {
 
         return {
           success: true,
-          msg: switchingToBasic
-            ? 'Switched to Basic and charged successfully! Your subscription is now ACTIVE.'
-            : 'Saved card successfully charged! Subscription is now ACTIVE.',
+          msg: 'Saved card successfully charged! Your Premium plan is active again.',
         };
       } else {
         const friendlyReason = formatPaymentFailureReason(chargeResult.error, chargeResult.data);
@@ -1773,106 +1998,43 @@ export class PayHereService {
     const cardMasked = sub.card_masked || '···· Card';
     const customerToken = String(sub.customer_token).trim();
 
-    // 2. Resolve price, allowance, item details
-    let amount = 0;
-    let allowance = 0;
-    let itemName = '';
-    let isTopup = false;
-    const isQuarterly = dto.planTier === '3-months-pro';
-    const normalizedPlanTier = isQuarterly ? 'pro' : dto.planTier;
-    const cycleDays = isQuarterly ? 90 : 30;
-
-    if (dto.packageId) {
-      isTopup = true;
-      if (dto.packageId === '30-min') {
-        amount = 300;
-        allowance = 30;
-        itemName = '+30 Minutes Extra Talk Time';
-      } else if (dto.packageId === '120-min') {
-        amount = 900;
-        allowance = 120;
-        itemName = '+120 Minutes Extra Talk Time';
-      } else if (dto.packageId === '300-min') {
-        amount = 2000;
-        allowance = 300;
-        itemName = '+300 Minutes Extra Talk Time';
-      } else {
-        throw new BadRequestException(`Invalid package ID: ${dto.packageId}`);
-      }
-    } else if (dto.planTier) {
-      isTopup = false;
-      if (dto.planTier === '3-months-pro') {
-        amount = 8640;
-        allowance = 1800;
-        itemName = 'Maya AI Pro Plan (3 Months)';
-      } else if (dto.planTier === 'basic') {
-        amount = 3600;
-        allowance = 600;
-        itemName = 'Maya Basic Plan (Monthly)';
-      } else if (dto.planTier === 'pro') {
-        amount = 5400;
-        allowance = 900;
-        itemName = 'Maya Pro Plan (Monthly)';
-      } else if (dto.planTier === 'premium') {
-        amount = 7200;
-        allowance = 1200;
-        itemName = 'Maya Premium Plan (Monthly)';
-      } else {
-        throw new BadRequestException(`Invalid plan tier: ${dto.planTier}`);
-      }
-
-      // Check if user is switching to a lower plan (downgrade) while their current subscription period is still active.
-      // Per PayHere tokenization best practices, NEVER double-charge immediately on a downgrade or wipe already-paid minutes!
-      const tierWeights: Record<string, number> = { starter: 0, basic: 1, pro: 2, premium: 3 };
-      const { data: currentProfile } = await this.supabase
-        .from('profiles')
-        .select('plan_tier, plan_status, minutes_balance')
-        .eq('id', userId)
-        .maybeSingle();
-
-      const currentTier = (currentProfile?.plan_tier || sub.plan_tier || 'starter').toLowerCase();
-      const currentWeight = tierWeights[currentTier] ?? 0;
-      const targetWeight = tierWeights[normalizedPlanTier || 'pro'] ?? 0;
-      const hasFutureBillingDate =
-        sub.next_billing_date && new Date(sub.next_billing_date).getTime() > Date.now();
-
-      if (
-        !isQuarterly &&
-        sub.status === 'ACTIVE' &&
-        currentProfile?.plan_status === 'active' &&
-        hasFutureBillingDate &&
-        targetWeight > 0 &&
-        targetWeight < currentWeight
-      ) {
-        await this.supabase
-          .from('subscriptions')
-          .update({
-            plan_tier: normalizedPlanTier,
-            billing_cycle: '1 Month',
-            amount_lkr: amount,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', sub.id);
-
-        this.logger.log(
-          `[PayHereAutoCharge] 📅 Scheduled downgrade for user ${userId} from ${currentTier} to ${normalizedPlanTier} effective on next billing date (${sub.next_billing_date}). No immediate charge.`,
-        );
-
-        return {
-          success: true,
-          message: `Your plan switch to ${normalizedPlanTier?.toUpperCase()} (LKR ${amount.toLocaleString()}/month) is scheduled for your next billing date (${sub.next_billing_date}). You keep all your current minutes until then!`,
-          newBalance: currentProfile?.minutes_balance,
-          planTier: currentTier,
-          scheduledPlanTier: normalizedPlanTier,
-          cardMasked,
-        };
-      }
-    } else {
+    // 2. Resolve what is bought and its price (from the plan catalog)
+    const requestedId = dto.packageId || dto.planTier;
+    if (!requestedId) {
       throw new BadRequestException('Either packageId or planTier must be specified.');
     }
+    const item = await this.resolveCheckoutItem(userId, requestedId);
+    if (item.planId === 'card-update') {
+      throw new BadRequestException('Invalid plan tier: card-update');
+    }
+    const isHintPack = item.isHintPack;
 
-    const orderId = isTopup
-      ? `MAYA-TOPUP-AUTO-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`
+    if (!isHintPack) {
+      // Never charge twice for a Premium period that is already paid.
+      const { data: currentProfile } = await this.supabase
+        .from('profiles')
+        .select('plan_tier, plan_status')
+        .eq('id', userId)
+        .maybeSingle();
+      const hasFutureBillingDate =
+        sub.next_billing_date && new Date(sub.next_billing_date).getTime() > Date.now();
+      if (
+        sub.status === 'ACTIVE' &&
+        hasFutureBillingDate &&
+        currentProfile?.plan_status === 'active' &&
+        currentProfile?.plan_tier &&
+        currentProfile.plan_tier !== 'starter'
+      ) {
+        throw new BadRequestException(
+          `You already have Premium. Your next payment is on ${sub.next_billing_date}.`,
+        );
+      }
+    }
+
+    const amount = item.amount;
+    const itemName = item.name;
+    const orderId = isHintPack
+      ? `MAYA-HINTS-AUTO-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`
       : `MAYA-SUB-AUTO-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const authorizationAudit = {
@@ -1881,8 +2043,9 @@ export class PayHereService {
       userAgent: auditMeta?.userAgent || 'unknown',
       authorizedAmountLkr: amount,
       requestedItem: itemName,
-      planTier: dto.planTier || dto.packageId,
-      billingCycle: isQuarterly ? '3 Month' : isTopup ? 'one_time' : '1 Month',
+      planTier: item.planId,
+      billingCycle: isHintPack ? 'one_time' : '1 Month',
+      introOffer: item.isIntro,
       cardMasked,
       merchant: 'IDEACIPHER PVT LTD',
     };
@@ -1895,20 +2058,21 @@ export class PayHereService {
       itemName,
       orderId,
       custom1: userId,
-      custom2: dto.packageId || dto.planTier,
+      custom2: item.planId,
     });
 
     if (!chargeResult.success) {
       const errorMsg = chargeResult.error || 'Card charge declined by payment gateway';
       this.logger.error(`[PayHereAutoCharge] Charge failed for order ${orderId}: ${errorMsg}`);
 
-      // Record failed transaction in orders table for audit trail
       await this.supabase.from('orders').insert({
         user_id: userId,
-        order_type: isTopup ? 'add_on_topup' : 'subscription_renewal',
-        plan_tier: normalizedPlanTier || sub.plan_tier,
+        order_type: isHintPack ? 'hint_topup' : 'subscription_upgrade',
+        plan_tier: isHintPack ? 'hints' : PREMIUM_TIER,
         amount_lkr: amount,
         minutes_credited: 0,
+        hint_package_id: isHintPack ? item.planId : null,
+        hints_credited: 0,
         payment_gateway: 'payhere_token',
         gateway_payment_id: orderId,
         status: 'failed',
@@ -1921,91 +2085,51 @@ export class PayHereService {
       throw new BadRequestException(`Payment failed: ${errorMsg}`);
     }
 
-    // 4. Update Database: Credit minutes or activate plan
-    let newBalance = 0;
-    if (isTopup) {
-      const { data: userProfile } = await this.supabase
-        .from('profiles')
-        .select('minutes_balance, add_on_minutes_balance')
-        .eq('id', userId)
-        .maybeSingle();
-
-      const currentBalance = userProfile?.minutes_balance ?? 0;
-      const currentAddOn = userProfile?.add_on_minutes_balance ?? 0;
-      newBalance = currentBalance + allowance;
-      const newAddOn = currentAddOn + allowance;
-
-      await this.supabase
-        .from('profiles')
-        .update({
-          minutes_balance: newBalance,
-          add_on_minutes_balance: newAddOn,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', userId);
-
-      this.logger.log(`[PayHereAutoCharge] ⏱️ Credited +${allowance}m top-up to user ${userId}. New balance: ${newBalance}m (add-on total: ${newAddOn}m)`);
+    // 4. Update Database: credit hints or activate Premium
+    let newHintBalance: number | null = null;
+    if (isHintPack) {
+      newHintBalance = await this.creditHintPack(userId, item.hints);
+      this.logger.log(`[PayHereAutoCharge] 💡 Credited +${item.hints} hints to user ${userId}.`);
     } else {
-      const { data: userProfile } = await this.supabase
-        .from('profiles')
-        .select('add_on_minutes_balance')
-        .eq('id', userId)
-        .maybeSingle();
-      const retainedAddOn = userProfile?.add_on_minutes_balance || 0;
-
-      const nextCycleDate = new Date();
-      nextCycleDate.setDate(nextCycleDate.getDate() + cycleDays);
-      newBalance = allowance + retainedAddOn;
-
-      await this.supabase
-        .from('profiles')
-        .update({
-          plan_tier: normalizedPlanTier,
-          plan_status: 'active',
-          active_promo_code: null, // bought plan, not a Pro Pass trial
-          billing_cycle: isQuarterly ? 'quarterly' : 'monthly',
-          monthly_minutes_allowance: allowance,
-          minutes_balance: newBalance,
-          minutes_reset_at: nextCycleDate.toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', userId);
-
-      // Automatically cancel any active mobile carrier billing (IdeaMart / mSpace)
-      await this.autoUnsubscribeTelcoIfActive(userId, normalizedPlanTier || sub.plan_tier || 'pro');
-
+      const nextBillingDate = addDaysIso(new Date(), PREMIUM_PERIOD_DAYS);
       await this.supabase
         .from('subscriptions')
         .update({
-          plan_tier: normalizedPlanTier,
-          billing_cycle: isQuarterly ? '3 Month' : '1 Month',
+          plan_tier: PREMIUM_TIER,
+          billing_cycle: '1 Month',
           amount_lkr: amount,
+          intro_cycles_remaining: item.introCyclesRemaining,
           status: 'ACTIVE',
-          next_billing_date: nextCycleDate.toISOString().split('T')[0],
+          next_billing_date: nextBillingDate,
           installments_paid: 1,
           updated_at: new Date().toISOString(),
         })
         .eq('id', sub.id);
+      await this.applyPremiumPeriod(userId, nextBillingDate, { resetHints: true, markIntroUsed: item.isIntro });
 
-      this.logger.log(`[PayHereAutoCharge] 👑 Upgraded user ${userId} to ${dto.planTier}. Balance set to ${newBalance}m (allowance=${allowance}m + addOn=${retainedAddOn}m).`);
+      // Automatically cancel any active mobile carrier billing (IdeaMart / mSpace)
+      await this.autoUnsubscribeTelcoIfActive(userId, PREMIUM_TIER);
+      this.logger.log(`[PayHereAutoCharge] 👑 User ${userId} is now Premium (LKR ${amount}, intro=${item.isIntro}).`);
     }
 
     // 5. Record order entry with complete dispute-proof customer authorization audit payload
     const transaction = this.buildAnalyticsTransaction({
       gateway_payment_id: orderId,
-      plan_tier: dto.planTier || normalizedPlanTier || sub.plan_tier,
-      order_type: isTopup ? 'add_on_topup' : 'subscription_upgrade',
+      plan_tier: item.planId,
+      order_type: isHintPack ? 'hint_topup' : 'subscription_upgrade',
       amount_lkr: amount,
-      minutes_credited: allowance,
+      minutes_credited: 0,
     });
 
-    await this.supabase.from('orders').insert({
+    const { error: orderErr } = await this.supabase.from('orders').insert({
       user_id: userId,
       subscription_id: sub.id,
-      order_type: isTopup ? 'topup_minutes' : 'subscription_upgrade',
-      plan_tier: normalizedPlanTier || sub.plan_tier,
+      order_type: isHintPack ? 'hint_topup' : 'subscription_upgrade',
+      plan_tier: isHintPack ? 'hints' : PREMIUM_TIER,
       amount_lkr: amount,
-      minutes_credited: allowance,
+      minutes_credited: 0,
+      hint_package_id: isHintPack ? item.planId : null,
+      hints_credited: isHintPack ? item.hints : 0,
       payment_gateway: 'payhere_token',
       gateway_payment_id: orderId,
       payhere_payment_id: chargeResult.data?.data?.payment_id || orderId,
@@ -2017,18 +2141,22 @@ export class PayHereService {
         analytics_emitted_at: new Date().toISOString(),
       },
     });
+    if (orderErr) {
+      this.logger.error(`[PayHereAutoCharge] Charged but could not record order ${orderId}: ${orderErr.message}`);
+    }
 
     return {
       success: true,
       verified: true,
       firstVerifiedForAnalytics: true,
       transaction,
-      message: isTopup
-        ? `Successfully charged Rs. ${amount.toLocaleString()} to your card (${cardMasked}). +${allowance} minutes added!`
-        : `Successfully activated ${isQuarterly ? '3 Months Pro' : normalizedPlanTier?.toUpperCase()} Plan! Rs. ${amount.toLocaleString()} charged to your card (${cardMasked}).`,
+      message: isHintPack
+        ? `Successfully charged Rs. ${amount.toLocaleString()} to your card (${cardMasked}). +${item.hints} hints added!`
+        : `Welcome to Premium! Rs. ${amount.toLocaleString()} charged to your card (${cardMasked}).`,
       orderId,
-      newBalance,
-      planTier: normalizedPlanTier || sub.plan_tier,
+      hintsAdded: isHintPack ? item.hints : 0,
+      addonHintsBalance: newHintBalance,
+      planTier: isHintPack ? sub.plan_tier : PREMIUM_TIER,
       cardMasked,
     };
   }
@@ -2236,10 +2364,11 @@ export class PayHereService {
       );
     } else if (opts.list === 'topups') {
       list = 'topups';
+      // Old extra-minute packs and the hint packs that replaced them
       items = orders.filter(
         (o) =>
-          o.order_type === 'add_on_topup' &&
-          has(o.profile?.display_name, o.profile?.phone_number, o.add_on_package_id),
+          (o.order_type === 'add_on_topup' || o.order_type === 'hint_topup') &&
+          has(o.profile?.display_name, o.profile?.phone_number, o.add_on_package_id || o.hint_package_id),
       );
     } else {
       items = (ds.subscriptions || []).filter(
@@ -2546,6 +2675,17 @@ export class PayHereService {
     const pack120 = topUpOrders.filter((o) => o.add_on_package_id === '120-min');
     const pack300 = topUpOrders.filter((o) => o.add_on_package_id === '300-min');
 
+    // Hint packs (replaced the minute packs), grouped by pack id
+    const hintOrders = allOrders.filter((o) => o.order_type === 'hint_topup' && o.status === 'completed');
+    const hintPackages: Record<string, { count: number; revenue: number; hints: number }> = {};
+    for (const o of hintOrders) {
+      const key = o.hint_package_id || 'unknown';
+      const row = (hintPackages[key] ||= { count: 0, revenue: 0, hints: 0 });
+      row.count += 1;
+      row.revenue += parseFloat(o.amount_lkr || 0);
+      row.hints += Number(o.hints_credited || 0);
+    }
+
     // Compute Recurring Renewal metrics
     const renewalOrders = allOrders.filter((o) => o.order_type === 'subscription_renewal');
     const successfulRenewals = renewalOrders.filter((o) => o.status === 'completed');
@@ -2589,6 +2729,10 @@ export class PayHereService {
             minutes: pack300.reduce((s, o) => s + (o.minutes_credited || 300), 0),
           },
         },
+        hintRevenueLkr: hintOrders.reduce((sum, o) => sum + parseFloat(o.amount_lkr || 0), 0),
+        hintsSold: hintOrders.reduce((sum, o) => sum + Number(o.hints_credited || 0), 0),
+        hintOrdersCount: hintOrders.length,
+        hintPackages,
         renewalsCount: renewalOrders.length,
         renewalsSucceeded: successfulRenewals.length,
         renewalsFailed: failedRenewals.length,
@@ -2599,7 +2743,7 @@ export class PayHereService {
         subscriptions: items.length,
         telco: telcoSubscriptions.length,
         renewals: allOrders.filter((o: any) => o.order_type === 'subscription_renewal').length,
-        topups: allOrders.filter((o: any) => o.order_type === 'add_on_topup').length,
+        topups: allOrders.filter((o: any) => o.order_type === 'add_on_topup' || o.order_type === 'hint_topup').length,
       },
       // ?include=subscriptions|telco|orders (comma-separated) returns only those lists;
       // without it every list is returned as before (backward compatible).
@@ -2712,32 +2856,37 @@ export class PayHereService {
       order.order_type === 'topup_minutes' ||
       transactionId.startsWith('MAYA-TOPUP') ||
       rawTier === 'topup';
+    const isHintPack =
+      order.order_type === 'hint_topup' ||
+      transactionId.startsWith('MAYA-HINTS') ||
+      rawTier === 'hints' ||
+      rawTier.startsWith('hints-');
     const isQuarterly =
       rawTier === '3-months-pro' ||
       transactionId.includes('3-MONTHS-PRO') ||
       (rawTier === 'pro' && value === 8640);
 
-    let planName = 'Pro';
+    let planName = 'Premium';
     let billingPeriod = 'monthly';
 
-    if (isQuarterly) {
-      planName = 'Pro';
-      billingPeriod = '3_months';
-    } else if (rawTier === 'basic') {
-      planName = 'Basic';
-      billingPeriod = 'monthly';
-    } else if (rawTier === 'premium') {
-      planName = 'Premium';
-      billingPeriod = 'monthly';
-    } else if (rawTier === 'pro') {
-      planName = 'Pro';
-      billingPeriod = 'monthly';
+    if (isHintPack) {
+      planName = rawTier.startsWith('hints-') ? `Hints_${rawTier.slice(6)}` : 'Hint_Pack';
+      billingPeriod = 'one_time';
     } else if (isTopup) {
       const mins =
         order.minutes_credited ||
         (value >= 2000 ? 300 : value >= 900 ? 120 : 30);
       planName = `Extra_${mins}m`;
       billingPeriod = 'one_time';
+    } else if (isQuarterly) {
+      planName = 'Pro';
+      billingPeriod = '3_months';
+    } else if (rawTier === 'premium-intro') {
+      planName = 'Premium_Intro';
+    } else if (rawTier === 'basic') {
+      planName = 'Basic';
+    } else if (rawTier === 'pro') {
+      planName = 'Pro';
     }
 
     return {
@@ -2915,8 +3064,14 @@ export class PayHereService {
 
     const userId = order.user_id;
     const orderGatewayId = order.gateway_payment_id || cleanOrderId;
-    const isTopup = order.order_type === 'add_on_topup' || orderGatewayId.startsWith('MAYA-TOPUP');
+    const isHintPack = order.order_type === 'hint_topup' || orderGatewayId.startsWith('MAYA-HINTS');
+    const isTopup = !isHintPack && (order.order_type === 'add_on_topup' || orderGatewayId.startsWith('MAYA-TOPUP'));
     const isCardUpdate = orderGatewayId.startsWith('MAYA-CARD-UPDATE');
+    const checkout = ((order.raw_payload as any)?.checkout || {}) as {
+      hints?: number;
+      isIntro?: boolean;
+      introCyclesRemaining?: number;
+    };
     const isPreauth = orderGatewayId.startsWith('MAYA-PREAUTH') || order.order_type === 'subscription_new';
 
     const customerToken = payhereData.customer_token || payhereData.card_token || null;
@@ -2967,6 +3122,39 @@ export class PayHereService {
         firstVerifiedForAnalytics: false,
         status: 'RECONCILED_SUCCESS',
         message: 'Card details successfully updated.',
+        transaction,
+      };
+    }
+
+    if (isHintPack) {
+      // Case 2a: Hint pack crediting. Claim the order first so a parallel webhook cannot credit twice.
+      const hints = Number(checkout.hints || order.hints_credited || 0);
+      const { data: claimed } = await this.supabase
+        .from('orders')
+        .update({
+          status: 'completed',
+          hints_credited: hints,
+          payhere_payment_id: paymentIdStr,
+          raw_payload: {
+            ...(typeof payhereData === 'object' && payhereData ? payhereData : {}),
+            checkout,
+            analytics_purchase_emitted: true,
+            analytics_emitted_at: new Date().toISOString(),
+          },
+        })
+        .eq('id', order.id)
+        .neq('status', 'completed')
+        .select('id');
+      if (claimed && claimed.length > 0 && hints > 0) {
+        await this.creditHintPack(userId, hints);
+      }
+      this.logger.log(`[PayHereRecovery] 💡 Credited +${hints} hints to user ${userId} via recovery!`);
+      return {
+        success: true,
+        verified: true,
+        firstVerifiedForAnalytics: Boolean(claimed && claimed.length > 0),
+        status: 'RECONCILED_SUCCESS',
+        message: `Successfully added +${hints} hints.`,
         transaction,
       };
     }
@@ -3022,13 +3210,11 @@ export class PayHereService {
     }
 
     // Case 3: Subscription / Preauth Plan Activation
-    const rawTier = order.plan_tier || 'pro';
-    const isQuarterly = rawTier === '3-months-pro' || Number(order.amount_lkr) === 8640;
-    const planTier = isQuarterly ? 'pro' : rawTier;
-    const amount = order.amount_lkr || (isQuarterly ? 8640 : planTier === 'basic' ? 3600 : planTier === 'premium' ? 7200 : 5400);
-    const allowance = isQuarterly ? 1800 : planTier === 'basic' ? 600 : planTier === 'premium' ? 1200 : 900;
-    const cycleDays = isQuarterly ? 90 : 30;
-    const nextBillingDate = new Date(Date.now() + cycleDays * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const planTier = PREMIUM_TIER;
+    const amount = Number(order.amount_lkr) || (await this.catalog.getPremiumConfig()).priceLkr;
+    const isIntroPurchase = Boolean(checkout.isIntro);
+    const introCyclesRemaining = isIntroPurchase ? Math.max(0, Number(checkout.introCyclesRemaining || 0)) : 0;
+    const nextBillingDate = addDaysIso(new Date(), PREMIUM_PERIOD_DAYS);
 
     const { data: existingSub } = await this.supabase
       .from('subscriptions')
@@ -3047,8 +3233,9 @@ export class PayHereService {
         .update({
           customer_token: tokenToPersist,
           plan_tier: planTier,
-          billing_cycle: isQuarterly ? '3 Month' : '1 Month',
+          billing_cycle: '1 Month',
           amount_lkr: amount,
+          intro_cycles_remaining: introCyclesRemaining,
           status: 'ACTIVE',
           next_billing_date: nextBillingDate,
           installments_paid: 1,
@@ -3067,8 +3254,9 @@ export class PayHereService {
           user_id: userId,
           customer_token: tokenToPersist,
           plan_tier: planTier,
-          billing_cycle: isQuarterly ? '3 Month' : '1 Month',
+          billing_cycle: '1 Month',
           amount_lkr: amount,
+          intro_cycles_remaining: introCyclesRemaining,
           status: 'ACTIVE',
           next_billing_date: nextBillingDate,
           installments_paid: 1,
@@ -3083,28 +3271,7 @@ export class PayHereService {
       subId = newSub?.id;
     }
 
-    // Preserve user's existing add-on top-up minutes
-    const { data: recovProfile } = await this.supabase
-      .from('profiles')
-      .select('add_on_minutes_balance')
-      .eq('id', userId)
-      .maybeSingle();
-    const recovAddOn = recovProfile?.add_on_minutes_balance || 0;
-
-    // Update User Profile
-    await this.supabase
-      .from('profiles')
-      .update({
-        plan_tier: planTier,
-        plan_status: 'active',
-        active_promo_code: null, // bought plan, not a Pro Pass trial
-        billing_cycle: isQuarterly ? 'quarterly' : 'monthly',
-        monthly_minutes_allowance: allowance,
-        minutes_balance: allowance + recovAddOn,
-        minutes_reset_at: new Date(nextBillingDate).toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', userId);
+    await this.applyPremiumPeriod(userId, nextBillingDate, { resetHints: true, markIntroUsed: isIntroPurchase });
 
     // Automatically cancel any active mobile carrier billing (IdeaMart / mSpace)
     await this.autoUnsubscribeTelcoIfActive(userId, planTier);

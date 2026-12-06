@@ -25,6 +25,7 @@ import {
 } from './ima-adpcm.js';
 import { isAllowedOrigin } from '../realtime/events.gateway.js';
 import type { IncomingMessage } from 'http';
+import { hasUnlimitedMinutes } from '../billing/plan-rules.js';
 
 let OpusEncoderClass: any = null;
 import('@discordjs/opus')
@@ -1200,10 +1201,12 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             }
             // The ended call's minutes are deducted when it finalizes, a moment from now: count them here
             const balanceSec = (profile?.minutes_balance ?? 0) * 60 - otherCalls.billableSec;
-            if (!dto.isIntroCall && typeof profile?.minutes_balance === 'number') {
+            // Premium has unlimited minutes: no balance cap (the 30-minute call maximum still applies)
+            const unlimited = hasUnlimitedMinutes(profile as any);
+            if (!dto.isIntroCall && !unlimited && typeof profile?.minutes_balance === 'number') {
               state.minutesBalanceSec = Math.max(0, balanceSec);
             }
-            if (!dto.isIntroCall && balanceSec <= 0) {
+            if (!dto.isIntroCall && !unlimited && balanceSec <= 0) {
               this.logger.warn(`[${state.sessionId}] ⛔ Blocking live session for user ${userId}: 0 minutes remaining`);
               this.safeSendToClient(
                 state,

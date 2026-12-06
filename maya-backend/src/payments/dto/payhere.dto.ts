@@ -1,10 +1,21 @@
-import { IsString, IsNotEmpty, IsOptional, IsIn } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsIn, Matches, MaxLength } from 'class-validator';
+
+/**
+ * What can be bought:
+ * - 'premium' (full price) or 'premium-intro' (intro price, once per learner; the server decides)
+ * - a hint pack id from the admin catalog (e.g. 'hints-20')
+ * - 'card-update' (save a new card, no charge)
+ * Old ids 'basic' / 'pro' / '3-months-pro' from old app builds buy Premium at full price.
+ * The service rejects anything not in the catalog.
+ */
+const PURCHASE_ID = /^[a-z0-9][a-z0-9-]{1,39}$/;
 
 export class GenerateCheckoutParamsDto {
   @IsString()
   @IsNotEmpty()
-  @IsIn(['basic', 'pro', 'premium', '3-months-pro', '30-min', '120-min', '300-min', 'card-update'])
-  planTier!: 'basic' | 'pro' | 'premium' | '3-months-pro' | '30-min' | '120-min' | '300-min' | 'card-update';
+  @MaxLength(40)
+  @Matches(PURCHASE_ID)
+  planTier!: string;
 
   @IsString()
   @IsOptional()
@@ -37,15 +48,17 @@ export class RetrySubscriptionDto {
 }
 
 export class ChargeSavedCardDto {
+  /** A hint pack id from the admin catalog. */
   @IsString()
   @IsOptional()
-  @IsIn(['30-min', '120-min', '300-min'])
-  packageId?: '30-min' | '120-min' | '300-min';
+  @MaxLength(40)
+  @Matches(PURCHASE_ID)
+  packageId?: string;
 
   @IsString()
   @IsOptional()
-  @IsIn(['basic', 'pro', 'premium', '3-months-pro'])
-  planTier?: 'basic' | 'pro' | 'premium' | '3-months-pro';
+  @IsIn(['premium', 'premium-intro', 'basic', 'pro', '3-months-pro'])
+  planTier?: 'premium' | 'premium-intro' | 'basic' | 'pro' | '3-months-pro';
 }
 
 export class RetryMySubscriptionDto {

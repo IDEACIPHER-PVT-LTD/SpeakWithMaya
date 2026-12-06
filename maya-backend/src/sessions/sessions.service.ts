@@ -1,5 +1,5 @@
 import { paginateArray, pageWindow, readPage, type PageRequest } from '../common/pagination.js';
-import { Injectable, Logger, UnauthorizedException, HttpException, HttpStatus, Optional } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException, HttpException, HttpStatus, Optional, ForbiddenException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { attachAzureStorageIfConfigured } from '../storage/azure-blob-storage.js';
@@ -59,6 +59,7 @@ export { encodePcmToWav, resamplePcm16Mono } from './audio-codec.js';
 import { AudioFinalizeClient } from './audio-finalize-client.js';
 import { encodePcmToWav, resamplePcm16Mono } from './audio-codec.js';
 import { EventsService } from '../realtime/events.service.js';
+import { hasUnlimitedMinutes, hasPremiumEntitlements, STARTER_HINTS_PER_CALL } from '../billing/plan-rules.js';
 
 export interface UsageRecord {
   id: string;
@@ -270,6 +271,8 @@ export class SessionsService {
   private readonly hintCache = new BoundedMap<string, { hintEnglish: string; hintSinhala: string; costUsd: number; costLkr: number }>(2000);
   /** When each hint was requested (ms), per session: a hint breaks the learner's hint-free streak. */
   private readonly sessionHintTimes = new BoundedMap<string, number[]>(2000);
+  /** Hints a learner has opened in a call: turn keys already paid for, and Starter free hints used. */
+  private readonly hintSpend = new BoundedMap<string, { turns: Set<string>; freeUsed: number }>(4000);
   private readonly sessionHintUsage = new BoundedMap<string, { count: number; totalTokens: number; costUsd: number; costLkr: number; generatedKeys?: Set<string> }>(2000);
 
   private get storageProviderLabel(): string {
@@ -2347,7 +2350,8 @@ ${memoryPart}`;
         }
       }
 
-      if (!dto.isIntroCall && (userProfile.minutes_balance ?? 0) <= 0) {
+      // Premium (any paying plan) has unlimited minutes; only Starter / trials have a balance.
+      if (!dto.isIntroCall && !hasUnlimitedMinutes(userProfile) && (userProfile.minutes_balance ?? 0) <= 0) {
         throw new HttpException(
           isStarterUser
             ? "You've reached your daily limit! Continue your practice with Premium."
@@ -2653,10 +2657,10 @@ ${memoryPart}`;
               if (extraMinutes > 0) {
                 const { data: p } = await this.supabase
                   .from('profiles')
-                  .select('minutes_balance')
+                  .select('minutes_balance, plan_tier, plan_status')
                   .eq('id', resolvedUserId)
                   .maybeSingle();
-                if (typeof p?.minutes_balance === 'number') {
+                if (typeof p?.minutes_balance === 'number' && !hasUnlimitedMinutes(p)) {
                   await this.supabase
                     .from('profiles')
                     .update({ minutes_balance: Math.max(0, p.minutes_balance - extraMinutes), updated_at: new Date().toISOString() })
@@ -2972,12 +2976,15 @@ ${memoryPart}`;
           try {
             const { data: userProfile } = await this.supabase
               .from('profiles')
-              .select('minutes_balance')
+              .select('minutes_balance, plan_tier, plan_status')
               .eq('id', resolvedUserId)
               .maybeSingle();
 
             if (userProfile && typeof userProfile.minutes_balance === 'number') {
-              if (dto.isIntroCall) {
+              if (hasUnlimitedMinutes(userProfile)) {
+                // Premium: unlimited minutes. Usage is still recorded in usage_ledger for cost tracking.
+                remainingMinutes = userProfile.minutes_balance;
+              } else if (dto.isIntroCall) {
                 remainingMinutes = userProfile.minutes_balance;
                 this.logger.log(`[SessionsService] 🎁 Intro call completed for user ${resolvedUserId}. 0 minutes deducted (Free onboarding session). Remaining balance: ${remainingMinutes} min.`);
               } else {
@@ -4819,6 +4826,101 @@ STRICT SCRIPT RULES:
     }
 
     return { translatedText: targetLang === 'si' ? '' : text };
+  }
+
+  /**
+   * Spends one hint when the learner opens it (hints are prefetched, so the limit is applied here).
+   * - Free intro call and Pro Pass trials: free.
+   * - Premium: monthly hints first, then bought hints.
+   * - Starter (and past-due): STARTER_HINTS_PER_CALL free per call, then bought hints.
+   * Opening the same turn's hint again is free. Fails open if the hint columns are missing.
+   */
+  async useHint(
+    userId: string,
+    sessionId: string,
+    turnKey: string,
+  ): Promise<{
+    allowed: boolean;
+    source: 'free' | 'starter_free' | 'monthly' | 'addon' | 'already_open' | 'none';
+    reason?: 'starter_limit' | 'no_hints';
+    hintsBalance: number;
+    addonHintsBalance: number;
+    starterFreeLeft?: number;
+  }> {
+    const key = toValidUuid(sessionId);
+    const active = this.activeSessions.get(key) || this.activeSessions.get(sessionId);
+    if (active?.userId && active.userId !== userId) {
+      throw new ForbiddenException('This call belongs to another account.');
+    }
+    const spend = this.hintSpend.get(key) || { turns: new Set<string>(), freeUsed: 0 };
+
+    let profile: any = null;
+    if (this.supabase) {
+      const { data, error } = await this.supabase
+        .from('profiles')
+        .select('plan_tier, plan_status, hints_balance, addon_hints_balance')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) {
+        this.logger.warn(`[Hints] Could not read hint balance for ${userId} (${error.message}); allowing hint`);
+        return { allowed: true, source: 'free', hintsBalance: 0, addonHintsBalance: 0 };
+      }
+      profile = data;
+    }
+    const balances = () => ({
+      hintsBalance: Number(profile?.hints_balance || 0),
+      addonHintsBalance: Number(profile?.addon_hints_balance || 0),
+    });
+
+    if (spend.turns.has(turnKey)) {
+      return { allowed: true, source: 'already_open', ...balances() };
+    }
+    const markOpen = () => {
+      spend.turns.add(turnKey);
+      this.hintSpend.set(key, spend);
+    };
+
+    const isIntro = active?.topic === INTRO_SESSION_TOPIC;
+    const isTrial = String(profile?.plan_status || '').toLowerCase() === 'trialing';
+    if (isIntro || isTrial || !this.supabase) {
+      markOpen();
+      return { allowed: true, source: 'free', ...balances() };
+    }
+
+    const premium = hasPremiumEntitlements(profile);
+    if (!premium && spend.freeUsed < STARTER_HINTS_PER_CALL) {
+      spend.freeUsed++;
+      markOpen();
+      return {
+        allowed: true,
+        source: 'starter_free',
+        ...balances(),
+        starterFreeLeft: STARTER_HINTS_PER_CALL - spend.freeUsed,
+      };
+    }
+
+    const { data: spent, error: rpcErr } = await this.supabase.rpc('consume_hint', { p_user_id: userId });
+    if (rpcErr) {
+      this.logger.warn(`[Hints] consume_hint failed for ${userId} (${rpcErr.message}); allowing hint`);
+      markOpen();
+      return { allowed: true, source: 'free', ...balances() };
+    }
+    const result = (spent || {}) as { ok?: boolean; source?: string; hints_balance?: number; addon_hints_balance?: number };
+    const after = {
+      hintsBalance: Number(result.hints_balance ?? 0),
+      addonHintsBalance: Number(result.addon_hints_balance ?? 0),
+    };
+    if (result.ok) {
+      markOpen();
+      return { allowed: true, source: result.source === 'addon' ? 'addon' : 'monthly', ...after };
+    }
+    return {
+      allowed: false,
+      source: 'none',
+      reason: premium ? 'no_hints' : 'starter_limit',
+      ...after,
+      ...(premium ? {} : { starterFreeLeft: 0 }),
+    };
   }
 
   async generateHint(dto: GenerateHintDto): Promise<{

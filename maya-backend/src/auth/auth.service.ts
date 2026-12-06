@@ -44,6 +44,8 @@ import { paginateArray, pageWindow, readPage, type PageRequest } from '../common
 import { computeXpByUser, levelForXp, practiceXp, XP_RULES } from '../common/xp-calculator.js';
 import { EventsService } from '../realtime/events.service.js';
 import { addTourSeen, normalizeToursSeen } from './tours-seen.js';
+import { PlanCatalogService } from '../billing/plan-catalog.service.js';
+import { STARTER_HINTS_PER_CALL } from '../billing/plan-rules.js';
 
 export interface UserProfileData {
   id: string;
@@ -236,6 +238,7 @@ export class AuthService {
     private readonly telcoService: TelcoSubscriptionService,
     /** Real-time change hints (/events). Optional so unit tests can construct the service. */
     @Optional() private readonly events?: EventsService,
+    @Optional() private readonly planCatalog?: PlanCatalogService,
   ) {
     const supabaseUrl =
       this.configService.get<string>('SUPABASE_URL') ||
@@ -1067,6 +1070,7 @@ export class AuthService {
           ? 90 * 24 * 60 * 60 * 1000
           : 30 * 24 * 60 * 60 * 1000;
       const nextResetIso = new Date(now + intervalMs).toISOString();
+      let endedPaidPlan = false;
 
       // If user's recurring subscription failed (past_due) or was canceled:
       // Do NOT grant paid minutes without successful payment deduction.
@@ -1076,12 +1080,17 @@ export class AuthService {
           profile.plan_tier = 'starter';
           profile.monthly_minutes_allowance = 5;
           profile.minutes_balance = 5 + (profile.add_on_minutes_balance || 0);
+          endedPaidPlan = true;
         } else if (profile.plan_status === 'past_due') {
           // Freeze paid tier quota until recurring charge is successfully captured
           profile.minutes_balance = 0 + (profile.add_on_minutes_balance || 0);
         }
+      } else if (!isStarter) {
+        // Premium (any paid tier): minutes are unlimited, nothing to refill. Monthly hints are
+        // refilled by the renewal charge, not here, so they are only given after payment.
+        profile.minutes_balance = profile.add_on_minutes_balance || 0;
       } else {
-        const baseAllowance = isStarter ? 5 : (profile.monthly_minutes_allowance || 5);
+        const baseAllowance = 5;
         profile.monthly_minutes_allowance = baseAllowance;
         const updatedBalance = baseAllowance + (profile.add_on_minutes_balance || 0);
         profile.minutes_balance = updatedBalance;
@@ -1089,16 +1098,22 @@ export class AuthService {
 
       profile.minutes_reset_at = nextResetIso;
 
-      const { error: resetError } = await this.supabase
+      const resetUpdate = {
+        plan_tier: profile.plan_tier,
+        minutes_balance: profile.minutes_balance,
+        monthly_minutes_allowance: profile.monthly_minutes_allowance,
+        minutes_reset_at: nextResetIso,
+        updated_at: new Date().toISOString(),
+      };
+      let { error: resetError } = await this.supabase
         .from('profiles')
-        .update({
-          plan_tier: profile.plan_tier,
-          minutes_balance: profile.minutes_balance,
-          monthly_minutes_allowance: profile.monthly_minutes_allowance,
-          minutes_reset_at: nextResetIso,
-          updated_at: new Date().toISOString(),
-        })
+        // Monthly Premium hints end with the plan; bought hints stay.
+        .update(endedPaidPlan ? { ...resetUpdate, hints_balance: 0 } : resetUpdate)
         .eq('id', profile.id);
+      if (resetError && endedPaidPlan) {
+        ({ error: resetError } = await this.supabase.from('profiles').update(resetUpdate).eq('id', profile.id));
+      }
+      if (endedPaidPlan) (profile as any).hints_balance = 0;
 
       if (resetError) {
         this.logger.warn(`Failed to update quota reset in DB: ${resetError.message}`);
@@ -2041,9 +2056,12 @@ export class AuthService {
   }
 
   /**
-   * Returns list of subscription plans and extra time top-up options.
+   * Public plan list: Starter, Premium (with the intro offer) and the hint packs on sale.
+   * Prices come from the admin-editable plan catalog.
    */
-  getPlansCatalog() {
+  async getPlansCatalog() {
+    const catalog = this.planCatalog ?? new PlanCatalogService(this.configService);
+    const [cfg, packs] = await Promise.all([catalog.getPremiumConfig(), catalog.getActiveHintPackages()]);
     return {
       subscriptionPlans: [
         {
@@ -2051,41 +2069,35 @@ export class AuthService {
           name: 'Starter',
           priceLkr: 0,
           period: '/ day',
-          minutes: 3,
-          features: ['3 AI conversation minutes / day', 'Basic AI speaking partner', 'Level 1 Roadmap Practice', 'Voice captions'],
-        },
-        {
-          id: 'basic',
-          name: 'Basic',
-          priceLkr: 3600,
-          period: '/ month',
-          minutes: 600,
-          features: ['600 AI conversation minutes', '10-minute practice sessions', 'Grammar corrections', 'Session transcript', 'Voice captions'],
-        },
-        {
-          id: 'pro',
-          name: 'Pro',
-          priceLkr: 5400,
-          period: '/ month',
-          minutes: 900,
-          highlighted: true,
-          badge: 'Most Popular',
-          features: ['900 AI conversation minutes', '15-minute practice sessions', 'Advanced pronunciation feedback', 'Rephrasing suggestions', 'Conversation history', 'Everything in Basic'],
+          minutes: 5,
+          hintsPerCall: STARTER_HINTS_PER_CALL,
+          features: ['5 AI conversation minutes / day', `${STARTER_HINTS_PER_CALL} hints per call`, 'Level 1 Roadmap Practice', 'Voice captions'],
         },
         {
           id: 'premium',
-          name: 'Premium',
-          priceLkr: 7200,
+          name: cfg.name,
+          priceLkr: cfg.priceLkr,
           period: '/ month',
-          minutes: 1200,
-          features: ['1,200 AI conversation minutes', '30-minute practice sessions', 'Detailed speaking analytics', 'Personalized learning insights', 'Priority AI responses', 'Everything in Pro'],
+          minutes: null,
+          unlimitedMinutes: true,
+          hintsPerMonth: cfg.hintsPerPeriod,
+          introOffer: cfg.introMonths > 0
+            ? { priceLkr: cfg.introPriceLkr, months: cfg.introMonths, planId: 'premium-intro' }
+            : null,
+          highlighted: true,
+          features: [
+            'Unlimited AI conversation',
+            `${cfg.hintsPerPeriod} hints every month`,
+            'Up to 30-minute practice sessions',
+            'All roadmap levels',
+            'Pronunciation and grammar feedback',
+            'Full conversation history',
+          ],
         },
       ],
-      addOnPacks: [
-        { id: '30-min', minutes: 30, priceLkr: 300, label: '+30 Min Quick Boost' },
-        { id: '120-min', minutes: 120, priceLkr: 900, label: '+120 Min Keep Going', popular: true },
-        { id: '300-min', minutes: 300, priceLkr: 2000, label: '+300 Min Max Practice' },
-      ],
+      hintPacks: packs.map((p) => ({ id: p.id, name: p.name, hints: p.hints, priceLkr: p.priceLkr })),
+      // Extra minutes are no longer sold (Premium is unlimited).
+      addOnPacks: [],
     };
   }
 

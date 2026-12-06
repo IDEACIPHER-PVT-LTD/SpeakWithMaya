@@ -16,7 +16,7 @@ import {
 } from '@nestjs/common';
 import { SessionsService } from './sessions.service.js';
 import { AuthGuard, AdminGuard, GetUser } from '../auth/index.js';
-import { CreateSessionTokenDto, FinishSessionDto, QueryUsageDto, TranslateDto, GenerateHintDto, AnalyzeSessionDto, SessionTtsDto, SessionReviewDto } from './dto/session.dto.js';
+import { CreateSessionTokenDto, FinishSessionDto, QueryUsageDto, TranslateDto, GenerateHintDto, UseHintDto, AnalyzeSessionDto, SessionTtsDto, SessionReviewDto } from './dto/session.dto.js';
 
 @Controller('v1')
 export class SessionsController {
@@ -28,6 +28,14 @@ export class SessionsController {
     @Body() dto: TranslateDto,
   ) {
     return this.sessionsService.translateText(dto);
+  }
+
+  /** Spends one hint when the learner opens it (Premium monthly hints, bought hints, Starter 2 per call). */
+  @Post('hints/use')
+  @UseGuards(AuthGuard)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async useHint(@Body() dto: UseHintDto, @GetUser('id') userId: string) {
+    return this.sessionsService.useHint(userId, dto.sessionId, dto.turnKey);
   }
 
   @Post('sessions/hint')

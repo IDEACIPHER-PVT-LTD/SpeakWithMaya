@@ -1,4 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNumber, IsArray, ValidateNested, Matches, IsIn } from 'class-validator';
+import { IsString, IsBoolean, IsOptional, IsNumber, IsArray, ValidateNested, Matches, IsIn, MaxLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateSessionTokenDto {
@@ -359,6 +359,17 @@ export class TranslateDto {
   @IsOptional()
   @IsString()
   sourceLang?: string;
+}
+
+export class UseHintDto {
+  @IsString()
+  @MaxLength(64)
+  sessionId!: string;
+
+  /** Identifies the hint (e.g. the AI question or turn index), so opening it again is free. */
+  @IsString()
+  @MaxLength(300)
+  turnKey!: string;
 }
 
 export class GenerateHintDto {
