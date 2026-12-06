@@ -16,6 +16,8 @@ export interface UserStats {
   totalMinutes: number;
   resetsInText: string;
   isTimeExpired: boolean;
+  /** Paying Premium learner (any paid tier, not a trial, not past due): minutes are unlimited. */
+  isUnlimited: boolean;
   isPro: boolean;
   isTrialing: boolean;
   planTier: 'starter' | 'basic' | 'pro' | 'premium';
@@ -318,7 +320,11 @@ export function useUserStats(): UserStats {
     : Math.max(0, minutesBalance - monthlyMinutesAllowance);
   const totalMinutes = monthlyMinutesAllowance + effectiveAddOn;
   const usedMinutes = Math.max(0, totalMinutes - minutesBalance);
-  const isTimeExpired = minutesBalance <= 0;
+  const planStatusLower = String(user?.planStatus || 'active').toLowerCase();
+  // Same rule as the backend hasUnlimitedMinutes(): paid tier, active or cancelled-in-period.
+  const isUnlimited = !isStarter && (planStatusLower === 'active' || planStatusLower === 'canceled') &&
+    !(user?.planTier === 'pro' && Boolean(user?.activePromoCode));
+  const isTimeExpired = !isUnlimited && minutesBalance <= 0;
   const resetsInText = calculateResetsIn(user?.minutesResetAt, isStarter);
 
   const displayName = user?.displayName || store.name || 'Learner';
@@ -512,6 +518,7 @@ export function useUserStats(): UserStats {
       totalMinutes,
       resetsInText,
       isTimeExpired,
+      isUnlimited,
       isPro,
       isTrialing: user?.planStatus === 'trialing' || (user?.planTier === 'pro' && Boolean(user?.activePromoCode)),
       planTier,

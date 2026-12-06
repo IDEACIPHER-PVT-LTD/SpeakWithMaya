@@ -29,6 +29,7 @@ import type { XpGainSignal } from '@/components/ui/xp-star-dock';
 import { UserLevelBadge } from '@/components/ui/user-level-badge';
 import { CommonPopup } from '@/components/ui/common-popup';
 import { useTourTarget } from '@/components/tour/tour-provider';
+import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 
 export interface MobileTopBarProps {
   /**
@@ -388,7 +389,7 @@ export function MobileTopBar({
           }}
           onFooterButtonPress={() => {
             setInternalPopupOpen(false);
-            router.push('/upgrade');
+            openPremiumSheet();
           }}
         />
       )}

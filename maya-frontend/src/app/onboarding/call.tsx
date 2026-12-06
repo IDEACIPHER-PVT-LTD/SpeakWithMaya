@@ -48,6 +48,8 @@ import { CallSessionStore } from '@/services/store/call-session-store';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { authService } from '@/services/auth/auth-service';
 import { useUserStats } from '@/hooks/useUserStats';
+import { openPremiumSheet, openHintPacksSheet, PremiumStore } from '@/services/store/premium-store';
+import { billingApi } from '@/services/payment/billing-api';
 
 function CallScreenInner() {
   const params = useLocalSearchParams<{
@@ -421,20 +423,23 @@ function CallScreenInner() {
       return;
     }
 
-    // Hint Limits:
-    // - Intro Call: Unlimited hints
-    // - Paid Plans: Unlimited hints
-    // - Starter Plan (regular calls): 2 hint reveals per session
-    const MAX_STARTER_HINTS = 2;
-
-    if (isStarter && !isIntro && !hasRevealedHintThisTurnRef.current && hintsUsedCountRef.current >= MAX_STARTER_HINTS) {
-      console.log(`[call.tsx] 💡 Starter plan hint limit reached (${hintsUsedCountRef.current}/${MAX_STARTER_HINTS}) -> showing upgrade popup`);
-      setShowHintLimitPopup(true);
-      return;
-    }
-
     const activeQuestion = (liveCall.subtitles || '').trim() || effectiveTopic || 'What would you like to say?';
     const activeNorm = activeQuestion.toLowerCase().trim().replace(/[?!.,]/g, '');
+
+    // Hint limits are decided by the server (POST /v1/hints/use):
+    // - Intro call and Pro Pass trials: free
+    // - Premium: monthly hints, then bought hints
+    // - Starter: 2 free per call, then bought hints
+    // Re-opening this turn's hint is free, so only the first reveal of a turn asks.
+    if (!isIntro && !hasRevealedHintThisTurnRef.current && liveCall.sessionId) {
+      const spend = await billingApi.useHint(liveCall.sessionId, activeNorm || `turn-${hintsUsedCountRef.current}`);
+      if (!spend.allowed) {
+        console.log(`[call.tsx] 💡 No hints left (${spend.reason}) -> showing ${isStarter ? 'Premium' : 'hint packs'}`);
+        setShowHintLimitPopup(true);
+        return;
+      }
+      void PremiumStore.refresh();
+    }
 
     // If hint is already pre-fetched in background AND matches the current question, show it immediately (0ms delay)
     if (hintData && hintPromptRef.current === activeNorm) {
@@ -1485,15 +1490,19 @@ function CallScreenInner() {
         visible={showHintLimitPopup}
         onClose={() => setShowHintLimitPopup(false)}
         preset="hint-limit"
-        primaryButtonText="View Upgrade Plans"
+        {...(isStarter
+          ? {}
+          : {
+              title: "You've used all your hints",
+              subtitle: 'Your monthly hints are used up. Buy a hint pack to keep getting help. Bought hints never expire.',
+              footerText: 'Your monthly hints refill on your next billing date.',
+            })}
+        primaryButtonText={isStarter ? 'See Premium' : 'Get more hints'}
         onPrimaryPress={() => {
           setShowHintLimitPopup(false);
-          if (Platform.OS === 'web' && typeof window !== 'undefined') {
-            // Open pricing page in a new tab so the student's active live audio call remains ongoing!
-            window.open('/upgrade', '_blank');
-          } else {
-            router.push('/upgrade');
-          }
+          // Opens over the call (a popup, not a new page), so the live call keeps running.
+          if (isStarter) openPremiumSheet('call', 'hint_limit');
+          else openHintPacksSheet('call', 'hint_limit');
         }}
       />
 

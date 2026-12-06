@@ -39,6 +39,7 @@ import Svg, {
   Circle,
 } from 'react-native-svg';
 import { fontStyle } from '@/theme/fonts';
+import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 
 export type PopupPreset =
   | 'unlock-premium'
@@ -285,13 +286,13 @@ export function CommonPopup({
       finalHighlight = 'complete!';
     }
     if (!finalSubtitle) {
-      finalSubtitle = 'You can continue using your remaining monthly AI minutes';
+      finalSubtitle = 'Great work today. Come back tomorrow to keep your streak going.';
     }
     if (!finalBtnText) finalBtnText = 'Keep Talking';
     if (finalBtnIcon === undefined) finalBtnIcon = 'play';
     if (finalShowArrow === undefined) finalShowArrow = true;
     if (finalFooterBtn === undefined) {
-      finalFooterBtn = 'Upgrade for More Minutes →';
+      finalFooterBtn = 'Get Premium for unlimited practice →';
     }
     if (finalShowClose === undefined) finalShowClose = true;
   } else if (resolvedPreset === 'level-up') {
@@ -321,17 +322,17 @@ export function CommonPopup({
     if (finalShowClose === undefined) finalShowClose = true;
   } else if (resolvedPreset === 'hint-limit') {
     if (!finalTitle) {
-      finalTitle = 'Upgrade Your Plan to Unlock More Hints';
+      finalTitle = 'Get Premium to Unlock More Hints';
       finalHighlight = 'Unlock More Hints';
     }
     if (!finalSubtitle) {
-      finalSubtitle = "You've reached your 2 free hints for this session on the Starter Plan. Upgrade to unlock unlimited speaking hints!";
+      finalSubtitle = "You've used your 2 free hints for this call. Premium gives you a fresh set of hints every month, plus unlimited practice.";
     }
-    if (!finalBtnText) finalBtnText = 'Upgrade Your Plan';
+    if (!finalBtnText) finalBtnText = 'See Premium';
     if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
     if (finalShowArrow === undefined) finalShowArrow = true;
     if (finalFooterText === undefined) {
-      finalFooterText = 'Get unlimited hints, full conversation memory, and extended practice with Pro.';
+      finalFooterText = 'Or buy a hint pack. Bought hints never expire.';
     }
     if (finalShowClose === undefined) finalShowClose = true;
   } else if (resolvedPreset === 'reactivate-plan') {
@@ -754,7 +755,7 @@ export function CommonPopup({
                   if (onFooterButtonPress) {
                     onFooterButtonPress();
                   } else {
-                    router.push('/upgrade');
+                    openPremiumSheet();
                   }
                 }}
               >

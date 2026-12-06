@@ -41,7 +41,15 @@ export function getBackendBaseUrl(): string {
     return 'https://api.speakwithmaya.com';
   }
 
-  // Native (Android / iOS): always use production backend
+  // Native dev builds only: test against a backend on your PC over Wi-Fi, e.g.
+  // EXPO_PUBLIC_DEV_BACKEND_URL=http://192.168.1.69:3000 (debug builds allow plain http/ws).
+  // Ignored in release builds (__DEV__ is false), so production apps can never point elsewhere.
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    const devUrl = process.env.EXPO_PUBLIC_DEV_BACKEND_URL?.trim();
+    if (devUrl && /^https?:\/\//.test(devUrl)) return devUrl.replace(/\/$/, '');
+  }
+
+  // Native (Android / iOS): production backend
   return 'https://api.speakwithmaya.com';
 }
 

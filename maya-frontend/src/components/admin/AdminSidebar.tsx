@@ -37,6 +37,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     group: 'BILLING & PAYMENTS',
     items: [
       { id: 'subscriptions', label: 'Subscriptions & MRR', icon: 'credit-card', route: '/admin/subscriptions' },
+      { id: 'plans-hints', label: 'Plans & Hints', icon: 'award', route: '/admin/plans' },
     ],
   },
   {

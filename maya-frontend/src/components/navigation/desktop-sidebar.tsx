@@ -12,6 +12,7 @@ import {
   CrownNavIcon,
   CrownSolidIcon,
 } from '@/components/icons/nav-icons';
+import { usePremiumState, openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 
 export type DashboardTab = 'home' | 'roadmap' | 'history' | 'account' | 'upgrade';
 
@@ -114,8 +115,14 @@ export function DesktopSidebar({
 
   const resolvedTier = (planTier || (isPro ? 'pro' : 'starter')).toLowerCase();
   const isPaid = resolvedTier !== 'starter';
-  const isPremium = resolvedTier === 'premium';
-  const isProTier = resolvedTier === 'pro';
+  // Every paid tier is Premium now (unlimited minutes). Trials keep the minutes bar.
+  const isPremium = isPaid && !isTrialing;
+  const isProTier = false;
+  const premiumState = usePremiumState();
+  const hintsLeft = premiumState.myPlan?.hints.total;
+  const showUnlimited = isPremium && !isInactive;
+  const openUpgrade = () => (onUpgrade ? onUpgrade() : openPremiumSheet('sidebar'));
+  const openExtra = () => (onGetExtraTime ? onGetExtraTime() : openHintPacksSheet('sidebar'));
 
   const currentUsed = usedMinutes ?? (isPaid ? 320 : 0);
   const currentTotal = totalMinutes ?? (resolvedTier === 'premium' ? 1200 : resolvedTier === 'pro' ? 600 : resolvedTier === 'basic' ? 450 : 5);
@@ -225,7 +232,7 @@ export function DesktopSidebar({
               <View style={[styles.sidebarDivider, isCompact && styles.sidebarDividerCompact]} />
 
               <SidebarNavItem
-                label={isTrialing ? 'Upgrade to Pro' : isProTier ? 'Upgrade to Premium' : 'Upgrade to Pro'}
+                label="Get Premium"
                 icon={(active, hovered) => (
                   <CrownNavIcon
                     color={active ? '#2B5BFF' : isTrialing ? '#7C3AED' : isProTier ? '#7C3AED' : hovered ? '#F59E0B' : '#D97706'}
@@ -236,10 +243,7 @@ export function DesktopSidebar({
                 isActive={activeTab === 'upgrade'}
                 isCompact={isCompact}
                 isUpgrade
-                onPress={() => {
-                  if (onUpgrade) onUpgrade();
-                  else onSelectTab('upgrade');
-                }}
+                onPress={openUpgrade}
                 badge={
                   <View style={styles.discountBadge}>
                     <Text style={styles.discountBadgeText}>20% off</Text>
@@ -251,7 +255,30 @@ export function DesktopSidebar({
         </View>
       </View>
 
-      {/* Talk Time Card at bottom */}
+      {/* Premium: unlimited talk time + hints left */}
+      {showUnlimited ? (
+        <View ref={talkTimeTourRef} collapsable={false} style={[styles.talkTimeCard, isCompact && styles.talkTimeCardCompact]}>
+          <View style={styles.talkTimeHeader}>
+            <Text style={[styles.talkTimeTitle, isCompact && styles.talkTimeTitleCompact]}>Your Talk Time</Text>
+            <Text style={[styles.talkTimeReset, isCompact && styles.talkTimeResetCompact]}>Premium</Text>
+          </View>
+          <Text style={[styles.talkTimeMinutes, isCompact && styles.talkTimeMinutesCompact]}>
+            Unlimited
+          </Text>
+          <Text style={[styles.talkTimeTotal, { marginBottom: 10 }]}>
+            {typeof hintsLeft === 'number' ? `${hintsLeft} hints left` : 'Practise as much as you want'}
+          </Text>
+          <Pressable
+            style={[styles.extraTimeButton, { borderColor: '#C7D4FF' }, isCompact && styles.extraTimeButtonCompact]}
+            onPress={openExtra}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.extraTimeButtonText, { color: '#2B5BFF' }, isCompact && styles.extraTimeButtonTextCompact]}>
+              Get more hints →
+            </Text>
+          </Pressable>
+        </View>
+      ) : (
       <View ref={talkTimeTourRef} collapsable={false} style={[
         styles.talkTimeCard,
         isInactive && styles.talkTimeCardInactive,
@@ -301,7 +328,7 @@ export function DesktopSidebar({
             isInactive && styles.extraTimeButtonInactive,
             isCompact && styles.extraTimeButtonCompact,
           ]}
-          onPress={isInactive ? (onReactivate || onUpgrade) : (isPro ? onGetExtraTime : onUpgrade)}
+          onPress={isInactive ? (onReactivate || openUpgrade) : openUpgrade}
           accessibilityRole="button"
         >
           {isInactive ? (
@@ -315,17 +342,6 @@ export function DesktopSidebar({
                 Reactivate Maya →
               </Text>
             </>
-          ) : isPro ? (
-            <>
-              <HistoryNavIcon color={buttonTextColor} size={isCompact ? 15 : 17} />
-              <Text style={[
-                styles.extraTimeButtonText,
-                { color: buttonTextColor },
-                isCompact && styles.extraTimeButtonTextCompact,
-              ]}>
-                Get Extra Talk Time →
-              </Text>
-            </>
           ) : (
             <>
               <CrownSolidIcon color={buttonTextColor} size={isCompact ? 16 : 18} />
@@ -334,7 +350,7 @@ export function DesktopSidebar({
                 { color: buttonTextColor },
                 isCompact && styles.extraTimeButtonTextCompact,
               ]}>
-                Upgrade to premium →
+                Get unlimited with Premium →
               </Text>
             </>
           )}
@@ -346,17 +362,16 @@ export function DesktopSidebar({
             <Ionicons name="alert-circle" size={isCompact ? 16 : 18} color="#EF4444" style={styles.alertIcon} />
             <View style={styles.alertTextCol}>
               <Text style={[styles.alertTitle, isCompact && styles.alertTitleCompact]}>
-                {isPaid ? "You've exceeded your monthly talk time." : "You've exceeded your daily talk time."}
+                {isTrialing ? "You've used your trial minutes." : "You've used today's free minutes."}
               </Text>
               <Text style={[styles.alertSubtitle, isCompact && styles.alertSubtitleCompact]}>
-                {isPaid
-                  ? "Get extra minutes or upgrade your plan to continue."
-                  : "Upgrade your plan or get extra minutes to continue."}
+                Get Premium for unlimited practice.
               </Text>
             </View>
           </View>
         )}
       </View>
+      )}
     </View>
   );
 }

@@ -26,7 +26,8 @@ class PaymentApiService {
    * Request server-signed checkout parameters for a subscription plan or top-up.
    */
   async getCheckoutParams(
-    planTier: 'basic' | 'pro' | 'premium' | '3-months-pro' | '30-min' | '120-min' | '300-min',
+    /** 'premium', 'premium-intro', a hint pack id (e.g. 'hints-20') or 'card-update'. */
+    planTier: string,
     billingCycle: 'monthly' | '3-months' | 'yearly' = 'monthly',
     returnUrl?: string,
     cancelUrl?: string
@@ -90,8 +91,9 @@ class PaymentApiService {
    * Auto-deducts without requiring card entry or gateway popups.
    */
   async chargeSavedCard(payload: {
-    packageId?: '30-min' | '120-min' | '300-min';
-    planTier?: 'basic' | 'pro' | 'premium' | '3-months-pro';
+    /** A hint pack id. */
+    packageId?: string;
+    planTier?: 'premium' | 'premium-intro';
   }): Promise<{
     success: boolean;
     verified?: boolean;
@@ -109,6 +111,8 @@ class PaymentApiService {
     message: string;
     orderId?: string;
     newBalance?: number;
+    hintsAdded?: number;
+    addonHintsBalance?: number | null;
     planTier?: string;
     scheduledPlanTier?: string;
     cardMasked?: string;

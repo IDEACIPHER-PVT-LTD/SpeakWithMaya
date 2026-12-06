@@ -41,6 +41,8 @@ import {
   trackPaymentFailed,
   trackPaymentCancelled,
 } from '@/utils/analytics';
+import { usePremiumState } from '@/services/store/premium-store';
+import { DEFAULT_PREMIUM, formatLkr, type PremiumPlanInfo } from '@/services/payment/billing-api';
 
 const CLOCK_IMAGE = require('@/assets/images/offer-expired-clock.png');
 
@@ -71,45 +73,32 @@ interface PlanItem {
   isFeatured?: boolean;
 }
 
-const ALL_PLANS: PlanItem[] = [
-  {
-    id: '3-months-pro',
-    name: '3 Months Pro',
-    minutes: '1,800 AI conversation minutes',
-    minutesSubtext: 'every 3 months',
-    pricePerMonth: 'LKR 2,880',
-    billedInfo: 'Billed as LKR 8,640 every 3 months',
-    saveBadge: 'Save 20%',
+/**
+ * The one paid plan. With the first-time offer the learner pays the intro price for the first
+ * months, then the full price. Prices come from the server (admin-editable), see usePremiumPlanItem.
+ */
+function buildPremiumPlan(premium: PremiumPlanInfo, intro: boolean): PlanItem & { strikePrice?: string; hintsLine: string } {
+  const savePct = Math.round((1 - premium.introPriceLkr / premium.priceLkr) * 100);
+  return {
+    id: intro ? 'premium-intro' : 'premium',
+    name: 'Unlimited Plan',
+    minutes: 'Unlimited AI Conversation',
+    minutesSubtext: 'Practice as much as you want',
+    hintsLine: `${premium.hintsPerMonth} hints every month`,
+    pricePerMonth: formatLkr(intro ? premium.introPriceLkr : premium.priceLkr),
+    strikePrice: intro ? `${formatLkr(premium.priceLkr)} / month` : undefined,
+    billedInfo: intro
+      ? `Billed ${formatLkr(premium.introPriceLkr)} every month for ${premium.introMonths} months, then ${formatLkr(premium.priceLkr)}`
+      : `Billed ${formatLkr(premium.priceLkr)} every month`,
+    saveBadge: intro && savePct > 0 ? `Save ${savePct}%` : undefined,
     isFeatured: true,
-  },
-  {
-    id: 'basic',
-    name: 'Basic',
-    minutes: '600 AI conversation minutes',
-    minutesSubtext: 'per month',
-    pricePerMonth: 'LKR 3,600',
-    billedInfo: 'Billed as LKR 3,600 monthly',
-  },
-  {
-    id: 'pro',
-    name: 'Pro',
-    minutes: '900 AI conversation minutes',
-    minutesSubtext: 'per month',
-    pricePerMonth: 'LKR 5,400',
-    billedInfo: 'Billed as LKR 5,400 monthly',
-  },
-  {
-    id: 'premium',
-    name: 'Premium',
-    minutes: '1,200 AI conversation minutes',
-    minutesSubtext: 'per month',
-    pricePerMonth: 'LKR 7,200',
-    billedInfo: 'Billed as LKR 7,200 monthly',
-  },
-];
+  };
+}
 
 const PRO_FEATURES = [
-  // '600 AI conversation minutes',
+  'Unlimited AI conversation, every day',
+  'Up to 30-minute practice sessions',
+  'All roadmap levels unlocked',
   'Detailed speaking analytics',
   'Advanced pronunciation feedback',
   'Personalized learning insights',
@@ -128,7 +117,7 @@ interface TestimonialItem {
 const TESTIMONIALS: TestimonialItem[] = [
   {
     id: 'sanduni',
-    quote: '"SpeakwithMaya has really helped me improve my confidence. The extra practice time in Pro is worth it!"',
+    quote: '"SpeakwithMaya has really helped me improve my confidence. Unlimited practice with Premium is worth it!"',
     author: '- Sanduni, Sri Lanka',
   },
   {
@@ -174,21 +163,21 @@ const FAQS: FAQItem[] = [
   },
   {
     id: 'plan-differences',
-    question: 'What is the difference between Basic, Pro, and Premium?',
+    question: 'What is the difference between Starter and Premium?',
     answer:
-      'Basic is ideal for getting started. Pro offers more practice time and additional speaking feedback. Premium provides the most practice time and advanced learning features.',
+      'Starter is free with a few minutes of practice each day. Premium gives you unlimited AI conversation, monthly hints, the full roadmap and detailed feedback.',
   },
   {
     id: 'practice-minutes',
     question: 'How many minutes can I practice?',
     answer:
-      'Your available AI conversation minutes depend on your selected plan. Check the pricing table to see the included minutes and session durations for each plan.',
+      'With Premium there is no minute limit: practise as much as you like, in sessions of up to 30 minutes. Starter includes a few free minutes every day.',
   },
   {
     id: 'daily-limit-handling',
     question: 'What happens when I use all my daily practice time?',
     answer:
-      "Once you use your included daily practice time, you may be able to continue practicing using your remaining monthly AI minutes, depending on your plan's limits.",
+      'On Starter, your free minutes refill every day. On Premium there is no daily limit, so you can keep practising.',
   },
   {
     id: 'correct-mistakes',
@@ -271,7 +260,7 @@ export default function PersonalizedPlanScreen() {
           await authService.fetchUserProfile();
           router.replace({
             pathname: '/onboarding/complete' as any,
-            params: { plan: '3-months-pro' },
+            params: { plan: 'premium' },
           });
         } else if (verifyRes.status === 'PAYMENT_FAILED') {
           trackPaymentFailed(
@@ -322,7 +311,14 @@ export default function PersonalizedPlanScreen() {
 
   // Plans expansion state
   const [showAllPlans, setShowAllPlans] = useState<boolean>(false);
-  const [selectedPlanId, setSelectedPlanId] = useState<string>('3-months-pro');
+  const premiumState = usePremiumState();
+  const premiumInfo = premiumState.myPlan?.premium ?? DEFAULT_PREMIUM;
+  // The first-time offer is the default here; the server still decides if it applies.
+  const introOffer = premiumState.myPlan ? premiumState.myPlan.introOfferAvailable : true;
+  const ALL_PLANS = useMemo(() => [buildPremiumPlan(premiumInfo, introOffer)], [premiumInfo, introOffer]);
+  // One plan only: the id follows whether the intro offer applies ('premium-intro' or 'premium').
+  const selectedPlanId = ALL_PLANS[0].id;
+  const setSelectedPlanId = (_id: string) => {};
   const chevronBounceAnim = useRef(new Animated.Value(0)).current;
 
   // Subtle vertical nudge animation on "See more Plans" chevron when collapsed
@@ -529,13 +525,10 @@ export default function PersonalizedPlanScreen() {
       const sub = await paymentApi.getMySubscription();
       if (sub?.can_auto_charge && sub?.customer_token) {
         const cardDisplay = sub.card_masked ? `card ending in ${sub.card_masked.slice(-4)}` : 'your saved card';
-        const chargeText =
-          selectedPlanId === '3-months-pro'
-            ? 'LKR 8,640 (every 3 months)'
-            : `${selectedPlan?.pricePerMonth || 'LKR 5,400'}/month`;
+        const chargeText = `${selectedPlan?.pricePerMonth || formatLkr(premiumInfo.priceLkr)}/month`;
         const confirmed = await mayaAlert.confirm({
           title: '1-Click Activation',
-          message: `Deduct ${chargeText} from ${cardDisplay} and activate ${selectedPlan?.name} immediately?`,
+          message: `Charge ${chargeText} to ${cardDisplay} and activate Premium now?`,
           confirmText: 'Confirm & Activate',
           cancelText: 'Cancel',
           type: 'info',
@@ -680,7 +673,7 @@ export default function PersonalizedPlanScreen() {
 
   const selectedPlan = useMemo(() => {
     return ALL_PLANS.find((p) => p.id === selectedPlanId) || ALL_PLANS[0];
-  }, [selectedPlanId]);
+  }, [selectedPlanId, ALL_PLANS]);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -812,10 +805,24 @@ export default function PersonalizedPlanScreen() {
                       <Text style={styles.minutesSub}>{selectedPlan.minutesSubtext}</Text>
                     </View>
                   </View>
+                  <View style={styles.minutesRow}>
+                    <View style={styles.clockIconCircle}>
+                      <Ionicons name="bulb-outline" size={12} color="#0D4EFD" />
+                    </View>
+                    <View>
+                      <Text style={styles.minutesTitle}>{(selectedPlan as any).hintsLine}</Text>
+                      <Text style={styles.minutesSub}>Get unstuck anytime</Text>
+                    </View>
+                  </View>
                   <Text style={styles.billedInfo}>{selectedPlan.billedInfo}</Text>
                 </View>
 
                 <View style={styles.planCardRight}>
+                  {(selectedPlan as any).strikePrice ? (
+                    <Text style={[styles.pricePeriod, { textDecorationLine: 'line-through' }]}>
+                      {(selectedPlan as any).strikePrice}
+                    </Text>
+                  ) : null}
                   <Text style={[styles.priceNumber, styles.priceNumberSelected]}>
                     {selectedPlan.pricePerMonth}
                   </Text>
@@ -824,7 +831,8 @@ export default function PersonalizedPlanScreen() {
               </Pressable>
             )}
 
-            {/* Toggle See More Plans / Collapse */}
+            {/* Toggle See More Plans / Collapse (only one plan now: hidden) */}
+            {ALL_PLANS.length > 1 && (
             <Pressable
               onPress={() => {
                 try {
@@ -869,16 +877,13 @@ export default function PersonalizedPlanScreen() {
                 />
               </Animated.View>
             </Pressable>
+            )}
           </View>
 
           {/* Primary Action Button */}
           <View style={styles.primaryButtonWrapper}>
             <MayaPrimaryButton
-              label={
-                selectedPlanId === '3-months-pro' || selectedPlanId === 'pro'
-                  ? 'Upgrade to Pro'
-                  : `Upgrade to ${selectedPlan.name}`
-              }
+              label="Get Premium"
               onPress={handleUpgrade}
               loading={isUpgrading}
               showArrow={!isUpgrading}
@@ -931,9 +936,9 @@ export default function PersonalizedPlanScreen() {
             ))}
           </View>
 
-          {/* Everything in Pro Section */}
+          {/* Everything in Premium Section */}
           <View style={styles.proFeaturesCard}>
-            <Text style={styles.proFeaturesTitle}>Everything in Pro</Text>
+            <Text style={styles.proFeaturesTitle}>Everything in Premium</Text>
             <View style={styles.featureList}>
               {PRO_FEATURES.map((feature, idx) => (
                 <View key={idx} style={styles.featureItemRow}>

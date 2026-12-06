@@ -25,6 +25,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useOnboardingStore } from '@/services/store/onboarding-store';
 import { useUserStats, updateGlobalStats } from '@/hooks/useUserStats';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
+import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 
 type LeaderboardPeriod = 'weekly' | 'monthly' | 'all_time';
 
@@ -312,9 +313,9 @@ export default function LeaderboardScreen() {
             usedMinutes={stats.usedMinutes}
             totalMinutes={stats.totalMinutes}
             resetsInText={stats.resetsInText}
-            onUpgrade={() => router.push('/upgrade')}
+            onUpgrade={() => openPremiumSheet()}
             onReactivate={() => setActivePopup('reactivate-plan')}
-            onGetExtraTime={() => setActivePopup('get-extra-time')}
+            onGetExtraTime={() => openHintPacksSheet()}
           />
         )}
 
@@ -873,7 +874,7 @@ export default function LeaderboardScreen() {
             if (currentPop === 'reactivate-plan' && stats.isPastDue) {
               router.push('/(tabs)/account');
             } else {
-              router.push('/upgrade');
+              openPremiumSheet();
             }
           }}
           onFooterButtonPress={() => {
@@ -882,7 +883,7 @@ export default function LeaderboardScreen() {
             if (currentPop === 'reactivate-plan' && stats.isPastDue) {
               router.push('/(tabs)/account');
             } else {
-              router.push('/upgrade');
+              openPremiumSheet();
             }
           }}
         />

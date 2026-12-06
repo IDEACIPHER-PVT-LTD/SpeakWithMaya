@@ -364,10 +364,18 @@ export function resolvePlanAnalyticsDetails(input: {
     plan_name = 'Basic';
     billing_period = 'monthly';
     fallbackValue = 3600;
+  } else if (rawId === 'premium-intro') {
+    plan_name = 'Premium_Intro';
+    billing_period = 'monthly';
+    fallbackValue = 2880;
+  } else if (rawId.startsWith('hints-')) {
+    plan_name = `Hints_${rawId.slice(6)}`;
+    billing_period = 'one_time';
+    fallbackValue = 0;
   } else if (rawId === 'premium' || rawId.includes('premium') || rawName.toLowerCase() === 'premium') {
     plan_name = 'Premium';
     billing_period = 'monthly';
-    fallbackValue = 7200;
+    fallbackValue = 3600;
   } else if (rawId === 'pro' || rawId.includes('pro') || rawName.toLowerCase() === 'pro') {
     plan_name = 'Pro';
     billing_period = 'monthly';

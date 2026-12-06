@@ -72,9 +72,12 @@ export interface TopUpPackageStats {
 export interface AdminOrderRecord {
   id: string;
   user_id: string;
-  order_type: 'subscription_new' | 'subscription_renewal' | 'add_on_topup';
+  order_type: 'subscription_new' | 'subscription_renewal' | 'add_on_topup' | 'hint_topup';
   plan_tier?: string | null;
   add_on_package_id?: string | null;
+  /** Hint pack orders (order_type 'hint_topup') */
+  hint_package_id?: string | null;
+  hints_credited?: number | null;
   amount_lkr: number;
   minutes_credited?: number | null;
   payment_gateway: string;
@@ -154,6 +157,10 @@ export interface AdminSubscriptionsResponse {
     renewalsSucceeded?: number;
     renewalsFailed?: number;
     renewalsRevenueLkr?: number;
+    hintRevenueLkr?: number;
+    hintsSold?: number;
+    hintOrdersCount?: number;
+    hintPackages?: Record<string, { count: number; revenue: number; hints: number }>;
   };
   subscriptions: SubscriptionRecord[];
   telcoSubscriptions?: TelcoSubscriptionRecord[];

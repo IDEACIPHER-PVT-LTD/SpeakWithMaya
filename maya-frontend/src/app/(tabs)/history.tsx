@@ -61,6 +61,7 @@ import { fetchPracticeSessionList, fetchPracticeSessionDetail, isIntroSessionTop
 import type { SessionHistoryRecord } from '@/services/supabase';
 import { useUserStats } from '@/hooks/useUserStats';
 import { createUniversalSound, UniversalSound } from '@/services/audio/universal-sound';
+import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 
@@ -1560,9 +1561,9 @@ function HistoryScreen() {
             usedMinutes={stats.usedMinutes}
             totalMinutes={stats.totalMinutes}
             resetsInText={stats.resetsInText}
-            onUpgrade={() => router.push('/upgrade')}
+            onUpgrade={() => openPremiumSheet()}
             onReactivate={() => router.push('/(tabs)/account')}
-            onGetExtraTime={() => setActivePopup('get-extra-time')}
+            onGetExtraTime={() => openHintPacksSheet()}
           />
         )}
 
@@ -2434,12 +2435,12 @@ function HistoryScreen() {
             if (activePopup === 'level-up') {
               router.push('/(tabs)/roadmap');
             } else if (activePopup === 'get-extra-time' || activePopup === 'unlock-premium') {
-              router.push('/upgrade');
+              openPremiumSheet();
             }
             setActivePopup(null);
           }}
           onFooterButtonPress={() => {
-            router.push('/upgrade');
+            openPremiumSheet();
             setActivePopup(null);
           }}
         />

@@ -29,6 +29,7 @@ import Svg, { Path } from 'react-native-svg';
 import { useUserStats } from '@/hooks/useUserStats';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { CommonPopup } from '@/components/ui/common-popup';
+import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 
 function CorrectCardStarIcon({ size = 19, color = '#00BCA5' }: { size?: number; color?: string }) {
   return (
@@ -1045,7 +1046,7 @@ export default function SessionFeedbackScreen() {
           primaryButtonText="Upgrade Your Plan"
           onPrimaryPress={() => {
             setShowUpgradeModal(false);
-            router.push('/upgrade');
+            openPremiumSheet();
           }}
         />
 

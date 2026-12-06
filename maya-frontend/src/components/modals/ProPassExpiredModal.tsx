@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Modal,
   View,
@@ -12,10 +12,8 @@ import {
 import { Ionicons, Feather } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
-import { paymentApi } from '@/services/payment/payment-api';
-import { payHereGateway } from '@/services/payment/payhere-gateway';
-import { mayaAlert } from '@/components/ui/alert-modal';
-import { router } from 'expo-router';
+import { usePremiumState, openPremiumSheet } from '@/services/store/premium-store';
+import { DEFAULT_PREMIUM, formatLkr } from '@/services/payment/billing-api';
 
 export interface ProPassExpiredModalProps {
   visible: boolean;
@@ -29,30 +27,17 @@ export const ProPassExpiredModal: React.FC<ProPassExpiredModalProps> = ({
   onContinueStarter,
 }) => {
   const { isPhone } = useBreakpoint();
-  const [loading, setLoading] = useState(false);
+  const loading = false;
+  const { myPlan } = usePremiumState();
+  const premium = myPlan?.premium ?? DEFAULT_PREMIUM;
+  const intro = myPlan ? myPlan.introOfferAvailable : true;
 
   if (!visible) return null;
 
-  const handleCheckout = async () => {
-    try {
-      setLoading(true);
-      const params = await paymentApi.getCheckoutParams('3-months-pro', '3-months');
-      const result = await payHereGateway.startPayment(params);
-
-      if (result.status === 'completed') {
-        onClose();
-        await mayaAlert.success(
-          'Your 3-Month Pro Plan is now active! You have 360 monthly minutes.',
-          '👑 Welcome to Maya Pro!'
-        );
-      } else if (result.status === 'error') {
-        await mayaAlert.error(result.error || 'Payment was unsuccessful', 'Checkout Error');
-      }
-    } catch (err: any) {
-      await mayaAlert.error(err?.message || 'Could not initiate card payment', 'Payment Error');
-    } finally {
-      setLoading(false);
-    }
+  // Premium is bought through the shared Premium popup (it knows the price and the intro offer).
+  const handleCheckout = () => {
+    onClose();
+    openPremiumSheet('trial_ended');
   };
 
   const handleStarter = () => {
@@ -60,11 +45,6 @@ export const ProPassExpiredModal: React.FC<ProPassExpiredModalProps> = ({
     if (onContinueStarter) {
       onContinueStarter();
     }
-  };
-
-  const handleViewAllPlans = () => {
-    onClose();
-    router.push('/plan' as any);
   };
 
   return (
@@ -97,23 +77,23 @@ export const ProPassExpiredModal: React.FC<ProPassExpiredModalProps> = ({
           {/* Title & Headline */}
           <Text style={styles.title}>Your 3-Day Pro Pass Has Ended</Text>
           <Text style={styles.subtitle}>
-            We hope you enjoyed uninterrupted practice! Keep your momentum and stay fluent with our best-value plan.
+            We hope you enjoyed uninterrupted practice! Keep your momentum with unlimited practice on Premium.
           </Text>
 
           {/* 3-Month Special Deal Card */}
           <View style={styles.dealCard}>
             <View style={styles.dealBadge}>
-              <Text style={styles.dealBadgeText}>BEST VALUE · SAVE 20%</Text>
+              <Text style={styles.dealBadgeText}>{intro ? `FIRST ${premium.introMonths} MONTHS · SAVE ${Math.round((1 - premium.introPriceLkr / premium.priceLkr) * 100)}%` : 'UNLIMITED PRACTICE'}</Text>
             </View>
 
             <View style={styles.dealHeaderRow}>
               <View>
-                <Text style={styles.dealPlanName}>3-Month Pro Pass</Text>
-                <Text style={styles.dealPlanSub}>360 Total Practice Minutes</Text>
+                <Text style={styles.dealPlanName}>Premium</Text>
+                <Text style={styles.dealPlanSub}>Unlimited minutes · {premium.hintsPerMonth} hints / month</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={styles.dealPrice}>LKR 8,640</Text>
-                <Text style={styles.dealPerMonth}>~LKR 96 / day</Text>
+                <Text style={styles.dealPrice}>{formatLkr(intro ? premium.introPriceLkr : premium.priceLkr)}</Text>
+                <Text style={styles.dealPerMonth}>per month</Text>
               </View>
             </View>
 
@@ -147,7 +127,7 @@ export const ProPassExpiredModal: React.FC<ProPassExpiredModalProps> = ({
             {loading ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
-              <Text style={styles.primaryBtnText}>Keep Pro Access (Pay with Card) →</Text>
+              <Text style={styles.primaryBtnText}>Get Premium →</Text>
             )}
           </Pressable>
 
@@ -160,12 +140,6 @@ export const ProPassExpiredModal: React.FC<ProPassExpiredModalProps> = ({
               <Text style={styles.starterBtnText}>Continue with Free Starter (5 Mins / Day)</Text>
             </Pressable>
 
-            <Pressable
-              style={({ pressed }) => [styles.viewPlansBtn, pressed && { opacity: 0.6 }]}
-              onPress={handleViewAllPlans}
-            >
-              <Text style={styles.viewPlansBtnText}>View All Plans (/plan)</Text>
-            </Pressable>
           </View>
         </View>
       </View>

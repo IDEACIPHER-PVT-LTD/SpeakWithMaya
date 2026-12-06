@@ -84,6 +84,10 @@ export default function AdminSubscriptionsScreen() {
     topUpRevenueLkr: 0,
     topUpMinutesSold: 0,
     topUpOrdersCount: 0,
+    hintRevenueLkr: 0,
+    hintsSold: 0,
+    hintOrdersCount: 0,
+    hintPackages: {} as Record<string, { count: number; revenue: number; hints: number }>,
     topUpPackages: {
       '30-min': { count: 0, revenue: 0, minutes: 0 },
       '120-min': { count: 0, revenue: 0, minutes: 0 },
@@ -160,6 +164,10 @@ export default function AdminSubscriptionsScreen() {
           topUpRevenueLkr: res.stats.topUpRevenueLkr || 0,
           topUpMinutesSold: res.stats.topUpMinutesSold || 0,
           topUpOrdersCount: res.stats.topUpOrdersCount || 0,
+          hintRevenueLkr: res.stats.hintRevenueLkr || 0,
+          hintsSold: res.stats.hintsSold || 0,
+          hintOrdersCount: res.stats.hintOrdersCount || 0,
+          hintPackages: res.stats.hintPackages || {},
           topUpPackages: res.stats.topUpPackages || {
             '30-min': { count: 0, revenue: 0, minutes: 0 },
             '120-min': { count: 0, revenue: 0, minutes: 0 },
@@ -293,12 +301,12 @@ export default function AdminSubscriptionsScreen() {
   // Talk Time Top-Up Orders
   const topUpOrders = useMemo(() => {
     return orders.filter((o) => {
-      if (o.order_type !== 'add_on_topup') return false;
+      if (o.order_type !== 'add_on_topup' && o.order_type !== 'hint_topup') return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const name = o.profile?.display_name?.toLowerCase() || '';
         const phone = o.profile?.phone_number?.toLowerCase() || '';
-        const pkg = o.add_on_package_id?.toLowerCase() || '';
+        const pkg = (o.add_on_package_id || o.hint_package_id || '').toLowerCase();
         if (!name.includes(q) && !phone.includes(q) && !pkg.includes(q)) {
           return false;
         }
@@ -518,16 +526,19 @@ export default function AdminSubscriptionsScreen() {
               {/* TALK TIME TOP-UPS */}
               <View style={[styles.statCard]}>
                 <View style={styles.statCardHeader}>
-                  <Text style={styles.statLabel}>TALK TIME TOP-UP REVENUE</Text>
+                  <Text style={styles.statLabel}>HINT PACK REVENUE</Text>
                   <View style={[styles.statIconBadge, { backgroundColor: '#fffbeb' }]}>
                     <Feather name="clock" size={16} color="#d97706" />
                   </View>
                 </View>
                 {statsLoaded ? (
                   <>
-                    <Text style={styles.statValue}>LKR {stats.topUpRevenueLkr.toLocaleString()}</Text>
+                    <Text style={styles.statValue}>LKR {stats.hintRevenueLkr.toLocaleString()}</Text>
                     <Text style={styles.statSubtext}>
-                      +{stats.topUpMinutesSold} mins sold ({stats.topUpOrdersCount} orders)
+                      +{stats.hintsSold} hints sold ({stats.hintOrdersCount} orders)
+                      {stats.topUpOrdersCount > 0
+                        ? ` · old minute packs LKR ${stats.topUpRevenueLkr.toLocaleString()}`
+                        : ''}
                     </Text>
                   </>
                 ) : (
@@ -610,7 +621,7 @@ export default function AdminSubscriptionsScreen() {
                     activeTab === 'topups' && styles.tabSelectorItemTextActive,
                   ]}
                 >
-                  Extra Minutes Top-Ups ({tabCounts ? tabCounts.topups : topUpOrders.length})
+                  Hint Packs & Top-Ups ({tabCounts ? tabCounts.topups : topUpOrders.length})
                 </Text>
               </Pressable>
             </View>
@@ -741,95 +752,57 @@ export default function AdminSubscriptionsScreen() {
               </View>
             )}
 
-            {/* MINUTES BUYING THINGS: Top-Up Package Highlights (Rendered when in 'topups' tab) */}
+            {/* Hint pack sales (per pack), plus the retired minute packs if any were sold */}
             {activeTab === 'topups' && (
               <View style={styles.packageCardsGrid}>
-                {/* 30-min Pack */}
-                <View style={styles.packageCard}>
-                  <View style={styles.packageCardTop}>
-                    <View style={[styles.packageBadge, { backgroundColor: '#eff6ff' }]}>
-                      <Text style={[styles.packageBadgeText, { color: '#2563eb' }]}>+30 MIN PACK</Text>
+                {Object.keys(stats.hintPackages).length === 0 && stats.topUpOrdersCount === 0 ? (
+                  <View style={styles.packageCard}>
+                    <Text style={styles.packageTitle}>No hint packs sold yet</Text>
+                    <Text style={styles.packageMetricLabel}>Manage packs and prices in Plans &amp; Hints.</Text>
+                  </View>
+                ) : null}
+                {Object.entries(stats.hintPackages).map(([packId, p]) => (
+                  <View key={packId} style={styles.packageCard}>
+                    <View style={styles.packageCardTop}>
+                      <View style={[styles.packageBadge, { backgroundColor: '#eff6ff' }]}>
+                        <Text style={[styles.packageBadgeText, { color: '#2563eb' }]}>{packId.toUpperCase()}</Text>
+                      </View>
                     </View>
-                    <Text style={styles.packagePrice}>LKR 300</Text>
-                  </View>
-                  <Text style={styles.packageTitle}>Quick Practice Booster</Text>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Total Sold:</Text>
-                    <Text style={styles.packageMetricValue}>
-                      {stats.topUpPackages['30-min']?.count || 0} orders
-                    </Text>
-                  </View>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Minutes Delivered:</Text>
-                    <Text style={styles.packageMetricValue}>
-                      +{stats.topUpPackages['30-min']?.minutes || 0} mins
-                    </Text>
-                  </View>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Revenue Generated:</Text>
-                    <Text style={[styles.packageMetricValue, { color: '#0d9488' }]}>
-                      LKR {(stats.topUpPackages['30-min']?.revenue || 0).toLocaleString()}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* 120-min Pack */}
-                <View style={[styles.packageCard, { borderColor: '#93c5fd' }]}>
-                  <View style={styles.packageCardTop}>
-                    <View style={[styles.packageBadge, { backgroundColor: '#f0fdf4' }]}>
-                      <Text style={[styles.packageBadgeText, { color: '#16a34a' }]}>+120 MIN PACK</Text>
+                    <View style={styles.packageMetricsRow}>
+                      <Text style={styles.packageMetricLabel}>Total Sold:</Text>
+                      <Text style={styles.packageMetricValue}>{p.count} orders</Text>
                     </View>
-                    <Text style={styles.packagePrice}>LKR 900</Text>
-                  </View>
-                  <Text style={styles.packageTitle}>Weekly Talk Booster</Text>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Total Sold:</Text>
-                    <Text style={styles.packageMetricValue}>
-                      {stats.topUpPackages['120-min']?.count || 0} orders
-                    </Text>
-                  </View>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Minutes Delivered:</Text>
-                    <Text style={styles.packageMetricValue}>
-                      +{stats.topUpPackages['120-min']?.minutes || 0} mins
-                    </Text>
-                  </View>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Revenue Generated:</Text>
-                    <Text style={[styles.packageMetricValue, { color: '#0d9488' }]}>
-                      LKR {(stats.topUpPackages['120-min']?.revenue || 0).toLocaleString()}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* 300-min Pack */}
-                <View style={[styles.packageCard, { borderColor: '#d8b4fe' }]}>
-                  <View style={styles.packageCardTop}>
-                    <View style={[styles.packageBadge, { backgroundColor: '#fdf4ff' }]}>
-                      <Text style={[styles.packageBadgeText, { color: '#9333ea' }]}>+300 MIN PACK</Text>
+                    <View style={styles.packageMetricsRow}>
+                      <Text style={styles.packageMetricLabel}>Hints Delivered:</Text>
+                      <Text style={styles.packageMetricValue}>+{p.hints} hints</Text>
                     </View>
-                    <Text style={styles.packagePrice}>LKR 2,000</Text>
+                    <View style={styles.packageMetricsRow}>
+                      <Text style={styles.packageMetricLabel}>Revenue Generated:</Text>
+                      <Text style={[styles.packageMetricValue, { color: '#0d9488' }]}>LKR {p.revenue.toLocaleString()}</Text>
+                    </View>
                   </View>
-                  <Text style={styles.packageTitle}>Intensive Fluency Pack</Text>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Total Sold:</Text>
-                    <Text style={styles.packageMetricValue}>
-                      {stats.topUpPackages['300-min']?.count || 0} orders
-                    </Text>
+                ))}
+                {stats.topUpOrdersCount > 0 && (
+                  <View style={styles.packageCard}>
+                    <View style={styles.packageCardTop}>
+                      <View style={[styles.packageBadge, { backgroundColor: '#f1f5f9' }]}>
+                        <Text style={[styles.packageBadgeText, { color: '#64748b' }]}>OLD MINUTE PACKS</Text>
+                      </View>
+                    </View>
+                    <View style={styles.packageMetricsRow}>
+                      <Text style={styles.packageMetricLabel}>Total Sold:</Text>
+                      <Text style={styles.packageMetricValue}>{stats.topUpOrdersCount} orders</Text>
+                    </View>
+                    <View style={styles.packageMetricsRow}>
+                      <Text style={styles.packageMetricLabel}>Minutes Delivered:</Text>
+                      <Text style={styles.packageMetricValue}>+{stats.topUpMinutesSold} mins</Text>
+                    </View>
+                    <View style={styles.packageMetricsRow}>
+                      <Text style={styles.packageMetricLabel}>Revenue Generated:</Text>
+                      <Text style={[styles.packageMetricValue, { color: '#0d9488' }]}>LKR {stats.topUpRevenueLkr.toLocaleString()}</Text>
+                    </View>
                   </View>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Minutes Delivered:</Text>
-                    <Text style={styles.packageMetricValue}>
-                      +{stats.topUpPackages['300-min']?.minutes || 0} mins
-                    </Text>
-                  </View>
-                  <View style={styles.packageMetricsRow}>
-                    <Text style={styles.packageMetricLabel}>Revenue Generated:</Text>
-                    <Text style={[styles.packageMetricValue, { color: '#0d9488' }]}>
-                      LKR {(stats.topUpPackages['300-min']?.revenue || 0).toLocaleString()}
-                    </Text>
-                  </View>
-                </View>
+                )}
               </View>
             )}
 
@@ -1712,9 +1685,11 @@ export default function AdminSubscriptionsScreen() {
                   <>
                     {topUpOrders.map((ord, index) => {
                     const isSuccess = ord.status === 'completed';
-                    const pkgId = ord.add_on_package_id || 'Top-Up';
-                    const pkgBadgeColor =
-                      pkgId === '300-min'
+                    const isHintOrder = ord.order_type === 'hint_topup';
+                    const pkgId = (isHintOrder ? ord.hint_package_id : ord.add_on_package_id) || 'Top-Up';
+                    const pkgBadgeColor = isHintOrder
+                      ? { bg: '#fff7ed', text: '#ea580c' }
+                      : pkgId === '300-min'
                         ? { bg: '#fdf4ff', text: '#9333ea' }
                         : pkgId === '120-min'
                         ? { bg: '#f0fdf4', text: '#16a34a' }
@@ -1750,7 +1725,9 @@ export default function AdminSubscriptionsScreen() {
                         <View style={[styles.tableCell, { flex: 1.4 }]}>
                           <View style={[styles.tierBadge, { backgroundColor: pkgBadgeColor.bg }]}>
                             <Text style={[styles.tierBadgeText, { color: pkgBadgeColor.text }]}>
-                              +{ord.minutes_credited || (pkgId === '300-min' ? 300 : pkgId === '120-min' ? 120 : 30)} MIN PACK
+                              {isHintOrder
+                                ? `${pkgId.toUpperCase()}`
+                                : `+${ord.minutes_credited || (pkgId === '300-min' ? 300 : pkgId === '120-min' ? 120 : 30)} MIN PACK`}
                             </Text>
                           </View>
                         </View>
@@ -1758,9 +1735,11 @@ export default function AdminSubscriptionsScreen() {
                         {/* Minutes Credited */}
                         <View style={[styles.tableCell, styles.tableCellStack, { flex: 1.2 }]}>
                           <Text style={[styles.amountText, { color: '#0d9488' }]}>
-                            +{ord.minutes_credited || 30} mins
+                            {isHintOrder ? `+${ord.hints_credited || 0} hints` : `+${ord.minutes_credited || 30} mins`}
                           </Text>
-                          <Text style={styles.installmentsCountText}>Added to talk time</Text>
+                          <Text style={styles.installmentsCountText}>
+                            {isHintOrder ? 'Added to bought hints' : 'Added to talk time'}
+                          </Text>
                         </View>
 
                         {/* Price Paid */}
@@ -1846,7 +1825,7 @@ export default function AdminSubscriptionsScreen() {
                                 userId: ord.user_id,
                                 name: ord.profile?.display_name,
                                 phone: ord.profile?.phone_number,
-                                plan: `Top-up +${ord.minutes_credited}m`,
+                                plan: isHintOrder ? `Hints +${ord.hints_credited || 0}` : `Top-up +${ord.minutes_credited}m`,
                               })
                             }
                             hitSlop={4}
@@ -1918,7 +1897,7 @@ export default function AdminSubscriptionsScreen() {
                     <Feather name="check-circle" size={32} color="#16a34a" />
                     <Text style={[styles.emptyTitle, { marginTop: 10 }]}>No charges recorded yet</Text>
                     <Text style={styles.emptySubtitle}>
-                      Preapproval card authorization was established. Automated monthly charges and extra minutes top-ups will appear here.
+                      Preapproval card authorization was established. Automated monthly charges and hint pack purchases will appear here.
                     </Text>
                   </View>
                 ) : (
@@ -1931,6 +1910,8 @@ export default function AdminSubscriptionsScreen() {
                               name={
                                 pmt.order_type === 'add_on_topup'
                                   ? 'time'
+                                  : pmt.order_type === 'hint_topup'
+                                  ? 'bulb-outline'
                                   : pmt.order_type === 'telco_daily' || pmt.order_type === 'telco_unsubscribe'
                                   ? 'phone-portrait-outline'
                                   : pmt.order_type === 'plan_change'
@@ -1943,6 +1924,8 @@ export default function AdminSubscriptionsScreen() {
                             <Text style={styles.paymentId}>
                               {pmt.order_type === 'add_on_topup'
                                 ? `Top-Up (+${pmt.minutes_credited || 30} mins)`
+                                : pmt.order_type === 'hint_topup'
+                                ? `Hint Pack (+${pmt.hints_credited || 0} hints)`
                                 : pmt.order_type === 'telco_daily'
                                 ? `Daily Telco Airtime Charge (${pmt.order_id})`
                                 : pmt.order_type === 'plan_change'

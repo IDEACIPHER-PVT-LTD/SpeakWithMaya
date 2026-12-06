@@ -39,6 +39,8 @@ import {
   trackPaymentFailed,
   trackPaymentCancelled,
 } from '@/utils/analytics';
+import { openPremiumSheet, openHintPacksSheet, usePremiumState } from '@/services/store/premium-store';
+import { formatLkr } from '@/services/payment/billing-api';
 
 const PLAN_CROWN_IMAGE = require('@/assets/images/plan-crown.png');
 
@@ -354,7 +356,7 @@ function AccountScreen() {
         setIsReactivatingSub(false);
       }
     } else {
-      router.push('/upgrade');
+      openPremiumSheet();
     }
   };
 
@@ -482,7 +484,7 @@ function AccountScreen() {
 
       const confirmed = await mayaAlert.confirm({
         title: 'Cancel Subscription',
-        message: `Are you sure you want to cancel your recurring subscription?\n\n• Future automatic renewals on PayHere will be stopped.\n• You can continue practicing with your remaining minutes until ${nextDate}.\n• After ${nextDate}, your plan will expire.`,
+        message: `Are you sure you want to cancel your recurring subscription?\n\n• Future automatic renewals on PayHere will be stopped.\n• You keep Premium until ${nextDate}.\n• After ${nextDate}, your plan will expire.`,
         confirmText: 'Cancel Subscription',
         cancelText: 'Keep Plan',
         type: 'warning',
@@ -526,21 +528,10 @@ function AccountScreen() {
   const [isUpdatingCard, setIsUpdatingCard] = useState(false);
   const [isRetryingPayment, setIsRetryingPayment] = useState(false);
 
-  const handleRetryPastDuePayment = async (targetPlanTier?: 'basic') => {
-    if (targetPlanTier === 'basic') {
-      const confirmed = await mayaAlert.confirm({
-        title: 'Switch to Basic & Pay',
-        message: 'Switch to the Basic plan (LKR 3,600 / month) and charge your saved card now to restore access?',
-        confirmText: 'Switch & Pay',
-        cancelText: 'Cancel',
-        type: 'info',
-      });
-      if (!confirmed) return;
-    }
-
+  const handleRetryPastDuePayment = async () => {
     setIsRetryingPayment(true);
     try {
-      const res = await paymentApi.retryMySubscription(targetPlanTier);
+      const res = await paymentApi.retryMySubscription();
       await stats.refreshStats();
       await fetchSubscription();
       await mayaAlert.success(
@@ -695,7 +686,7 @@ function AccountScreen() {
 
   const handleChangePayment = async () => {
     if (!isPro) {
-      router.push('/upgrade');
+      openPremiumSheet();
       return;
     }
 
@@ -758,11 +749,10 @@ function AccountScreen() {
     gracePeriodEndDate: stats.gracePeriodEndDate,
     lastPaymentFailureReason: stats.lastPaymentFailureReason || subscription?.last_failure_reason || null,
     isRetryingPayment,
-    onUpgrade: () => router.push('/upgrade'),
-    onGetExtraTime: () => setActivePopup('get-extra-time'),
+    onUpgrade: () => openPremiumSheet(),
+    onGetExtraTime: () => openHintPacksSheet(),
     onChangePayment: handleChangePayment,
     onRetryPayment: () => handleRetryPastDuePayment(),
-    onSwitchToBasic: () => handleRetryPastDuePayment('basic'),
     onReactivate: () => setActivePopup('reactivate-plan'),
   };
 
@@ -781,9 +771,9 @@ function AccountScreen() {
             usedMinutes={usedMinutes}
             totalMinutes={totalMinutes}
             resetsInText={resetsInText}
-            onUpgrade={() => router.push('/upgrade')}
+            onUpgrade={() => openPremiumSheet()}
             onReactivate={() => setActivePopup('reactivate-plan')}
-            onGetExtraTime={() => setActivePopup('get-extra-time')}
+            onGetExtraTime={() => openHintPacksSheet()}
           />
         )}
 
@@ -856,7 +846,7 @@ function AccountScreen() {
                     isLocked={stats.isSubscriptionLocked || stats.isTelcoUnsubscribed}
                     onEdit={handleOpenEditModal}
                     onTogglePlan={() => {}}
-                    onUpgrade={() => router.push('/upgrade')}
+                    onUpgrade={() => openPremiumSheet()}
                     onCancelSubscription={handleCancelSubscription}
                     onLogout={handleLogout}
                   />
@@ -900,7 +890,7 @@ function AccountScreen() {
                   isLocked={stats.isSubscriptionLocked || stats.isTelcoUnsubscribed}
                   onEdit={handleOpenEditModal}
                   onTogglePlan={() => {}}
-                  onUpgrade={() => router.push('/upgrade')}
+                  onUpgrade={() => openPremiumSheet()}
                   onCancelSubscription={handleCancelSubscription}
                   onLogout={handleLogout}
                 />
@@ -1506,23 +1496,23 @@ function AccountScreen() {
                   ]}
                   onPress={() => {
                     setIsReactivateSelectionModalOpen(false);
-                    router.push('/upgrade');
+                    openPremiumSheet();
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel="Upgrade to Pro Plan"
+                  accessibilityLabel="Get Premium"
                 >
                   <View style={[styles.selectionIconBox, { backgroundColor: '#FEF3C7' }]}>
                     <CrownNavIcon color="#D97706" size={24} />
                   </View>
                   <View style={styles.selectionContentCol}>
                     <View style={styles.selectionTitleRow}>
-                      <Text style={styles.selectionOptionTitle}>Upgrade to Pro</Text>
+                      <Text style={styles.selectionOptionTitle}>Get Premium</Text>
                       <View style={styles.selectionBadge}>
                         <Text style={styles.selectionBadgeText}>Best Value</Text>
                       </View>
                     </View>
                     <Text style={styles.selectionOptionDesc}>
-                      Unlock unlimited speaking, all lessons, detailed feedback & monthly minutes.
+                      Unlimited speaking, all lessons, detailed feedback & 50 hints every month.
                     </Text>
                   </View>
                   <Feather name="chevron-right" size={20} color="#2563EB" />
@@ -1569,7 +1559,7 @@ function AccountScreen() {
               currentPop === 'unlock-premium' ||
               currentPop === 'daily-limit'
             ) {
-              router.push('/upgrade');
+              openPremiumSheet();
             }
           }}
           onFooterButtonPress={() => {
@@ -1583,7 +1573,7 @@ function AccountScreen() {
               }
               return;
             }
-            router.push('/upgrade');
+            openPremiumSheet();
           }}
         />
       </View>
@@ -1593,8 +1583,9 @@ function AccountScreen() {
 
 const PLAN_NAMES: Record<string, string> = {
   starter: 'Starter Plan',
-  basic: 'Basic Plan',
-  pro: 'Pro Plan',
+  // Basic and Pro were folded into Premium (2026-12); old rows still read as Premium.
+  basic: 'Premium Plan',
+  pro: 'Premium Plan',
   premium: 'Premium Plan',
 };
 
@@ -1604,7 +1595,7 @@ const PLAN_NAMES: Record<string, string> = {
  * Falls back to Pro / Starter only when the tier is missing.
  */
 function planNameFor(planTier: string | null | undefined, isPaid: boolean): string {
-  return PLAN_NAMES[(planTier || '').toLowerCase()] || (isPaid ? 'Pro Plan' : 'Starter Plan');
+  return PLAN_NAMES[(planTier || '').toLowerCase()] || (isPaid ? 'Premium Plan' : 'Starter Plan');
 }
 
 /**
@@ -1957,7 +1948,6 @@ function CurrentPlanCard({
   onGetExtraTime,
   onChangePayment,
   onRetryPayment,
-  onSwitchToBasic,
   onReactivate,
 }: {
   planTier: string;
@@ -1985,10 +1975,10 @@ function CurrentPlanCard({
   onGetExtraTime: () => void;
   onChangePayment: () => void;
   onRetryPayment?: () => void;
-  onSwitchToBasic?: () => void;
   onReactivate?: () => void;
 }) {
   const { isPhone } = useBreakpoint();
+  const { myPlan } = usePremiumState();
   const [refreshing, setRefreshing] = useState(false);
   // Any paid tier (drives the billing rows below); the name shown is the learner's own tier.
   const isPro = planTier === 'pro' || planTier === 'premium' || planTier === 'basic';
@@ -1997,14 +1987,11 @@ function CurrentPlanCard({
     : isPro
     ? planNameFor(planTier, true)
     : 'Starter Plan';
-  // Same rule as the sidebar: Starter and Basic upgrade to Pro, Pro upgrades to Premium,
-  // and Premium (the top plan) gets no upgrade button.
-  const upgradeLabel = isTrialing
-    ? 'Upgrade to 3 Months Pro (20% OFF)'
-    : planTier === 'pro'
-    ? 'Upgrade to Premium'
-    : 'Upgrade to Pro';
-  const showUpgradeButton = isTrialing || planTier !== 'premium';
+  // Premium is the only paid plan: everyone else (Starter, trial) sees one upgrade button.
+  const upgradeLabel = 'Get Premium';
+  const showUpgradeButton = isTrialing || !isPro;
+  const hints = myPlan?.hints;
+  const nextCharge = myPlan?.nextCharge;
   const cycleLabel = isPro
     ? billingCycle === 'quarterly'
       ? '3 Months'
@@ -2119,11 +2106,13 @@ function CurrentPlanCard({
         {isPastDue
           ? 'Your account is paused until your overdue renewal payment succeeds.'
           : isSubscriptionLocked
-          ? 'Your subscription is paused. Upgrade to Pro or reactivate your plan to continue practicing with Maya.'
+          ? 'Your subscription is paused. Get Premium or reactivate your plan to continue practicing with Maya.'
           : isGracePeriodActive
           ? `Your plan remains active until ${formatBillingDate(gracePeriodEndDate)}.`
           : isTrialing
           ? 'Enjoy full Pro access with 120 minutes during your 3-day trial period.'
+          : isPro
+          ? `Unlimited practice with Maya, plus ${myPlan?.premium.hintsPerMonth ?? 50} hints every month.`
           : 'Perfect for getting started with Maya.'}
       </Text>
 
@@ -2165,6 +2154,19 @@ function CurrentPlanCard({
           </>
         ) : isPro ? (
           <>
+            {/* Premium: talk time and hints */}
+            <View style={rowStyle}>
+              <Text style={labelStyle}>Talk Time</Text>
+              <Text style={[styles.planInfoCleanValue, { color: '#16A34A' }]}>Unlimited</Text>
+            </View>
+            <View style={rowStyle}>
+              <Text style={labelStyle}>Hints Left</Text>
+              <Text style={styles.planInfoCleanValue}>
+                {hints
+                  ? `${hints.total}${hints.bought > 0 ? ` (${hints.monthly} monthly + ${hints.bought} bought)` : ''}`
+                  : '—'}
+              </Text>
+            </View>
             {/* Row 2 (Pro): Next Billing Date */}
             <View style={rowStyle}>
               <Text style={labelStyle}>
@@ -2184,6 +2186,8 @@ function CurrentPlanCard({
                   ? formatBillingDate(gracePeriodEndDate)
                   : isSubscriptionLocked
                   ? 'Cancelled'
+                  : nextCharge && !hasTelcoSubscription
+                  ? `${nextBillingDateText} · ${formatLkr(nextCharge.amountLkr)}`
                   : nextBillingDateText}
               </Text>
             </View>
@@ -2287,20 +2291,6 @@ function CurrentPlanCard({
               </Text>
             </Pressable>
 
-            {(planTier === 'pro' || planTier === 'premium') && onSwitchToBasic && (
-              <Pressable
-                onPress={onSwitchToBasic}
-                disabled={isRetryingPayment}
-                style={({ pressed }) => [
-                  { paddingVertical: 8, alignItems: 'center' },
-                  pressed && { opacity: 0.7 },
-                ]}
-              >
-                <Text style={{ fontSize: 13.5, color: '#475569', ...fontStyle('inter', 'medium') }}>
-                  Switch to Basic Plan (LKR 3,600 / mo) →
-                </Text>
-              </Pressable>
-            )}
           </View>
         ) : isSubscriptionLocked ? (
           <MayaPrimaryButton
@@ -2326,7 +2316,7 @@ function CurrentPlanCard({
               </Pressable>
             )}
 
-            {isPro && isTimeExpired && !isPastDue && (
+            {isPro && !isTrialing && !isPastDue && (
               <Pressable
                 onPress={onGetExtraTime}
                 style={({ pressed }) => [
@@ -2335,8 +2325,8 @@ function CurrentPlanCard({
                   pressed && styles.buttonPressed,
                 ]}
               >
-                <Feather name="clock" size={18} color="#FFFFFF" />
-                <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>Get Extra Time (+30 / +120 Min)</Text>
+                <Ionicons name="bulb-outline" size={18} color="#FFFFFF" />
+                <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>Buy More Hints</Text>
               </Pressable>
             )}
 

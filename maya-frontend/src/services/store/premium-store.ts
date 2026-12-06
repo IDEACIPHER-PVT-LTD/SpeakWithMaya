@@ -1,0 +1,88 @@
+import { useSyncExternalStore } from 'react';
+import { billingApi, type MyPlan, type PlanAnnouncementKind } from '@/services/payment/billing-api';
+
+/**
+ * Which plan popup is open, plus the learner's plan summary from GET /v1/billing/me.
+ * Any screen can open the Premium popup (it replaced the /upgrade page) or the hint packs popup.
+ * The popups themselves are rendered once, by <PlanPopupsHost/> in the root layout.
+ */
+export type PlanSheet =
+  | { kind: 'premium'; source?: string; reason?: 'daily_limit' | 'hint_limit' | 'roadmap_locked' | 'feature' }
+  | { kind: 'hints'; source?: string; reason?: 'hint_limit' }
+  | { kind: 'announcement'; announcement: PlanAnnouncementKind; fromPlanLabel?: string };
+
+interface PremiumState {
+  myPlan: MyPlan | null;
+  loading: boolean;
+  sheet: PlanSheet | null;
+  /** Dev-only popup preview (?previewPopup=...): uses sample data, never charges. */
+  preview: boolean;
+}
+
+let state: PremiumState = { myPlan: null, loading: false, sheet: null, preview: false };
+const listeners = new Set<() => void>();
+
+function set(patch: Partial<PremiumState>) {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+}
+
+let inFlight: Promise<MyPlan | null> | null = null;
+
+export const PremiumStore = {
+  getState: () => state,
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+
+  /** Reloads the plan summary (after a purchase, on app start). Errors keep the last value. */
+  refresh(): Promise<MyPlan | null> {
+    if (inFlight) return inFlight;
+    set({ loading: true });
+    inFlight = billingApi
+      .getMyPlan()
+      .then((myPlan) => {
+        set({ myPlan, loading: false });
+        return myPlan;
+      })
+      .catch(() => {
+        set({ loading: false });
+        return state.myPlan;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+    return inFlight;
+  },
+
+  setPreviewPlan(myPlan: MyPlan) {
+    set({ myPlan, preview: true });
+  },
+
+  open(sheet: PlanSheet) {
+    set({ sheet });
+  },
+
+  close() {
+    set({ sheet: null });
+  },
+
+  clear() {
+    set({ myPlan: null, sheet: null, preview: false });
+  },
+};
+
+/** Opens the Premium popup (replaces router.push('/upgrade')). */
+export function openPremiumSheet(source?: string, reason?: Extract<PlanSheet, { kind: 'premium' }>['reason']) {
+  PremiumStore.open({ kind: 'premium', source, reason });
+}
+
+/** Opens the hint packs popup. */
+export function openHintPacksSheet(source?: string, reason?: 'hint_limit') {
+  PremiumStore.open({ kind: 'hints', source, reason });
+}
+
+export function usePremiumState(): PremiumState {
+  return useSyncExternalStore(PremiumStore.subscribe, PremiumStore.getState, PremiumStore.getState);
+}

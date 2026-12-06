@@ -33,6 +33,7 @@ import { NativeAnimatedSplash } from '@/components/ui/native-animated-splash';
 import { AlertHost } from '@/components/ui/alert-modal';
 import { TourProvider } from '@/components/tour/tour-provider';
 import { MaintenanceOverlay } from '@/components/ui/MaintenanceOverlay';
+import { PlanPopupsHost } from '@/components/premium/plan-popups-host';
 import { useAppEvents } from '@/services/realtime/app-events';
 import { Ionicons, Feather, MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouteGuard } from '@/hooks/useRouteGuard';
@@ -75,7 +76,7 @@ function WebDocumentTitle() {
     else if (cleanPath.includes('/dashboard')) pageName = 'Home';
     else if (cleanPath.includes('/roadmap')) pageName = 'Roadmap';
     else if (cleanPath.includes('/history')) pageName = 'History';
-    else if (cleanPath.includes('/upgrade')) pageName = 'Upgrade to Pro';
+    else if (cleanPath.includes('/upgrade')) pageName = 'Premium';
     else if (cleanPath.includes('/call/feedback')) pageName = 'Call Feedback';
     else if (cleanPath.includes('/call')) pageName = 'Practice Call';
     else if (cleanPath.includes('/onboarding')) pageName = 'Get Started';
@@ -371,9 +372,14 @@ export default function RootLayout() {
           name="admin/promotions"
           options={{ animation: 'fade', animationDuration: 200 }}
         />
+        <Stack.Screen
+          name="admin/plans"
+          options={{ animation: 'fade', animationDuration: 200 }}
+        />
       </Stack>
         </TourProvider>
       <MaintenanceOverlay />
+      <PlanPopupsHost />
       <AlertHost />
       </NativeAnimatedSplash>
     </ThemeProvider>

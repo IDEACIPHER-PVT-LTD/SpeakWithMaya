@@ -58,6 +58,7 @@ import {
   buildDesktopPathSegments,
   buildMobilePathSegments,
 } from '@/components/roadmap/roadmap-particles';
+import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 
 export interface MilestoneItem {
   id: string;
@@ -673,11 +674,11 @@ const scrollTopBottomOffset = isDesktop
 
     const isStarter = (stats.planTier || 'starter').toLowerCase() === 'starter';
     const minutesBalance = onboardingState.user?.minutesBalance ?? stats.minutesBalance ?? 5;
-    if (minutesBalance <= 0) {
+    if (!stats.isUnlimited && minutesBalance <= 0) {
       if (isStarter) {
         setActivePopup('daily-limit');
       } else {
-        setActivePopup('get-extra-time');
+        openPremiumSheet('roadmap', 'daily_limit');
       }
       return;
     }
@@ -724,9 +725,9 @@ const scrollTopBottomOffset = isDesktop
             usedMinutes={stats.usedMinutes}
             totalMinutes={stats.totalMinutes}
             resetsInText={stats.resetsInText}
-            onUpgrade={() => router.push('/upgrade')}
+            onUpgrade={() => openPremiumSheet()}
             onReactivate={() => router.push('/(tabs)/account')}
-            onGetExtraTime={() => setActivePopup('get-extra-time')}
+            onGetExtraTime={() => openHintPacksSheet()}
           />
         )}
 
@@ -1266,7 +1267,7 @@ const scrollTopBottomOffset = isDesktop
                   router.push('/(tabs)/account');
                 }
               } else if (popupToActOn === 'reactivate-plan' || popupToActOn === 'unlock-premium' || popupToActOn === 'daily-limit') {
-                router.push('/upgrade');
+                openPremiumSheet();
               } else if (popupToActOn === 'level-locked') {
                 if (currentActiveLevel) {
                   setSelectedMission(currentActiveLevel);
@@ -1303,7 +1304,7 @@ const scrollTopBottomOffset = isDesktop
               return;
             }
 
-            router.push('/upgrade');
+            openPremiumSheet();
           }}
         />
 

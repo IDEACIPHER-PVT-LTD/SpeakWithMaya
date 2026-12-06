@@ -50,6 +50,7 @@ import { resolveTourLanguage } from '@/components/tour/tour-language';
 import { DASHBOARD_WELCOME_TOUR } from '@/tours/dashboard-welcome';
 import { promotionsApi } from '@/services/promotions/promotions-api';
 import { AppStorage } from '@/services/storage/storage-adapter';
+import { openPremiumSheet, openHintPacksSheet, usePremiumState } from '@/services/store/premium-store';
 
 interface ScenarioItem {
   id: string;
@@ -152,7 +153,6 @@ function getScenarioDetails(scenarioId?: string) {
 const ALLOWED_DEEPLINK_POPUPS: PopupPreset[] = [
   'unlock-premium',
   'daily-limit',
-  'get-extra-time',
   'reactivate-plan',
   'practice-complete',
   'level-up',
@@ -296,6 +296,7 @@ function DashboardScreen() {
 
   const store = useOnboardingStore();
   const stats = useUserStats();
+  const premiumState = usePremiumState();
   const xpCelebration = useXpCelebration(stats.xpSnapshot, stats.refreshStats, true);
   const xpGainSignal = useMemo(() => xpDockSignal(xpCelebration), [xpCelebration.runId, xpCelebration.gain]);
   const user = store.user;
@@ -372,6 +373,10 @@ function DashboardScreen() {
   const [activePopup, setActivePopup] = useState<PopupPreset | null>(() =>
     resolveInitialPopup(params.popup),
   );
+  // Old links to the extra-minutes popup (?popup=get-extra-time) now open the hint packs.
+  useEffect(() => {
+    if (params.popup === 'get-extra-time') openHintPacksSheet('deeplink');
+  }, [params.popup]);
   const [refreshing, setRefreshing] = useState(false);
   const [createSessionVisible, setCreateSessionVisible] = useState(false);
   const [selectedScenario, setSelectedScenario] = useState<{ id: string; title: string } | null>(null);
@@ -532,7 +537,8 @@ function DashboardScreen() {
       return false;
     }
     if (isTimeExpired) {
-      setActivePopup(isPro ? 'get-extra-time' : 'daily-limit');
+      if (isPro) openPremiumSheet('dashboard', 'daily_limit');
+      else setActivePopup('daily-limit');
       return false;
     }
     return true;
@@ -698,9 +704,9 @@ function DashboardScreen() {
             usedMinutes={usedMinutes}
             totalMinutes={totalMinutes}
             resetsInText={resetsInText}
-            onUpgrade={() => router.push('/upgrade')}
+            onUpgrade={() => openPremiumSheet()}
             onReactivate={() => router.push('/(tabs)/account')}
-            onGetExtraTime={() => setActivePopup('get-extra-time')}
+            onGetExtraTime={() => openHintPacksSheet()}
           />
         )}
 
@@ -969,6 +975,7 @@ function DashboardScreen() {
               {!isDesktop && (() => {
                 const isInactiveMobile = Boolean(stats.isSubscriptionLocked || stats.isTelcoUnsubscribed);
                 const isEndedMobile = !isInactiveMobile && isTimeExpired;
+                const isUnlimitedMobile = !isInactiveMobile && stats.isUnlimited;
                 const lowThreshold = totalMinutes <= 5 ? 1 : Math.max(2, totalMinutes * 0.2);
                 const isLowMobile =
                   !isInactiveMobile &&
@@ -1012,9 +1019,13 @@ function DashboardScreen() {
                         isLowMobile && { color: '#B45309' },
                       ]}
                     >
-                      {isInactiveMobile ? '00' : String(usedMinutes).padStart(2, '0')}{' '}
+                      {isUnlimitedMobile ? 'Unlimited' : isInactiveMobile ? '00' : String(usedMinutes).padStart(2, '0')}{' '}
                       <Text style={styles.talkTimeTotal}>
-                        / {isInactiveMobile ? '0' : totalMinutes} minutes
+                        {isUnlimitedMobile
+                          ? typeof premiumState.myPlan?.hints.total === 'number'
+                            ? `· ${premiumState.myPlan.hints.total} hints left`
+                            : '· Premium'
+                          : `/ ${isInactiveMobile ? '0' : totalMinutes} minutes`}
                       </Text>
                     </Text>
 
@@ -1024,6 +1035,8 @@ function DashboardScreen() {
                           styles.progressBarFill,
                           isInactiveMobile
                             ? { width: '0%', backgroundColor: '#CBD5E1' }
+                            : isUnlimitedMobile
+                            ? { width: '100%', backgroundColor: '#2B5BFF' }
                             : {
                                 width: `${Math.min(
                                   100,
@@ -1043,19 +1056,19 @@ function DashboardScreen() {
                       onPress={() => {
                         if (isInactiveMobile) {
                           router.push('/(tabs)/account');
-                        } else if (!isPro) {
-                          setActivePopup('daily-limit');
+                        } else if (isUnlimitedMobile) {
+                          openHintPacksSheet('dashboard');
                         } else {
-                          setActivePopup('get-extra-time');
+                          openPremiumSheet('dashboard', isTimeExpired ? 'daily_limit' : undefined);
                         }
                       }}
                       accessibilityRole="button"
                       accessibilityLabel={
                         isInactiveMobile
                           ? 'Reactivate Maya'
-                          : isPro
-                            ? 'Get Extra Talk Time'
-                            : 'Upgrade to premium'
+                          : isUnlimitedMobile
+                            ? 'Get more hints'
+                            : 'Get Premium'
                       }
                     >
                       {isInactiveMobile ? (
@@ -1065,18 +1078,18 @@ function DashboardScreen() {
                             Reactivate Maya →
                           </Text>
                         </>
-                      ) : isPro ? (
+                      ) : isUnlimitedMobile ? (
                         <>
                           <HistoryNavIcon color="#2B5BFF" size={17} />
                           <Text style={styles.extraTimeButtonText}>
-                            Get Extra Talk Time →
+                            Get more hints →
                           </Text>
                         </>
                       ) : (
                         <>
                           <CrownSolidIcon color="#2B5BFF" size={18} />
                           <Text style={styles.extraTimeButtonText}>
-                            Upgrade to premium →
+                            Get unlimited with Premium →
                           </Text>
                         </>
                       )}
@@ -1134,14 +1147,14 @@ function DashboardScreen() {
                     if (isPro) {
                       router.navigate({ pathname: '/roadmap', params: params.name ? { name: params.name } : undefined });
                     } else {
-                      router.push('/upgrade');
+                      openPremiumSheet();
                     }
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel={isPro ? 'View Roadmap' : 'Upgrade to Pro'}
+                  accessibilityLabel={isPro ? 'View Roadmap' : 'Get Premium'}
                 >
                   <Text style={styles.roadmapButtonText}>
-                    {isPro ? 'View Roadmap →' : 'Upgrade to Pro →'}
+                    {isPro ? 'View Roadmap →' : 'Get Premium →'}
                   </Text>
                 </Pressable>
               </View>
@@ -1195,7 +1208,7 @@ function DashboardScreen() {
                   router.push('/(tabs)/account');
                 }
               } else if (currentPop === 'reactivate-plan' || currentPop === 'unlock-premium' || currentPop === 'daily-limit') {
-                router.push('/upgrade');
+                openPremiumSheet();
               } else if (currentPop === 'practice-complete') {
                 handleStartTalking();
               }
@@ -1230,7 +1243,7 @@ function DashboardScreen() {
               return;
             }
 
-            router.push('/upgrade');
+            openPremiumSheet();
           }}
         />
 
