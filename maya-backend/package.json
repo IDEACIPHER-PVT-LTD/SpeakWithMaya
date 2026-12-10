@@ -28,7 +28,7 @@
     "@nestjs/core": "^12.0.1",
     "@nestjs/observe": "^0.1.8",
     "@nestjs/platform-express": "^12.0.1",
-    "@nestjs/platform-ws": "^12.1.2",
+    "@nestjs/platform-ws": "^12.6.3",
     "@nestjs/schedule": "^12.0.2",
     "@nestjs/websockets": "^12.1.2",
     "@piper-plus/g2p": "^0.2.0",
@@ -42,7 +42,7 @@
     "opusscript": "^0.1.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "ws": "^8.22.0"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.0",
