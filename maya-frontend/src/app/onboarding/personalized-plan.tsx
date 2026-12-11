@@ -41,7 +41,8 @@ import {
   trackPaymentFailed,
   trackPaymentCancelled,
 } from '@/utils/analytics';
-import { usePremiumState } from '@/services/store/premium-store';
+import { openPurchaseSuccess, usePremiumState } from '@/services/store/premium-store';
+import { notifyStatsChanged } from '@/services/stats-events';
 import { DEFAULT_PREMIUM, formatLkr, type PremiumPlanInfo } from '@/services/payment/billing-api';
 
 const CLOCK_IMAGE = require('@/assets/images/offer-expired-clock.png');
@@ -199,6 +200,20 @@ const FAQS: FAQItem[] = [
   },
 ];
 
+/**
+ * After a confirmed Premium purchase on this screen: finish onboarding (as "Continue with
+ * Starter" does) and show the dashboard with the purchase-success popup, the same ending as
+ * every other Premium purchase. Not /onboarding/complete: that is the call-results screen,
+ * which would show a call the learner may never have made, then the rating screen.
+ */
+async function finishOnboardingAfterPurchase(): Promise<void> {
+  OnboardingStore.setOnboardingCompleted();
+  authService.syncStep('/(tabs)/dashboard');
+  router.replace('/(tabs)/dashboard');
+  await openPurchaseSuccess({ kind: 'premium' });
+  notifyStatsChanged();
+}
+
 export default function PersonalizedPlanScreen() {
   const params = useLocalSearchParams<{ name?: string; payment?: string; order_id?: string }>();
   const { isPhone } = useBreakpoint();
@@ -258,10 +273,7 @@ export default function PersonalizedPlanScreen() {
             });
           }
           await authService.fetchUserProfile();
-          router.replace({
-            pathname: '/onboarding/complete' as any,
-            params: { plan: 'premium' },
-          });
+          await finishOnboardingAfterPurchase();
         } else if (verifyRes.status === 'PAYMENT_FAILED') {
           trackPaymentFailed(
             verifyRes.transaction
@@ -553,10 +565,7 @@ export default function PersonalizedPlanScreen() {
               });
             }
             await authService.fetchUserProfile();
-            router.replace({
-              pathname: '/onboarding/complete' as any,
-              params: { plan: selectedPlanId },
-            });
+            await finishOnboardingAfterPurchase();
             return;
           } catch (chargeErr: any) {
             trackPaymentFailed(planAnalytics);
@@ -600,10 +609,7 @@ export default function PersonalizedPlanScreen() {
             });
           }
           await authService.fetchUserProfile();
-          router.replace({
-            pathname: '/onboarding/complete' as any,
-            params: { plan: selectedPlanId },
-          });
+          await finishOnboardingAfterPurchase();
         } else {
           trackPaymentFailed({
             ...checkoutAnalytics,
