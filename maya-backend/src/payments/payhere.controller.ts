@@ -291,11 +291,15 @@ export class PayHereController {
     @Param('orderId') orderId: string,
     @Headers('authorization') authHeader?: string,
   ) {
-    if (authHeader) {
-      this.authService.validateAuthToken(authHeader);
+    // Signed-in learners only, and only for their own orders (admins use admin/orders/:id/verify)
+    if (!authHeader) {
+      throw new UnauthorizedException('Missing Authorization header');
     }
+    const userId = this.authService.validateAuthToken(authHeader);
     const cleanOrderId = (orderId || '').toString().split(',')[0].trim().replace(/[^a-zA-Z0-9_-]/g, '');
-    return this.payHereService.reconcilePendingOrder(cleanOrderId);
+    // The raw order row (gateway payload, card details) stays on the server
+    const { order: _order, ...result } = await this.payHereService.reconcilePendingOrder(cleanOrderId, { userId });
+    return result;
   }
 
   /**

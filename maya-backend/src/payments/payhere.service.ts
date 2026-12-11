@@ -2842,6 +2842,8 @@ export class PayHereService {
     order_type?: string | null;
     amount_lkr?: number | string | null;
     minutes_credited?: number | null;
+    hints_credited?: number | null;
+    raw_payload?: any;
   }) {
     const transactionId = String(order.gateway_payment_id || order.id || '');
     const eventId = `purchase_${transactionId}`;
@@ -2898,6 +2900,10 @@ export class PayHereService {
       currency: 'LKR' as const,
       orderType: String(order.order_type || 'subscription_new'),
       isCardUpdate,
+      // Hint packs: how many hints the order adds (credited, or from the checkout while pending)
+      ...(isHintPack
+        ? { hints: Number(order.hints_credited || order.raw_payload?.checkout?.hints || 0) }
+        : {}),
     };
   }
 
@@ -2907,7 +2913,9 @@ export class PayHereService {
    * Handles server crash/reboot during checkout, dropped webhooks, and manual syncs.
    */
   async reconcilePendingOrder(
-    orderId: string
+    orderId: string,
+    /** Set for learner calls: only this user's orders are found. Admin and background jobs leave it out. */
+    opts: { userId?: string } = {},
   ): Promise<{
     success: boolean;
     verified?: boolean;
@@ -2949,8 +2957,13 @@ export class PayHereService {
       return { success: false, verified: false, status: 'DB_ERROR', message: orderErr.message };
     }
 
-    if (!order) {
-      this.logger.warn(`[PayHereRecovery] Order ${cleanOrderId} not found in database.`);
+    // Another user's order answers exactly like a missing one, so order ids cannot be probed
+    if (!order || (opts.userId && order.user_id !== opts.userId)) {
+      this.logger.warn(
+        order
+          ? `[PayHereRecovery] Order ${cleanOrderId} requested by a user who does not own it.`
+          : `[PayHereRecovery] Order ${cleanOrderId} not found in database.`,
+      );
       return { success: false, verified: false, status: 'NOT_FOUND', message: 'Order record not found in system.' };
     }
 
