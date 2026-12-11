@@ -5,32 +5,12 @@ declare global {
 }
 
 export interface PlanSelectionPayload {
-  plan_name: 'Basic' | 'Pro' | 'Premium';
-  billing_period: 'monthly' | '3_months';
+  plan_name: 'Starter' | 'Premium';
+  billing_period: 'monthly';
+  /** The first charge in LKR (the intro price while an intro offer runs); 0 for Starter. */
   value: number;
   currency: 'LKR';
 }
-
-export const LANDING_PLANS: Record<'Basic' | 'Pro' | 'Premium', PlanSelectionPayload> = {
-  Basic: {
-    plan_name: 'Basic',
-    billing_period: 'monthly',
-    value: 3600,
-    currency: 'LKR',
-  },
-  Pro: {
-    plan_name: 'Pro',
-    billing_period: 'monthly',
-    value: 5400,
-    currency: 'LKR',
-  },
-  Premium: {
-    plan_name: 'Premium',
-    billing_period: 'monthly',
-    value: 7200,
-    currency: 'LKR',
-  },
-};
 
 export function pushLandingDataLayerEvent(
   event: string,
@@ -48,9 +28,19 @@ export function trackLandingViewPlanSelection(): void {
   pushLandingDataLayerEvent('view_plan_selection');
 }
 
-export function trackLandingSelectPlan(planKey: 'Basic' | 'Pro' | 'Premium'): void {
-  const plan = LANDING_PLANS[planKey];
-  if (!plan) return;
+export function trackLandingSelectPlan({
+  planName,
+  value,
+}: {
+  planName: PlanSelectionPayload['plan_name'];
+  value: number;
+}): void {
+  const plan: PlanSelectionPayload = {
+    plan_name: planName,
+    billing_period: 'monthly',
+    value,
+    currency: 'LKR',
+  };
   pushLandingDataLayerEvent('select_plan', {
     plan_name: plan.plan_name,
     content_name: plan.plan_name,

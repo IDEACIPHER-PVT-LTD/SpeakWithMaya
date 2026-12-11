@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     template: "%s | SpeakwithMaya",
   },
   description:
-    "Practice real spoken English conversations with Maya. Gain fluency, get instant sentence corrections, and speak with confidence without fear of judgment. Try it free today.",
+    "Practice real spoken English conversations with Maya. Gain fluency, get instant sentence corrections, and speak with confidence without fear of judgment. Start practising today.",
   keywords: [
     "SpeakwithMaya",
     "AI English speaking coach",
