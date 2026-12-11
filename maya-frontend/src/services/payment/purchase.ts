@@ -5,11 +5,12 @@ import {
   resolvePlanAnalyticsDetails,
   trackSelectPlan,
   trackBeginCheckout,
-  trackVerifiedPurchase,
   trackPaymentFailed,
   trackPaymentCancelled,
 } from '@/utils/analytics';
 import { formatLkr } from './billing-api';
+import { openPaymentPending } from '../store/premium-store';
+import { trackVerified, watchPendingPurchase } from './pending-purchase-tracker';
 
 export type PurchaseOutcome = 'success' | 'cancelled' | 'failed' | 'pending';
 
@@ -25,16 +26,6 @@ export interface PurchaseItem {
   period?: string;
 }
 
-function trackVerified(tx: any) {
-  trackVerifiedPurchase({
-    transaction_id: tx.transactionId,
-    event_id: tx.eventId,
-    plan_name: tx.planName,
-    billing_period: tx.billingPeriod,
-    value: tx.value,
-    currency: 'LKR',
-  });
-}
 
 /**
  * Buys Premium or a hint pack: 1-click with the saved card when there is one (after a confirm),
@@ -96,11 +87,9 @@ export async function purchase(item: PurchaseItem): Promise<PurchaseOutcome> {
         await mayaAlert.error(verify.message || 'Your payment could not be completed.', 'Payment Failed');
         return 'failed';
       }
-      await mayaAlert.alert(
-        'Your payment is still being confirmed. It will show on your account in a moment.',
-        'Payment Processing',
-        'info',
-      );
+      // PayHere said success but the server has not confirmed yet: keep checking, track when confirmed
+      openPaymentPending(item.kind === 'premium' ? { kind: 'premium' } : { kind: 'hints' });
+      watchPendingPurchase(orderId);
       return 'pending';
     }
     if (result.status === 'dismissed') {
@@ -147,10 +136,8 @@ export async function handlePaymentReturnFromUrl(): Promise<PurchaseOutcome | 'n
     await mayaAlert.error(verify.message || 'Your payment could not be completed.', 'Payment Failed');
     return 'failed';
   }
-  await mayaAlert.alert(
-    'Your payment is still being confirmed. It will show on your account in a moment.',
-    'Payment Processing',
-    'info',
-  );
+  // PayHere said success but the server has not confirmed yet: keep checking, track when confirmed
+  openPaymentPending({ kind: 'premium' });
+  watchPendingPurchase(orderId);
   return 'pending';
 }

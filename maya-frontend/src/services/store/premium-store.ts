@@ -9,7 +9,16 @@ import { billingApi, type MyPlan, type PlanAnnouncementKind } from '@/services/p
 export type PlanSheet =
   | { kind: 'premium'; source?: string; reason?: 'daily_limit' | 'hint_limit' | 'roadmap_locked' | 'feature' }
   | { kind: 'hints'; source?: string; reason?: 'hint_limit' }
-  | { kind: 'announcement'; announcement: PlanAnnouncementKind; fromPlanLabel?: string };
+  | { kind: 'announcement'; announcement: PlanAnnouncementKind; fromPlanLabel?: string }
+  | { kind: 'purchaseSuccess'; purchase: PurchasedItem }
+  /** PayHere said success, the server has not confirmed yet. `slow`: still not confirmed after the in-page checks. */
+  | { kind: 'paymentPending'; purchase: PurchasedItem; slow?: boolean };
+
+/** What a confirmed payment bought, for the success popup. */
+export type PurchasedItem =
+  | { kind: 'premium' }
+  /** `added` is left out when the count is not known (a late confirmation). */
+  | { kind: 'hints'; added?: number; packName?: string };
 
 interface PremiumState {
   myPlan: MyPlan | null;
@@ -81,6 +90,20 @@ export function openPremiumSheet(source?: string, reason?: Extract<PlanSheet, { 
 /** Opens the hint packs popup. */
 export function openHintPacksSheet(source?: string, reason?: 'hint_limit') {
   PremiumStore.open({ kind: 'hints', source, reason });
+}
+
+/**
+ * Shows what a confirmed payment unlocked. Reloads the plan summary first, so the popup shows
+ * the learner's new minutes, hints and next payment.
+ */
+export async function openPurchaseSuccess(purchase: PurchasedItem, opts?: { skipRefresh?: boolean }) {
+  if (!opts?.skipRefresh) await PremiumStore.refresh();
+  PremiumStore.open({ kind: 'purchaseSuccess', purchase });
+}
+
+/** Shows the "Confirming your payment" popup (replaces whatever plan popup is open). */
+export function openPaymentPending(purchase: PurchasedItem) {
+  PremiumStore.open({ kind: 'paymentPending', purchase });
 }
 
 export function usePremiumState(): PremiumState {
