@@ -144,14 +144,17 @@ jobs:
           echo "Syncing docker-compose configuration..."
           run_rsync ./maya-backend/docker-compose.yml "$VM_USER@$VM_IP:$APP_DIR/docker-compose.yml"
 
+          # Log in to ghcr.io with the job's temporary token. The token goes over stdin, never in the
+          # remote command line, so it does not show in the server's process list (ps). Log out
+          # again when this step ends, so the token is not left in the server's Docker config.
+          printf '%s' "$REGISTRY_PASSWORD" | run_ssh "docker login ghcr.io -u '$REGISTRY_USER' --password-stdin"
+          trap 'run_ssh "docker logout ghcr.io >/dev/null 2>&1" || true' EXIT
+
           echo "Pulling Docker image and launching container..."
           run_ssh "bash -l -c '
             set -e
             APP_DIR=\"$APP_DIR\"
             cd \"\$APP_DIR\"
-
-            # Authenticate Docker against ghcr.io using temporary GitHub Actions token
-            echo \"$REGISTRY_PASSWORD\" | docker login ghcr.io -u \"$REGISTRY_USER\" --password-stdin
 
             # Pull the new image BEFORE touching the running app, so a failed pull leaves it serving
             export BACKEND_IMAGE=\"$IMAGE_TAG\"
