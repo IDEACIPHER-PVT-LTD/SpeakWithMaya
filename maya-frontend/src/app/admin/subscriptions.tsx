@@ -353,7 +353,7 @@ export default function AdminSubscriptionsScreen() {
   const handleVerifyOrder = async (orderId: string) => {
     setVerifyingOrderId(orderId);
     try {
-      const res = await paymentApi.verifyOrder(orderId);
+      const res = await paymentApi.adminVerifyOrder(orderId);
       if (res.success) {
         await mayaAlert.success(
           res.message || 'Order successfully verified and activated with PayHere gateway!',

@@ -107,6 +107,8 @@ class PaymentApiService {
       currency: 'LKR';
       orderType: string;
       isCardUpdate: boolean;
+      /** Hint packs only: how many hints the order adds. */
+      hints?: number;
     };
     message: string;
     orderId?: string;
@@ -406,6 +408,8 @@ class PaymentApiService {
       currency: 'LKR';
       orderType: string;
       isCardUpdate: boolean;
+      /** Hint packs only: how many hints the order adds. */
+      hints?: number;
     };
   }> {
     try {
@@ -444,6 +448,21 @@ class PaymentApiService {
    * Polls server-side order verification up to `maxAttempts` when PayHere webhook/retrieval
    * is momentarily still `PENDING_AT_GATEWAY` right after browser redirect or popup completion.
    */
+  /**
+   * Admin: reconcile any learner's order with PayHere (the learner endpoint only reaches the
+   * caller's own orders). The admin fetch interceptor adds x-admin-token.
+   */
+  async adminVerifyOrder(orderId: string): Promise<{ success: boolean; status?: string; message?: string }> {
+    const cleanOrderId = (orderId || '').toString().split(',')[0].trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    const res = await fetch(`${this.baseUrl}/v1/admin/orders/${encodeURIComponent(cleanOrderId)}/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || 'Failed to verify order with gateway.');
+    return data;
+  }
+
   async verifyOrderWithRetry(
     orderId: string,
     maxAttempts: number = 4,
