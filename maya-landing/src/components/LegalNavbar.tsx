@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { SHOW_PRICING } from "../lib/site-config";
 
 export function LegalNavbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -35,9 +36,11 @@ export function LegalNavbar() {
             <Link href="/#how-it-works" className="hover:text-[#0D4EFD] transition-colors">
               How It Works
             </Link>
-            <Link href="/#pricing" className="hover:text-[#0D4EFD] transition-colors">
-              Pricing
-            </Link>
+            {SHOW_PRICING && (
+              <Link href="/#pricing" className="hover:text-[#0D4EFD] transition-colors">
+                Pricing
+              </Link>
+            )}
             <Link href="/#faq" className="hover:text-[#0D4EFD] transition-colors">
               FAQ
             </Link>
@@ -113,13 +116,15 @@ export function LegalNavbar() {
               >
                 How It Works
               </Link>
-              <Link
-                href="/#pricing"
-                onClick={() => setMobileMenuOpen(false)}
-                className="hover:text-[#0D4EFD] py-1"
-              >
-                Pricing
-              </Link>
+              {SHOW_PRICING && (
+                <Link
+                  href="/#pricing"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="hover:text-[#0D4EFD] py-1"
+                >
+                  Pricing
+                </Link>
+              )}
               <Link
                 href="/#faq"
                 onClick={() => setMobileMenuOpen(false)}
