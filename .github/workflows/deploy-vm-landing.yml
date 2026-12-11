@@ -63,6 +63,8 @@ jobs:
     name: Deploy Landing (${{ matrix.target.name }})
     needs: build-and-push
     runs-on: ubuntu-latest
+    # A dropped SSH connection once left this job hanging for hours (2026-12-11)
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -109,17 +111,17 @@ jobs:
 
           run_ssh() {
             if [ "$USE_SSHPASS" = true ]; then
-              sshpass -p "$VM_PASSWORD" ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o StrictHostKeyChecking=no -o PreferredAuthentications=password -o PubkeyAuthentication=no "$VM_USER@$VM_IP" "$@"
+              sshpass -p "$VM_PASSWORD" ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=no -o PreferredAuthentications=password -o PubkeyAuthentication=no "$VM_USER@$VM_IP" "$@"
             else
-              ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o StrictHostKeyChecking=no "$VM_USER@$VM_IP" "$@"
+              ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=no "$VM_USER@$VM_IP" "$@"
             fi
           }
 
           run_rsync() {
             if [ "$USE_SSHPASS" = true ]; then
-              rsync -az --stats -e "sshpass -p '$VM_PASSWORD' ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o StrictHostKeyChecking=no -o PreferredAuthentications=password -o PubkeyAuthentication=no" "$@"
+              rsync -az --stats -e "sshpass -p '$VM_PASSWORD' ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=no -o PreferredAuthentications=password -o PubkeyAuthentication=no" "$@"
             else
-              rsync -az --stats -e "ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o StrictHostKeyChecking=no" "$@"
+              rsync -az --stats -e "ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=no" "$@"
             fi
           }
 
@@ -157,8 +159,18 @@ jobs:
               pm2 save --force
             fi
 
-            # Recreate the container on the new image (brief restart; old one is stopped first)
-            docker compose up -d --remove-orphans maya-landing
+            # Recreate the container on the new image (brief restart; old one is stopped first).
+            # Detached with nohup and logged to a file: on 2026-12-11 the SSH connection dropped mid-swap,
+            # killing compose after it removed the old container but before it started the new one (site down).
+            nohup docker compose up -d --remove-orphans maya-landing > /tmp/maya-landing-up.log 2>&1 &
+            wait \$! || { cat /tmp/maya-landing-up.log; exit 1; }
+            cat /tmp/maya-landing-up.log
+
+            # Never leave the container created-but-stopped after a swap
+            if [ -z \"\$(docker ps -q --filter name=^maya-landing\$ --filter status=running)\" ]; then
+              echo \"maya-landing is not running after the swap; starting it\"
+              docker start maya-landing
+            fi
 
             # Remove dangling images to keep the disk clean
             docker image prune -f
