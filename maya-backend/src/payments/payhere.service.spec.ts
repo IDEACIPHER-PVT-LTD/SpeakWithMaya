@@ -150,4 +150,70 @@ describe('PayHereService Signature & Telemetry', () => {
       'gateway_payment_id.eq.MAYA-PREAUTH-BASIC-1794381441126-4899,payhere_payment_id.eq.MAYA-PREAUTH-BASIC-1794381441126-4899'
     );
   });
+
+  /** Supabase stub: the order lookup returns `order`; updates resolve without error. */
+  function stubOrderLookup(order: any) {
+    const update = () => ({ eq: async () => ({ error: null }) });
+    (service as any).supabase = {
+      from: () => ({
+        select: () => ({ or: () => ({ maybeSingle: async () => ({ data: order, error: null }) }) }),
+        update,
+      }),
+    };
+  }
+
+  const completedOrder = {
+    id: 'order-uuid-2',
+    user_id: 'owner-1',
+    status: 'completed',
+    order_type: 'subscription_new',
+    plan_tier: 'premium',
+    amount_lkr: 3600,
+    gateway_payment_id: 'MAYA-PREAUTH-PREMIUM-1794381441126-1111',
+    raw_payload: {},
+  };
+
+  it('verify for a user: reports another user\'s order as not found', async () => {
+    stubOrderLookup(completedOrder);
+    const result = await service.reconcilePendingOrder(completedOrder.gateway_payment_id, { userId: 'someone-else' });
+    expect(result.status).toBe('NOT_FOUND');
+    expect(result.verified).toBe(false);
+    expect((result as any).transaction).toBeUndefined();
+  });
+
+  it('verify for a user: confirms the user\'s own completed order', async () => {
+    stubOrderLookup(completedOrder);
+    const result = await service.reconcilePendingOrder(completedOrder.gateway_payment_id, { userId: 'owner-1' });
+    expect(result.status).toBe('ALREADY_COMPLETED');
+    expect(result.verified).toBe(true);
+  });
+
+  it('admin / background reconciliation (no user) still reaches any order', async () => {
+    stubOrderLookup(completedOrder);
+    const result = await service.reconcilePendingOrder(completedOrder.gateway_payment_id);
+    expect(result.status).toBe('ALREADY_COMPLETED');
+  });
+
+  it('includes the hint count for hint pack orders, from the order or its checkout', () => {
+    const buildTx = (service as any).buildAnalyticsTransaction.bind(service);
+    const credited = buildTx({
+      gateway_payment_id: 'MAYA-HINTS-1700000-1234',
+      plan_tier: 'hints',
+      order_type: 'hint_topup',
+      amount_lkr: 750,
+      hints_credited: 60,
+    });
+    expect(credited.hints).toBe(60);
+    const pending = buildTx({
+      gateway_payment_id: 'MAYA-HINTS-1700000-5678',
+      plan_tier: 'hints',
+      order_type: 'hint_topup',
+      amount_lkr: 300,
+      hints_credited: 0,
+      raw_payload: { checkout: { hints: 20 } },
+    });
+    expect(pending.hints).toBe(20);
+    const premium = buildTx({ gateway_payment_id: 'MAYA-PREAUTH-PREMIUM-1', plan_tier: 'premium', amount_lkr: 3600 });
+    expect(premium.hints).toBeUndefined();
+  });
 });

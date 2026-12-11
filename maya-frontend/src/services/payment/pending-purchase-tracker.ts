@@ -41,6 +41,8 @@ export interface VerifiedTransaction {
   planName: string;
   billingPeriod?: string;
   value: number;
+  /** Hint packs only: how many hints the order adds. */
+  hints?: number;
 }
 
 /** Sends the `purchase` event for an order the server has verified. */
@@ -106,9 +108,9 @@ function pendingPopupOpen(): boolean {
 async function onConfirmed(tx: VerifiedTransaction, firstConfirmation: boolean): Promise<void> {
   // Show the success popup unless the user has already seen it for this order
   if (firstConfirmation || pendingPopupOpen()) {
-    // Same success popup as an on-time payment (the hint count is not known here)
+    // Same success popup as an on-time payment
     const isHints = /^hint/i.test(tx.planName || '');
-    await openPurchaseSuccess(isHints ? { kind: 'hints' } : { kind: 'premium' });
+    await openPurchaseSuccess(isHints ? { kind: 'hints', added: tx.hints } : { kind: 'premium' });
   } else {
     // Another check already told the user about this order: only refresh the plan
     await PremiumStore.refresh();
