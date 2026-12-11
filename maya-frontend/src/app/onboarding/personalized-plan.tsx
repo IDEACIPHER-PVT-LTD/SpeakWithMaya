@@ -205,12 +205,15 @@ const FAQS: FAQItem[] = [
  * Starter" does) and show the dashboard with the purchase-success popup, the same ending as
  * every other Premium purchase. Not /onboarding/complete: that is the call-results screen,
  * which would show a call the learner may never have made, then the rating screen.
+ *
+ * The popup opens before the dashboard does, so the dashboard's first-visit tour sees it and
+ * waits until the learner closes it instead of starting on top of it.
  */
 async function finishOnboardingAfterPurchase(): Promise<void> {
+  await openPurchaseSuccess({ kind: 'premium' });
   OnboardingStore.setOnboardingCompleted();
   authService.syncStep('/(tabs)/dashboard');
   router.replace('/(tabs)/dashboard');
-  await openPurchaseSuccess({ kind: 'premium' });
   notifyStatsChanged();
 }
 
