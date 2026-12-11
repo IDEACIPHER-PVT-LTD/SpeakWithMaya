@@ -65,6 +65,14 @@ function CheckIcon({ size = 20 }: { size?: number }) {
 export const MAYA_ART = {
   thumbsUp: { source: require('@/assets/images/maya-celebrate.png'), ratio: 578 / 632 },
   waving: { source: require('@/assets/images/maya-wave-cheer.png'), ratio: 1241 / 1267 },
+  /** Premium is active: both fists up. */
+  celebrate: { source: require('@/assets/images/maya-premium-celebrate.png'), ratio: 757 / 785 },
+  /** Hints added: holding a glowing lightbulb. */
+  bulb: { source: require('@/assets/images/maya-hints-bulb.png'), ratio: 764 / 689 },
+  /** Hint packs: finger on chin, a lightbulb above. */
+  thinking: { source: require('@/assets/images/maya-hints-thinking.png'), ratio: 728 / 668 },
+  /** Payment still being confirmed: looking at her phone. */
+  confirming: { source: require('@/assets/images/maya-payment-confirming.png'), ratio: 764 / 595 },
 };
 export type MayaArt = keyof typeof MAYA_ART;
 
