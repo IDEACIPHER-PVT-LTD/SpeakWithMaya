@@ -66,6 +66,8 @@ jobs:
     name: Deploy (${{ matrix.target.name }})
     needs: build-and-push
     runs-on: ubuntu-latest
+    # A dropped SSH connection once left this job hanging for hours (2026-12-11)
+    timeout-minutes: 30
 
     strategy:
       fail-fast: false
@@ -115,22 +117,22 @@ jobs:
           run_ssh() {
             if [ "$USE_SSHPASS" = true ]; then
               sshpass -p "$VM_PASSWORD" ssh \
-                -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 \
+                -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
                 -o StrictHostKeyChecking=no \
                 -o PreferredAuthentications=password \
                 -o PubkeyAuthentication=no \
                 "$VM_USER@$VM_IP" "$@"
             else
-              ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o StrictHostKeyChecking=no \
+              ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=no \
                 "$VM_USER@$VM_IP" "$@"
             fi
           }
 
           run_rsync() {
             if [ "$USE_SSHPASS" = true ]; then
-              rsync -az --stats -e "sshpass -p '$VM_PASSWORD' ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o StrictHostKeyChecking=no -o PreferredAuthentications=password -o PubkeyAuthentication=no" "$@"
+              rsync -az --stats -e "sshpass -p '$VM_PASSWORD' ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=no -o PreferredAuthentications=password -o PubkeyAuthentication=no" "$@"
             else
-              rsync -az --stats -e "ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o StrictHostKeyChecking=no" "$@"
+              rsync -az --stats -e "ssh -o ControlMaster=auto -o ControlPath=/tmp/ssh-mux-%r@%h -o ControlPersist=300 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=no" "$@"
             fi
           }
 
@@ -168,8 +170,18 @@ jobs:
               pm2 save --force
             fi
 
-            # Recreate the container on the new image (brief restart; old one is stopped first)
-            docker compose up -d --remove-orphans maya-backend
+            # Recreate the container on the new image (brief restart; old one is stopped first).
+            # Detached with nohup and logged to a file: on 2026-12-11 the SSH connection dropped mid-swap,
+            # killing compose after it removed the old container but before it started the new one (site down).
+            nohup docker compose up -d --remove-orphans maya-backend > /tmp/maya-backend-up.log 2>&1 &
+            wait \$! || { cat /tmp/maya-backend-up.log; exit 1; }
+            cat /tmp/maya-backend-up.log
+
+            # Never leave the container created-but-stopped after a swap
+            if [ -z \"\$(docker ps -q --filter name=^maya-backend\$ --filter status=running)\" ]; then
+              echo \"maya-backend is not running after the swap; starting it\"
+              docker start maya-backend
+            fi
 
             # Wait for the healthcheck (boot takes ~1 min on the 2-vCPU VMs); fail the job if it never gets healthy
             for i in \$(seq 1 60); do
