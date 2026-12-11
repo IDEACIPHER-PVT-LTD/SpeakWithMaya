@@ -660,7 +660,8 @@ function DashboardScreen() {
     [handleOpenCreateSession],
   );
 
-  // First-visit guided tour: waits until the hero has loaded and no popup / XP fill is showing
+  // First-visit guided tour: waits until the hero has loaded and no popup / XP fill is showing,
+  // including the plan popups (Premium, hint packs, purchase success, announcement)
   const { attach: attachTourScroll, onScroll: onTourScroll } = useTourScrollContainer('dashboard');
   const startTourRef = useTourTarget('dashboard.start', { scrollKey: 'dashboard' });
   const scenariosTourRef = useTourTarget('dashboard.scenarios', { scrollKey: 'dashboard' });
@@ -669,6 +670,7 @@ function DashboardScreen() {
     resumeChecked &&
     Boolean(user) &&
     activePopup === null &&
+    premiumState.sheet === null &&
     !createSessionVisible &&
     !showProPassExpired &&
     !isResumingSession &&
