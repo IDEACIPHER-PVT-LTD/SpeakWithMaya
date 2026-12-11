@@ -1,10 +1,9 @@
 import React, { useEffect } from 'react';
 import { View, ActivityIndicator, Platform } from 'react-native';
 import { router } from 'expo-router';
-import { openPremiumSheet, PremiumStore } from '@/services/store/premium-store';
+import { openPremiumSheet, openPurchaseSuccess } from '@/services/store/premium-store';
 import { handlePaymentReturnFromUrl } from '@/services/payment/purchase';
 import { notifyStatsChanged } from '@/services/stats-events';
-import { mayaAlert } from '@/components/ui/alert-modal';
 
 /**
  * The old /upgrade page is now the Premium popup. This route stays so old links, bookmarks,
@@ -19,9 +18,8 @@ export default function UpgradeRedirect() {
       if (cancelled) return;
       router.replace('/(tabs)/dashboard');
       if (outcome === 'success') {
-        await PremiumStore.refresh();
+        await openPurchaseSuccess({ kind: 'premium' });
         notifyStatsChanged();
-        await mayaAlert.success('Premium is active. Enjoy unlimited practice with Maya!', 'Welcome to Premium');
       } else if (outcome === 'none' || outcome === 'cancelled') {
         setTimeout(() => openPremiumSheet('upgrade_link'), 350);
       }

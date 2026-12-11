@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ActivityIndicator, Image } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { fontStyle } from '@/theme/fonts';
 import { PlanModalFrame } from './plan-modal-frame';
+import { MAYA_ART } from './premium-sheet';
 import { formatLkr, type HintPack, type MyPlan } from '@/services/payment/billing-api';
 import { purchase, type PurchaseOutcome } from '@/services/payment/purchase';
+
+/** Width of the thinking Maya above the title. */
+const MAYA_WIDTH = 120;
 
 const PACK_COLORS = [
   { bg: '#E0F2FE', fg: '#0284C7' },
@@ -74,6 +78,13 @@ export function HintPacksSheet({
   return (
     <PlanModalFrame visible={visible} onClose={onClose} maxWidth={520}>
       <View style={styles.body}>
+        <Image
+          source={MAYA_ART.thinking.source}
+          style={[styles.maya, { height: MAYA_WIDTH * MAYA_ART.thinking.ratio }]}
+          resizeMode="contain"
+          accessibilityIgnoresInvertColors
+          accessible={false}
+        />
         <Text style={styles.kicker}>{reason === 'hint_limit' ? 'OUT OF HINTS' : 'EXTRA HINTS'}</Text>
         <Text style={styles.title}>
           Never get <Text style={styles.highlight}>stuck</Text> again
@@ -159,6 +170,7 @@ export function HintPacksSheet({
 
 const styles = StyleSheet.create({
   body: { paddingHorizontal: 20, paddingTop: 30, paddingBottom: 22 },
+  maya: { width: MAYA_WIDTH, alignSelf: 'center', marginBottom: 6 },
   kicker: { ...fontStyle('inter', 'bold'), fontSize: 11, letterSpacing: 1.4, color: '#6366F1', textAlign: 'center' },
   title: { ...fontStyle('outfit', 'bold'), fontSize: 25, color: '#0C1B33', textAlign: 'center', marginTop: 6 },
   highlight: { color: '#2F5BFF' },

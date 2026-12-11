@@ -2,14 +2,16 @@ import React, { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import { usePathname } from 'expo-router';
 import { useOnboardingStore } from '@/services/store/onboarding-store';
-import { PremiumStore, usePremiumState } from '@/services/store/premium-store';
+import { PremiumStore, openPurchaseSuccess, usePremiumState } from '@/services/store/premium-store';
 import { billingApi, DEFAULT_PREMIUM, type MyPlan, type PlanAnnouncementKind } from '@/services/payment/billing-api';
 import { notifyStatsChanged } from '@/services/stats-events';
-import { mayaAlert } from '@/components/ui/alert-modal';
 import { PremiumSheet } from './premium-sheet';
 import { handlePaymentReturnFromUrl } from '@/services/payment/purchase';
+import { resumePendingPurchases } from '@/services/payment/pending-purchase-tracker';
 import { HintPacksSheet } from './hint-packs-sheet';
 import { PlanAnnouncementModal } from './plan-announcement-modal';
+import { PurchaseSuccessModal } from './purchase-success-modal';
+import { PaymentPendingModal } from './payment-pending-modal';
 
 /** Screens where the one-time plan announcement may pop up (the main app tabs, not calls or onboarding). */
 function isAnnouncementScreen(path: string): boolean {
@@ -77,7 +79,10 @@ function previewAllowed(): boolean {
  *
  * Dev preview (local only): open any app URL with ?previewPopup=<name>, where name is one of
  * premium, premium_active, premium_daily_limit, hints, hints_limit, plan_moved, plan_moved_pro,
- * plan_moved_3m, meet_premium. Uses sample data and never charges.
+ * plan_moved_3m, meet_premium, purchase_premium, purchase_hints, purchase_pending,
+ * purchase_pending_hints, purchase_pending_slow. Uses sample data and never charges.
+ * purchase_pending(_hints) shows "Confirming your payment", then the success popup a few seconds
+ * later, as when PayHere's confirmation arrives late. purchase_pending_slow stays in the slow state.
  */
 export function PlanPopupsHost() {
   const { myPlan, sheet, preview } = usePremiumState();
@@ -91,7 +96,22 @@ export function PlanPopupsHost() {
     const name = new URLSearchParams(window.location.search).get('previewPopup');
     if (!name) return;
     PremiumStore.setPreviewPlan(previewPlan(name));
-    if (name.startsWith('premium')) {
+    if (name === 'purchase_premium') {
+      PremiumStore.setPreviewPlan(previewPlan('premium_active'));
+      PremiumStore.open({ kind: 'purchaseSuccess', purchase: { kind: 'premium' } });
+    } else if (name === 'purchase_pending_slow') {
+      PremiumStore.open({ kind: 'paymentPending', purchase: { kind: 'premium' }, slow: true });
+    } else if (name === 'purchase_pending' || name === 'purchase_pending_hints') {
+      const hints = name === 'purchase_pending_hints';
+      if (!hints) PremiumStore.setPreviewPlan(previewPlan('premium_active'));
+      PremiumStore.open({ kind: 'paymentPending', purchase: hints ? { kind: 'hints' } : { kind: 'premium' } });
+      // A late confirmation does not know the hint count, so none is passed here
+      setTimeout(() => {
+        PremiumStore.open({ kind: 'purchaseSuccess', purchase: hints ? { kind: 'hints' } : { kind: 'premium' } });
+      }, 5000);
+    } else if (name === 'purchase_hints') {
+      PremiumStore.open({ kind: 'purchaseSuccess', purchase: { kind: 'hints', added: 60, packName: 'Value Pack' } });
+    } else if (name.startsWith('premium')) {
       PremiumStore.open({ kind: 'premium', reason: name === 'premium_daily_limit' ? 'daily_limit' : undefined });
     } else if (name.startsWith('hints')) {
       PremiumStore.open({ kind: 'hints', reason: name === 'hints_limit' ? 'hint_limit' : undefined });
@@ -108,11 +128,16 @@ export function PlanPopupsHost() {
     if (/personalized-plan|\/account|\/admin|\/upgrade/.test(pathname)) return;
     void handlePaymentReturnFromUrl().then(async (outcome) => {
       if (outcome === 'success') {
-        await PremiumStore.refresh();
+        await openPurchaseSuccess({ kind: 'premium' });
         notifyStatsChanged();
-        await mayaAlert.success('Premium is active. Enjoy unlimited practice with Maya!', 'Welcome to Premium');
       }
     });
+  }, [accessToken]);
+
+  // Check again any payment that was still being confirmed when the page last closed
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !accessToken) return;
+    resumePendingPurchases();
   }, [accessToken]);
 
   // Load the plan summary once signed in; clear it on sign-out
@@ -141,13 +166,11 @@ export function PlanPopupsHost() {
 
   const close = () => PremiumStore.close();
 
-  const afterPurchase = async (message: string, title: string) => {
+  /** Swaps the buy popup for the success popup, showing what the payment unlocked. */
+  const afterPurchase = async (purchase: Parameters<typeof openPurchaseSuccess>[0]) => {
     close();
-    if (!preview) {
-      await PremiumStore.refresh();
-      notifyStatsChanged();
-    }
-    await mayaAlert.success(message, title);
+    await openPurchaseSuccess(purchase, { skipRefresh: preview });
+    if (!preview) notifyStatsChanged();
   };
 
   const closeAnnouncement = () => {
@@ -166,12 +189,9 @@ export function PlanPopupsHost() {
         onBuyHints={() => PremiumStore.open({ kind: 'hints', source: 'premium_sheet' })}
         onPurchased={(outcome) => {
           if (outcome === 'success') {
-            void afterPurchase(
-              'Premium is active. Enjoy unlimited practice with Maya!',
-              'Welcome to Premium',
-            );
+            void afterPurchase({ kind: 'premium' });
           } else if (outcome === 'pending') {
-            close();
+            // The "Confirming your payment" popup is already showing; keep it open
             void PremiumStore.refresh();
           }
         }}
@@ -185,13 +205,19 @@ export function PlanPopupsHost() {
         onSeePremium={() => PremiumStore.open({ kind: 'premium', source: 'hints_sheet', reason: 'hint_limit' })}
         onPurchased={(outcome, pack) => {
           if (outcome === 'success') {
-            void afterPurchase(`+${pack.hints} hints added to your account.`, 'Hints added');
+            void afterPurchase({ kind: 'hints', added: pack.hints, packName: pack.name });
           } else if (outcome === 'pending') {
-            close();
+            // The "Confirming your payment" popup is already showing; keep it open
             void PremiumStore.refresh();
           }
         }}
       />
+      {sheet?.kind === 'paymentPending' && (
+        <PaymentPendingModal visible purchase={sheet.purchase} slow={sheet.slow} onClose={close} />
+      )}
+      {sheet?.kind === 'purchaseSuccess' && (
+        <PurchaseSuccessModal visible purchase={sheet.purchase} myPlan={myPlan} onClose={close} />
+      )}
       {sheet?.kind === 'announcement' && (
         <PlanAnnouncementModal
           visible
