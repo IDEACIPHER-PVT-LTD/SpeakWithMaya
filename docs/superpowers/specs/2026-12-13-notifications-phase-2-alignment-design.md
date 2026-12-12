@@ -120,6 +120,17 @@ inviting you to chat: warm, casual, encouraging, never nagging or guilt-tripping
 one light emoji. Sinhala is spoken Sinhala with everyday English words kept. English mirrors the Sinhala
 in meaning and warmth rather than translating it word for word.
 
+Per message (user's rules, 2026-12-13):
+- Daily reminder: never make the learner feel guilty; invite them into a conversation.
+- Streak at risk: celebrate the progress; never threaten to take it away.
+- Win-back: reconnecting with a friend, not a warning.
+- Weekly summary: the learner's own numbers make it meaningful.
+- No practice: encouraging; never make an inactive learner feel bad.
+
+Every number in a message comes from the learner's real activity at send time: streak days from their
+practice days, weekly minutes and days from the last 7 days' sessions, days away from their last practice
+day. No number is typed into a template.
+
 ### Wording
 
 Style set by the user's own example (the daily reminder): spoken Sinhala, English words kept, a light
@@ -129,7 +140,7 @@ emoji. A native speaker checks all five before release.
 |---|---|---|
 | Daily reminder | අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀 | මායා එක්ක පොඩි chat එකක් දාමුද? විනාඩි කිහිපයක් English කතා කරමු! 😊 |
 | Streak at risk | ඔයාගේ දවස් {streak} streak එක! 🔥 | දවස් {streak}ක් දිගටම practice කළා! අදත් මායා එක්ක පොඩි chat එකක් දාලා streak එක දිගටම තියාගමුද? |
-| 3-day win-back | මායාට ඔයාව මතක් වුණා 🥺 | අපි අන්තිමට chat කරලා දවස් 3ක් නේද? අද විනාඩි 2කින් ආයෙත් පටන් ගමුද? ❤️ |
+| 3-day win-back | මායාට ඔයාව මතක් වුණා 🥺 | අපි අන්තිමට chat කරලා දවස් {days_away}ක් නේද? අද විනාඩි 2කින් ආයෙත් පටන් ගමුද? ❤️ |
 | Weekly summary | මේ සතියේ ඔයා නියමයි! 🎉 | දවස් {days}ක්, විනාඩි {minutes}ක්! ඔයා මේ සතියේ හොඳට practice කළා. ලබන සතියෙත් මේ ගමන යමු! 💪 |
 | Weekly summary, no practice | මේ සතියේ අපි ආයෙත් පටන් ගමුද? ✨ | මේ සතියේ තාම chat එකක් දැම්මේ නැහැ නේද? කමක් නෑ! අද මායා එක්ක පොඩි කතාවකින් පටන් ගමු. ❤️ |
 
@@ -139,11 +150,11 @@ These are the user's final Sinhala texts (2026-12-13); use them exactly, filling
 |---|---|---|
 | Daily reminder | Haven't chatted with Maya yet today? 👀 | How about a quick chat? Let's speak a little English together! 😊 |
 | Streak at risk | Your {streak}-day streak! 🔥 | {streak} days of practice in a row! Want to keep it going with a quick chat with Maya today? |
-| 3-day win-back | Maya was thinking of you 🥺 | It's been 3 days since we last chatted, hasn't it? Let's pick it up again with just 2 minutes today ❤️ |
+| 3-day win-back | Maya was thinking of you 🥺 | It's been {days_away} since we last chatted, hasn't it? Let's pick it up again with just 2 minutes today ❤️ |
 | Weekly summary | You did great this week! 🎉 | {days}, {minutes}! You practised really well this week. Let's keep it going next week! 💪 |
 | Weekly summary, no practice | Shall we start fresh this week? ✨ | No chats with Maya yet this week? That's okay! Let's start with a little chat today ❤️ |
 
-In English, `{days}` and `{minutes}` are filled with the unit and the right plural ("1 day", "4 days",
+In English, `{days}`, `{minutes}` and `{days_away}` are filled with the unit and the right plural ("1 day", "4 days",
 "23 minutes").
 
 ## Testing
