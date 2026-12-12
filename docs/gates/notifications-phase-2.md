@@ -93,6 +93,8 @@ never against production.
   moves it to the linked page (History); no new tab. Click recorded as opened.
 - macOS "Summarize notifications" (Apple Intelligence) and Focus can delay or hold web banners;
   that is a Mac setting, not the app. The notification still lands in Notification Center.
+- Settings (reminders on/off, reminder time) are kept after closing and reopening the app.
+- Not tested: Chrome (not installed), iPhone (needs an iOS dev build).
 
 ## Known limits / not in Phase 2
 - English only (Sinhala is Phase 3). No getting-started messages for learners who never practised,
