@@ -43,6 +43,10 @@ const DEFERRED_BATCH = 200;
 /** FCM keeps a message at most 28 days (docs/facts.md, "Push expiry and replace"); at least a minute. */
 const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 2_419_200;
+/** The after-call Premium offer pauses for this long after this many dismissals in a row. */
+const OFFER_TYPE = 'premium_offer';
+const OFFER_DISMISSALS_TO_PAUSE = 3;
+const OFFER_PAUSE_MS = 14 * 24 * 3_600_000;
 
 @Injectable()
 export class NotificationsService {
@@ -85,8 +89,35 @@ export class NotificationsService {
     return toPreferences(next);
   }
 
-  async markEvent(userId: string, logId: string, event: 'opened' | 'clicked'): Promise<void> {
+  async markEvent(userId: string, logId: string, event: 'opened' | 'clicked' | 'dismissed'): Promise<void> {
     await this.store.markLog(userId, logId, event, this.clock());
+  }
+
+  /**
+   * Whether to show the after-call Premium offer: Starter learners only, and not for 14 days after
+   * they closed it 3 times in a row (a click resets the run). A yes is logged as an in-app row.
+   */
+  async premiumOffer(userId: string): Promise<{ show: boolean; logId?: string }> {
+    const now = this.clock();
+    const tier = await this.store.planTier(userId);
+    if (tier !== null && tier !== 'starter') return { show: false };
+    const recent = await this.store.recentOffers(userId, OFFER_TYPE, OFFER_DISMISSALS_TO_PAUSE);
+    const paused =
+      recent.length === OFFER_DISMISSALS_TO_PAUSE &&
+      recent.every((o) => o.dismissedAt && !o.clickedAt) &&
+      now.getTime() - recent[0].dismissedAt!.getTime() < OFFER_PAUSE_MS;
+    if (paused) return { show: false };
+    const logId = await this.store.insertLog({
+      userId,
+      type: OFFER_TYPE,
+      category: 'offers',
+      channel: 'in_app',
+      status: 'shown',
+      deviceCount: 0,
+      holdout: false,
+      sentAt: now,
+    });
+    return logId ? { show: true, logId } : { show: false };
   }
 
   async setKillSwitch(on: boolean, by: string): Promise<void> {

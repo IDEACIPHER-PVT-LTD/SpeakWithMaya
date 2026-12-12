@@ -52,8 +52,8 @@ export class NotificationEventDto {
   @IsUUID()
   logId!: string;
 
-  @IsIn(['opened', 'clicked'])
-  event!: 'opened' | 'clicked';
+  @IsIn(['opened', 'clicked', 'dismissed'])
+  event!: 'opened' | 'clicked' | 'dismissed';
 }
 
 export class AdminTestPushDto {

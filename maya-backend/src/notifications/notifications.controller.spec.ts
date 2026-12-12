@@ -13,6 +13,7 @@ function setup() {
     getPreferences: vi.fn().mockResolvedValue({ reminders: true }),
     updatePreferences: vi.fn().mockResolvedValue({ reminders: false }),
     markEvent: vi.fn().mockResolvedValue(undefined),
+    premiumOffer: vi.fn().mockResolvedValue({ show: true, logId: LOG_ID }),
     sendToUser: vi.fn().mockResolvedValue({ logId: LOG_ID, status: 'sent' }),
     setKillSwitch: vi.fn().mockResolvedValue(undefined),
   };
@@ -127,7 +128,21 @@ describe('Notifications DTO validation', () => {
     }
   });
 
-  it('accepts only opened or clicked events with a uuid', async () => {
+  it('controller accepts dismissed events', async () => {
+    await expect(validate(NotificationEventDto, { logId: LOG_ID, event: 'dismissed' })).resolves.toBeTruthy();
+    const { controller, service } = setup();
+    await controller.event({ logId: LOG_ID, event: 'dismissed' } as NotificationEventDto, 'Bearer good');
+    expect(service.markEvent).toHaveBeenCalledWith('user-1', LOG_ID, 'dismissed');
+  });
+
+  it('premium offer check is for the signed-in learner only', async () => {
+    const { controller, service } = setup();
+    await expect(controller.premiumOffer(undefined)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(await controller.premiumOffer('Bearer good')).toEqual({ show: true, logId: LOG_ID });
+    expect(service.premiumOffer).toHaveBeenCalledWith('user-1');
+  });
+
+  it('accepts only opened, clicked or dismissed events with a uuid', async () => {
     await expect(validate(NotificationEventDto, { logId: LOG_ID, event: 'opened' })).resolves.toBeTruthy();
     await expect(validate(NotificationEventDto, { logId: 'x', event: 'opened' })).rejects.toBeInstanceOf(BadRequestException);
     await expect(validate(NotificationEventDto, { logId: LOG_ID, event: 'converted' })).rejects.toBeInstanceOf(BadRequestException);

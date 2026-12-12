@@ -65,6 +65,13 @@ export class NotificationsController {
     await this.notifications.markEvent(this.userFrom(auth), dto.logId, dto.event);
   }
 
+  /** Asks whether to show the after-call Premium offer now; logs it as shown when the answer is yes. */
+  @Post('notifications/in-app/premium-offer')
+  @HttpCode(200)
+  async premiumOffer(@Headers('authorization') auth?: string): Promise<{ show: boolean; logId?: string }> {
+    return this.notifications.premiumOffer(this.userFrom(auth));
+  }
+
   // ── Admin ────────────────────────────────────────────────────────────────────────────────
 
   /** Sends a test push to one learner. Transactional, so caps and quiet hours don't block it. */

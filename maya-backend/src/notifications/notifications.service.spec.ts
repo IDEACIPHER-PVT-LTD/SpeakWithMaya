@@ -334,3 +334,80 @@ describe('NotificationsService quiet hours hold (Phase 2 alignment)', () => {
     expect(sender.calls[0].msg).toMatchObject({ tag: 'maya-daily_reminder', ttlSeconds: 12 * 3600 });
   });
 });
+
+describe('NotificationsService.premiumOffer (Phase 2 alignment)', () => {
+  const DAY_MS = 86_400_000;
+  function offerRows(store: MemoryNotificationStore, rows: { daysAgo: number; dismissed?: boolean; clicked?: boolean }[]) {
+    for (const r of rows) {
+      const at = new Date(NOON.getTime() - r.daysAgo * DAY_MS);
+      store.log.push({
+        id: `o-${r.daysAgo}`, userId: U, type: 'premium_offer', category: 'offers', channel: 'in_app', status: 'shown',
+        deviceCount: 0, holdout: false, sentAt: at, openedAt: null,
+        clickedAt: r.clicked ? at : null, dismissedAt: r.dismissed ? at : null,
+      });
+    }
+  }
+
+  it('shows the offer to a Starter learner and logs it in-app', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'starter');
+    const r = await svc.premiumOffer(U);
+    expect(r.show).toBe(true);
+    expect(store.log.find((l) => l.id === r.logId)).toMatchObject({
+      type: 'premium_offer', category: 'offers', channel: 'in_app', status: 'shown', userId: U,
+    });
+  });
+
+  it('hides it for 14 days after 3 dismissals in a row', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'starter');
+    offerRows(store, [{ daysAgo: 13, dismissed: true }, { daysAgo: 14, dismissed: true }, { daysAgo: 15, dismissed: true }]);
+    expect(await svc.premiumOffer(U)).toEqual({ show: false });
+    const later = setup();
+    later.store.tiers.set(U, 'starter');
+    offerRows(later.store, [{ daysAgo: 15, dismissed: true }, { daysAgo: 16, dismissed: true }, { daysAgo: 17, dismissed: true }]);
+    expect((await later.svc.premiumOffer(U)).show).toBe(true);
+  });
+
+  it('two dismissals do not pause it', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'starter');
+    offerRows(store, [{ daysAgo: 1, dismissed: true }, { daysAgo: 2, dismissed: true }]);
+    expect((await svc.premiumOffer(U)).show).toBe(true);
+  });
+
+  it('a click resets the count', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'starter');
+    offerRows(store, [{ daysAgo: 1, clicked: true }, { daysAgo: 2, dismissed: true }, { daysAgo: 3, dismissed: true }, { daysAgo: 4, dismissed: true }]);
+    expect((await svc.premiumOffer(U)).show).toBe(true);
+  });
+
+  it('never shows it to Premium learners and logs nothing', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'premium');
+    expect(await svc.premiumOffer(U)).toEqual({ show: false });
+    expect(store.log).toHaveLength(0);
+  });
+
+  it('in-app offer rows do not count toward push caps', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'starter');
+    await svc.registerDevice(U, 'web', 'tok');
+    await svc.premiumOffer(U);
+    await svc.premiumOffer(U);
+    store.log.forEach((l) => (l.status = 'sent')); // even if counted as sent, in-app rows stay out
+    const r = await svc.sendToUser(U, {
+      type: 'daily_reminder', category: 'reminders', cooldownHours: 0, message: MSG, expiresAt: new Date('2026-12-12T18:30:00Z'),
+    });
+    expect(r.status).toBe('sent');
+  });
+
+  it('dismissed events are recorded once', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'starter');
+    const { logId } = await svc.premiumOffer(U);
+    await svc.markEvent(U, logId!, 'dismissed');
+    expect(store.log[0].dismissedAt?.toISOString()).toBe(NOON.toISOString());
+  });
+});
