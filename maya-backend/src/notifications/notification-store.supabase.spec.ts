@@ -56,3 +56,46 @@ describe('SupabaseNotificationStore.insertLog', () => {
     await expect(new SupabaseNotificationStore(db).insertLog(row)).rejects.toThrow('no table');
   });
 });
+
+describe('SupabaseNotificationStore scheduler reads', () => {
+  it('practiceSessions filters by user ids, since and at least 60 s', async () => {
+    const { db, calls } = fakeDb({
+      data: [{ user_id: 'u1', start_time: '2026-12-11T04:30:00Z', duration_seconds: 300 }],
+      error: null,
+    });
+    const since = new Date('2026-11-28T00:00:00Z');
+    const out = await new SupabaseNotificationStore(db).practiceSessions(['u1', 'u2'], since);
+    expect(calls).toContainEqual(['from', ['sessions']]);
+    expect(calls).toContainEqual(['in', ['user_id', ['u1', 'u2']]]);
+    expect(calls).toContainEqual(['gte', ['start_time', since.toISOString()]]);
+    expect(calls).toContainEqual(['gte', ['duration_seconds', 60]]);
+    expect(out.get('u1')).toEqual([{ startTime: new Date('2026-12-11T04:30:00Z'), durationSeconds: 300 }]);
+    expect(out.has('u2')).toBe(false);
+  });
+
+  it('listPushUserIds returns each user once', async () => {
+    const { db } = fakeDb({ data: [{ user_id: 'a' }, { user_id: 'a' }, { user_id: 'b' }], error: null });
+    expect((await new SupabaseNotificationStore(db).listPushUserIds()).sort()).toEqual(['a', 'b']);
+  });
+
+  it('splits long id lists into chunks of 200', async () => {
+    const { db, calls } = fakeDb({ data: [], error: null });
+    const ids = Array.from({ length: 450 }, (_, i) => `u${i}`);
+    await new SupabaseNotificationStore(db).dailyGoals(ids);
+    const ins = calls.filter(([op]) => op === 'in').map(([, args]) => (args[1] as string[]).length);
+    expect(ins).toEqual([200, 200, 50]);
+  });
+
+  it('getPrefsMany and dailyGoals map rows by user', async () => {
+    const prefs = fakeDb({
+      data: [{ user_id: 'u1', reminders: true, progress: false, offers: false, reminder_hour: 7, offers_consent_at: null, offers_consent_source: null }],
+      error: null,
+    });
+    const p = await new SupabaseNotificationStore(prefs.db).getPrefsMany(['u1']);
+    expect(p.get('u1')).toMatchObject({ reminders: true, progress: false, reminderHour: 7 });
+    const goals = fakeDb({ data: [{ id: 'u1', daily_goal_minutes: 15 }, { id: 'u2', daily_goal_minutes: null }], error: null });
+    const g = await new SupabaseNotificationStore(goals.db).dailyGoals(['u1', 'u2']);
+    expect(g.get('u1')).toBe(15);
+    expect(g.has('u2')).toBe(false);
+  });
+});

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { LogEntry } from './notification-policy.js';
 import type { NewLogRow, NotificationStore, Platform, PrefsRow } from './notification-store.js';
+import type { PracticeSession } from './practice.js';
 
 interface MemoryLogRow extends NewLogRow {
   id: string;
@@ -14,6 +15,8 @@ export class MemoryNotificationStore implements NotificationStore {
   prefs = new Map<string, PrefsRow>();
   log: MemoryLogRow[] = [];
   practice = new Map<string, Date>();
+  sessions = new Map<string, PracticeSession[]>();
+  goals = new Map<string, number>();
   killSwitch = false;
   private dedupe = new Set<string>();
 
@@ -68,6 +71,26 @@ export class MemoryNotificationStore implements NotificationStore {
     if (field === 'clicked' && !row.clickedAt) row.clickedAt = at;
   }
   async lastPracticeAt(userId: string): Promise<Date | null> {
-    return this.practice.get(userId) ?? null;
+    const times = [this.practice.get(userId), ...(this.sessions.get(userId) ?? []).map((s) => s.startTime)].filter(
+      (t): t is Date => !!t,
+    );
+    return times.length ? new Date(Math.max(...times.map((t) => t.getTime()))) : null;
+  }
+  async listPushUserIds(): Promise<string[]> {
+    return [...new Set([...this.devices.values()].map((d) => d.userId))];
+  }
+  async getPrefsMany(userIds: string[]): Promise<Map<string, PrefsRow>> {
+    return new Map(userIds.filter((u) => this.prefs.has(u)).map((u) => [u, { ...this.prefs.get(u)! }]));
+  }
+  async practiceSessions(userIds: string[], since: Date): Promise<Map<string, PracticeSession[]>> {
+    const out = new Map<string, PracticeSession[]>();
+    for (const u of userIds) {
+      const list = (this.sessions.get(u) ?? []).filter((s) => s.startTime >= since && s.durationSeconds >= 60);
+      if (list.length) out.set(u, list);
+    }
+    return out;
+  }
+  async dailyGoals(userIds: string[]): Promise<Map<string, number>> {
+    return new Map(userIds.filter((u) => this.goals.has(u)).map((u) => [u, this.goals.get(u)!]));
   }
 }

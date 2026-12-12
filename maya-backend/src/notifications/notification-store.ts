@@ -1,4 +1,5 @@
 import type { Category, LogEntry } from './notification-policy.js';
+import type { PracticeSession } from './practice.js';
 
 export type Platform = 'web' | 'android' | 'ios';
 
@@ -43,6 +44,16 @@ export interface NotificationStore {
   /** Set opened_at / clicked_at on the learner's own row, once. */
   markLog(userId: string, logId: string, field: 'opened' | 'clicked', at: Date): Promise<void>;
   lastPracticeAt(userId: string): Promise<Date | null>;
+
+  // ── Scheduler reads ──
+  /** Every learner with at least one push device, once each. */
+  listPushUserIds(): Promise<string[]>;
+  /** Saved preferences; learners with none saved are missing (caller applies defaults). */
+  getPrefsMany(userIds: string[]): Promise<Map<string, PrefsRow>>;
+  /** Sessions of at least 60 s started at or after `since`; learners with none are missing. */
+  practiceSessions(userIds: string[], since: Date): Promise<Map<string, PracticeSession[]>>;
+  /** profiles.daily_goal_minutes; learners without one are missing. */
+  dailyGoals(userIds: string[]): Promise<Map<string, number>>;
 }
 
 export const NOTIFICATION_STORE = Symbol('NOTIFICATION_STORE');
