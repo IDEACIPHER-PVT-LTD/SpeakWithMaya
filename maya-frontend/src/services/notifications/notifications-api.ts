@@ -62,8 +62,24 @@ export async function updatePreferences(
   return (await res.json()) as NotificationPreferences;
 }
 
-/** Reports a tap on a push. Never throws: tracking must not break navigation. */
-export async function reportNotificationEvent(logId: string, event: 'opened' | 'clicked'): Promise<void> {
+/**
+ * Asks whether to show the after-call Premium offer now (Starter only; paused for 14 days after
+ * 3 dismissals). Any failure means no offer.
+ */
+export async function checkPremiumOffer(): Promise<{ show: boolean; logId?: string }> {
+  try {
+    const res = await call('POST', '/v1/notifications/in-app/premium-offer');
+    const body = (await res.json()) as { show?: unknown; logId?: unknown };
+    if (body.show !== true) return { show: false };
+    return typeof body.logId === 'string' ? { show: true, logId: body.logId } : { show: true };
+  } catch (err) {
+    if (__DEV__) console.warn('[Offer] check failed', err);
+    return { show: false };
+  }
+}
+
+/** Reports a tap on a push, or a click/dismiss of an in-app message. Never throws: tracking must not break navigation. */
+export async function reportNotificationEvent(logId: string, event: 'opened' | 'clicked' | 'dismissed'): Promise<void> {
   try {
     await call('POST', '/v1/notifications/events', { logId, event });
     if (__DEV__) console.log(`[Push] reported ${event} for ${logId}`);

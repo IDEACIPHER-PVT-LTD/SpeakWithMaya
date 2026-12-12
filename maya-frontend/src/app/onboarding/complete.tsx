@@ -215,7 +215,7 @@ export default function SessionCompleteScreen() {
 
   // A call that ended because the daily minutes ran out offers Premium once the screen settles.
   useEffect(() => {
-    const timer = setTimeout(() => PremiumStore.openQueuedAfterCall('call_complete'), 1500);
+    const timer = setTimeout(() => void PremiumStore.openQueuedAfterCall('call_complete'), 1500);
     return () => clearTimeout(timer);
   }, []);
 

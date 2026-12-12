@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { billingApi, type MyPlan, type PlanAnnouncementKind } from '@/services/payment/billing-api';
 import type { MyComplaint } from '@/services/auth/auth-service';
+import { checkPremiumOffer } from '@/services/notifications/notifications-api';
 import { createQueuedOffer } from './queued-offer';
 
 /**
@@ -9,7 +10,13 @@ import { createQueuedOffer } from './queued-offer';
  * The popups themselves are rendered once, by <PlanPopupsHost/> in the root layout.
  */
 export type PlanSheet =
-  | { kind: 'premium'; source?: string; reason?: 'daily_limit' | 'hint_limit' | 'roadmap_locked' | 'feature' }
+  | {
+      kind: 'premium';
+      source?: string;
+      reason?: 'daily_limit' | 'hint_limit' | 'roadmap_locked' | 'feature';
+      /** Set for the after-call offer: the server's log row, for reporting dismiss and click. */
+      offerLogId?: string;
+    }
   | { kind: 'hints'; source?: string; reason?: 'hint_limit' }
   | { kind: 'announcement'; announcement: PlanAnnouncementKind; fromPlanLabel?: string }
   | { kind: 'purchaseSuccess'; purchase: PurchasedItem }
@@ -92,10 +99,22 @@ export const PremiumStore = {
     queuedAfterCall.set(reason);
   },
 
-  /** Opens the queued Premium popup, once. Does nothing if none is queued or a popup is open. */
-  openQueuedAfterCall(source: string) {
+  /**
+   * Opens the queued Premium popup, once, if the server agrees (it pauses the offer after repeated
+   * dismissals). Does nothing if none is queued, the check fails, or another popup is open.
+   */
+  async openQueuedAfterCall(source: string): Promise<void> {
     const reason = queuedAfterCall.take();
-    if (reason && !state.sheet) set({ sheet: { kind: 'premium', source, reason } });
+    if (!reason) return;
+    let offer: { show: boolean; logId?: string };
+    try {
+      offer = await checkPremiumOffer();
+    } catch {
+      return;
+    }
+    if (offer.show && !state.sheet) {
+      set({ sheet: { kind: 'premium', source, reason, ...(offer.logId ? { offerLogId: offer.logId } : {}) } });
+    }
   },
 
   clear() {

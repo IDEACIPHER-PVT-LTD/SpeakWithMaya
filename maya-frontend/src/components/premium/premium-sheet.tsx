@@ -346,6 +346,7 @@ export function PremiumSheet({
   preview,
   onPurchased,
   onBuyHints,
+  onBuyStart,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -354,6 +355,8 @@ export function PremiumSheet({
   preview?: boolean;
   onPurchased: (outcome: PurchaseOutcome) => void;
   onBuyHints: () => void;
+  /** Called when the learner taps buy, before checkout opens (on web the page may leave for PayHere). */
+  onBuyStart?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const isPhone = usePlanPopupIsPhone();
@@ -364,6 +367,7 @@ export function PremiumSheet({
   const priceNow = intro ? premium.introPriceLkr : premium.priceLkr;
 
   const handleBuy = async () => {
+    onBuyStart?.();
     if (preview) {
       onPurchased('success');
       return;
