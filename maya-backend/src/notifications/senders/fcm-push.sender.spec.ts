@@ -15,6 +15,33 @@ describe('isDeadTokenCode', () => {
 });
 
 describe('FcmPushSender.send', () => {
+  it('carries expiry and a replace tag on every platform', async () => {
+    const sendEachForMulticast = vi.fn().mockResolvedValue({ responses: [{ success: true }] });
+    const sender = new FcmPushSender({ sendEachForMulticast } as any, 'https://app.speakwithmaya.com');
+    await sender.send(['t1'], { title: 'a', body: 'b', link: '/dashboard', ttlSeconds: 600, tag: 'maya-daily_reminder' });
+    const m = sendEachForMulticast.mock.calls[0][0];
+    expect(m.android).toMatchObject({ ttl: 600_000, notification: { tag: 'maya-daily_reminder' } });
+    expect(m.webpush).toMatchObject({
+      headers: { TTL: '600' },
+      notification: { tag: 'maya-daily_reminder' },
+      fcmOptions: { link: 'https://app.speakwithmaya.com/dashboard' },
+    });
+    expect(m.apns?.headers?.['apns-collapse-id']).toBe('maya-daily_reminder');
+    const exp = Number(m.apns?.headers?.['apns-expiration']);
+    expect(exp).toBeGreaterThan(Date.now() / 1000);
+    expect(exp).toBeLessThanOrEqual(Math.ceil(Date.now() / 1000) + 600);
+  });
+
+  it('leaves the message unchanged without ttl or tag', async () => {
+    const sendEachForMulticast = vi.fn().mockResolvedValue({ responses: [{ success: true }] });
+    const sender = new FcmPushSender({ sendEachForMulticast } as any, 'https://app.speakwithmaya.com');
+    await sender.send(['t1'], { title: 'a', body: 'b', link: '/dashboard' });
+    const m = sendEachForMulticast.mock.calls[0][0];
+    expect(m.android).toBeUndefined();
+    expect(m.apns).toBeUndefined();
+    expect(m.webpush).toEqual({ fcmOptions: { link: 'https://app.speakwithmaya.com/dashboard' } });
+  });
+
   it('adds the log id to a web link that already has a query, and leaves it off when there is none', async () => {
     const sendEachForMulticast = vi.fn().mockResolvedValue({ responses: [{ success: true }] });
     const sender = new FcmPushSender({ sendEachForMulticast } as any, 'https://app.speakwithmaya.com');

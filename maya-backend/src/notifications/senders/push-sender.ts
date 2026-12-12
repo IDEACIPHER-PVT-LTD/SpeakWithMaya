@@ -5,6 +5,10 @@ export interface PushMessage {
   /** App path, e.g. "/dashboard". Always starts with "/". */
   link: string;
   data?: Record<string, string>;
+  /** Seconds the push stays worth delivering; after that the push service and the device drop it. */
+  ttlSeconds?: number;
+  /** A newer push with the same tag replaces the older one on the device. */
+  tag?: string;
 }
 
 /** Outcome per device token. `dead` = the token is no longer valid and should be deleted. */

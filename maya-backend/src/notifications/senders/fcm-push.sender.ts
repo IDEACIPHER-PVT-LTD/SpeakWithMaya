@@ -45,6 +45,25 @@ export class FcmPushSender implements PushSender {
       data: { link: msg.link, ...(msg.data ?? {}) },
       webpush: { fcmOptions: { link: this.webLink(msg) } },
     };
+    // Expiry and replace-by-tag per platform (docs/facts.md, "Push expiry and replace").
+    const { ttlSeconds, tag } = msg;
+    if (ttlSeconds != null || tag) {
+      message.android = {
+        ...(ttlSeconds != null ? { ttl: ttlSeconds * 1000 } : {}),
+        ...(tag ? { notification: { tag } } : {}),
+      };
+      message.webpush = {
+        ...message.webpush,
+        ...(ttlSeconds != null ? { headers: { TTL: String(ttlSeconds) } } : {}),
+        ...(tag ? { notification: { tag } } : {}),
+      };
+      message.apns = {
+        headers: {
+          ...(ttlSeconds != null ? { 'apns-expiration': String(Math.floor(Date.now() / 1000) + ttlSeconds) } : {}),
+          ...(tag ? { 'apns-collapse-id': tag } : {}),
+        },
+      };
+    }
     try {
       // The token overload is marked @deprecated in favour of FIDs. That is deliberate: FIDs need every
       // client to opt in via register() (after which getToken fails). Tokens still work and are the
