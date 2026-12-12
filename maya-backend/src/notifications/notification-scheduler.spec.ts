@@ -11,6 +11,10 @@ const SAT_1800 = new Date('2026-12-12T12:30:00Z');
 const SAT_1815 = new Date('2026-12-12T12:45:00Z');
 const SAT_0700 = new Date('2026-12-12T01:30:00Z');
 const SUN_1800 = new Date('2026-12-13T12:30:00Z');
+const SAT_1900 = new Date('2026-12-12T13:30:00Z');
+const SAT_2000 = new Date('2026-12-12T14:30:00Z');
+const SAT_2200 = new Date('2026-12-12T16:30:00Z');
+const SUN_0805 = new Date('2026-12-13T02:35:00Z');
 
 class RecordingSender implements PushSender {
   calls: { tokens: string[]; msg: PushMessage }[] = [];
@@ -31,8 +35,10 @@ function learners(n: number): string[] {
 }
 const [A, B] = learners(2);
 
-/** 5-minute session at 10:00 Colombo on the given date. */
-const session = (date: string) => ({ startTime: new Date(`${date}T04:30:00Z`), durationSeconds: 300 });
+/** 5-minute session at 18:00 Colombo on the given date (so the usual hour matches the 18:00 default). */
+const session = (date: string) => ({ startTime: new Date(`${date}T12:30:00Z`), durationSeconds: 300 });
+/** 5-minute session at hh:mm Colombo. */
+const sessionAt = (date: string, hhmm: string, seconds = 300) => ({ startTime: new Date(`${date}T${hhmm}:00+05:30`), durationSeconds: seconds });
 
 function setup(opts: { schedulerFlag?: string } = {}) {
   const store = new MemoryNotificationStore();
@@ -62,10 +68,10 @@ describe('NotificationScheduler daily nudge', () => {
     expect((await run(SAT_1745)).sent).toBe(0);
     const r = await run(SAT_1800);
     expect(r.sent).toBe(1);
-    expect(sender.calls[0].msg.title).toBe('Time to practise with Maya');
+    expect(sender.calls[0].msg.title).toBe('අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀');
   });
 
-  it('uses 18:00 when the learner never chose a time', async () => {
+  it('with no pick, a learner who practises at 18:00 is reminded at 18:00', async () => {
     const { learner, run } = setup();
     await learner(A, ['2026-12-11']);
     expect((await run(SAT_0700)).sent).toBe(0);
@@ -91,16 +97,8 @@ describe('NotificationScheduler daily nudge', () => {
   it('picks the streak wording for a 2-day streak', async () => {
     const { sender, learner, run } = setup();
     await learner(A, ['2026-12-10', '2026-12-11']);
-    await run(SAT_1800);
-    expect(sender.calls[0].msg.title).toContain('2-day streak');
-  });
-
-  it('uses the learner’s daily goal in the reminder', async () => {
-    const { sender, store, learner, run } = setup();
-    await learner(A, ['2026-12-11']);
-    store.goals.set(A, 15);
-    await run(SAT_1800);
-    expect(sender.calls[0].msg.body).toContain('15-minute');
+    await run(SAT_2000);
+    expect(sender.calls[0].msg.title).toBe('ඔයාගේ දවස් 2 streak එක! 🔥');
   });
 
   it('skips learners who practised today', async () => {
@@ -129,8 +127,9 @@ describe('NotificationScheduler weekly summary', () => {
     const r = await run(SUN_1800);
     expect(r.sent).toBe(1);
     expect(sender.calls[0].msg).toMatchObject({
-      title: 'Your week with Maya',
-      body: 'You practised 15 minutes on 3 days this week. Nice work. Ready for next week?',
+      title: 'මේ සතියේ ඔයා නියමයි! 🎉',
+      body: 'දවස් 3ක්, විනාඩි 15ක්! ඔයා මේ සතියේ හොඳට practice කළා. ලබන සතියෙත් මේ ගමන යමු! 💪',
+      tag: 'maya-weekly_summary',
     });
   });
 
@@ -138,7 +137,7 @@ describe('NotificationScheduler weekly summary', () => {
     const { sender, learner, run } = setup();
     await learner(A, ['2026-12-06', '2026-12-13']); // last Sunday + today
     await run(SUN_1800);
-    expect(sender.calls[0].msg.body).toContain('5 minutes on 1 day');
+    expect(sender.calls[0].msg.body.startsWith('දවස් 1ක්, විනාඩි 5ක්!')).toBe(true);
   });
 });
 
@@ -161,7 +160,7 @@ describe('NotificationScheduler safety', () => {
   it('dry run plans but sends and logs nothing', async () => {
     const { store, sender, learner, run } = setup();
     await learner(A, ['2026-12-10', '2026-12-11']);
-    const r = await run(SAT_1800, { dryRun: true });
+    const r = await run(SAT_2000, { dryRun: true });
     expect(r.planned).toEqual([{ userId: A, type: 'streak_risk' }]);
     expect(r.due).toBe(1);
     expect(sender.calls).toHaveLength(0);
@@ -223,5 +222,120 @@ describe('NotificationScheduler review follow-ups', () => {
     });
     await run(SAT_1815, { dryRun: true });
     expect(store.log[0].status).toBe('sending');
+  });
+});
+
+describe('NotificationScheduler Phase 2 alignment', () => {
+  it('streak learner gets streak_risk at 20:00, not at their reminder hour', async () => {
+    const { sender, learner, run } = setup();
+    await learner(A, ['2026-12-10', '2026-12-11'], 12);
+    expect((await run(new Date('2026-12-12T06:30:00Z'))).due).toBe(0); // 12:00, their picked hour
+    expect((await run(SAT_1800)).due).toBe(0);
+    const r = await run(SAT_2000);
+    expect(r.sent).toBe(1);
+    expect(sender.calls).toHaveLength(1);
+    expect(sender.calls[0].msg.title).toBe('ඔයාගේ දවස් 2 streak එක! 🔥');
+  });
+
+  it('learner with no pick gets the reminder at their usual hour', async () => {
+    const { sender, store, learner, run } = setup();
+    await learner(A, []);
+    store.sessions.set(A, [sessionAt('2026-12-09', '19:10'), sessionAt('2026-12-11', '19:40')]);
+    expect((await run(SAT_1800)).due).toBe(0);
+    expect((await run(SAT_1900)).sent).toBe(1);
+    expect(sender.calls).toHaveLength(1);
+  });
+
+  it('picked hour wins over the usual hour', async () => {
+    const { learner, store, run } = setup();
+    await learner(A, [], 12);
+    store.sessions.set(A, [sessionAt('2026-12-09', '19:10'), sessionAt('2026-12-11', '19:40')]);
+    expect((await run(SAT_1900)).due).toBe(0);
+    expect((await run(new Date('2026-12-12T06:30:00Z'))).sent).toBe(1);
+  });
+
+  it('a learner who practises late at night is reminded at 20:00, never at night', async () => {
+    const { learner, store, run } = setup();
+    await learner(A, []);
+    store.sessions.set(A, [sessionAt('2026-12-09', '22:30'), sessionAt('2026-12-11', '23:10')]);
+    expect((await run(SAT_1800)).due).toBe(0);
+    expect((await run(SAT_2000)).sent).toBe(1);
+  });
+
+  it('sends in Sinhala by default and English for native_language english', async () => {
+    const { sender, store, learner, run } = setup();
+    await learner(A, ['2026-12-11']);
+    await learner(B, ['2026-12-11']);
+    store.languages.set(B, 'english');
+    await run(SAT_1800);
+    const byToken = new Map(sender.calls.map((c) => [c.tokens[0], c.msg.title]));
+    expect(byToken.get(`tok-${A}`)).toBe('අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀');
+    expect(byToken.get(`tok-${B}`)).toBe("Haven't chatted with Maya yet today? 👀");
+  });
+
+  it("numbers come from the learner's sessions", async () => {
+    const { sender, store, learner, run } = setup();
+    await learner(A, ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
+    store.languages.set(A, 'english');
+    await run(SAT_2000);
+    expect(sender.calls[0].msg.title).toBe('Your 4-day streak! 🔥');
+    expect(sender.calls[0].msg.body.startsWith('4 days of practice in a row!')).toBe(true);
+
+    const week = setup();
+    await week.learner(B, []);
+    week.store.languages.set(B, 'english');
+    // 7 min 30 s + 4 min 10 s + 1 min 5 s = 12 min 45 s → 12 minutes, on 2 days.
+    week.store.sessions.set(B, [
+      sessionAt('2026-12-08', '18:00', 450),
+      sessionAt('2026-12-13', '09:00', 250),
+      sessionAt('2026-12-13', '10:00', 65),
+    ]);
+    await week.run(SUN_1800);
+    expect(week.sender.calls[0].msg.body.startsWith('2 days, 12 minutes!')).toBe(true);
+  });
+
+  it('win-back gives the real days away', async () => {
+    const { sender, store, learner, run } = setup();
+    await learner(A, ['2026-12-09']);
+    store.languages.set(A, 'english');
+    await run(SAT_1800);
+    expect(sender.calls[0].msg.body).toContain("It's been 3 days since");
+  });
+
+  it('a run at 08:05 sends held messages', async () => {
+    const { sender, store, learner, run } = setup();
+    await learner(A, ['2026-12-11']);
+    // Held overnight by an earlier send in quiet hours.
+    await store.insertLog({
+      userId: A, type: 'weekly_summary', category: 'progress', status: 'deferred', deviceCount: 0, holdout: false,
+      sentAt: SAT_2200, dedupeKey: 'weekly_summary:2026-12-12', sendAfter: new Date('2026-12-13T02:30:00Z'),
+      expiresAt: new Date('2026-12-19T16:30:00Z'),
+      payload: { cooldownHours: 144, message: { title: 'Week', body: 'Nice', link: '/history' } },
+    });
+    const r = await run(SUN_0805);
+    expect(r.sent).toBe(1);
+    expect(sender.calls.map((c) => c.msg.title)).toEqual(['Week']);
+  });
+
+  it('a dry run at 08:05 leaves held messages alone', async () => {
+    const { sender, store, learner, run } = setup();
+    await learner(A, ['2026-12-11']);
+    await store.insertLog({
+      userId: A, type: 'weekly_summary', category: 'progress', status: 'deferred', deviceCount: 0, holdout: false,
+      sentAt: SAT_2200, sendAfter: new Date('2026-12-13T02:30:00Z'), expiresAt: new Date('2026-12-19T16:30:00Z'),
+      payload: { cooldownHours: 144, message: { title: 'Week', body: 'Nice', link: '/history' } },
+    });
+    await run(SUN_0805, { dryRun: true });
+    expect(sender.calls).toHaveLength(0);
+    expect(store.log[0].status).toBe('deferred');
+  });
+
+  it('nothing is due at 22:00', async () => {
+    const { sender, learner, run } = setup();
+    await learner(A, ['2026-12-11'], 20);
+    await learner(B, ['2026-12-10', '2026-12-11']);
+    const r = await run(SAT_2200);
+    expect(r.due).toBe(0);
+    expect(sender.calls).toHaveLength(0);
   });
 });

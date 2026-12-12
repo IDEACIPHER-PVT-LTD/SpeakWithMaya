@@ -1,10 +1,28 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
-import { NUDGE_COOLDOWN_HOURS, WEEKLY_COOLDOWN_HOURS, nudgeMessage, weeklySummaryMessage } from './messages.js';
+import {
+  NUDGE_COOLDOWN_HOURS,
+  WEEKLY_COOLDOWN_HOURS,
+  expiryFor,
+  languageOf,
+  nudgeMessage,
+  weeklySummaryMessage,
+} from './messages.js';
 import { NOTIFICATION_STORE, type NotificationStore } from './notification-store.js';
 import { NotificationsService, type OutgoingNotification } from './notifications.service.js';
-import { chooseDailyNudge, colomboDate, practiceDays, streakEndingYesterday, type PracticeSession } from './practice.js';
+import {
+  FIRST_REMINDER_HOUR,
+  LAST_REMINDER_HOUR,
+  chooseDailyNudge,
+  colomboDate,
+  daysSinceLastPractice,
+  practiceDays,
+  reminderHourOf,
+  streakEndingYesterday,
+  usualPracticeHour,
+  type PracticeSession,
+} from './practice.js';
 
 export interface RunReport {
   /** Notifications chosen for this run (before the policy and dedupe). */
@@ -17,18 +35,12 @@ export interface RunReport {
   planned: { userId: string; type: string }[];
 }
 
-/** Reminder hour (Colombo) for learners who never picked one; the app shows 6 PM too. */
-export const DEFAULT_REMINDER_HOUR = 18;
 export const WEEKLY_SUMMARY_HOUR = 18;
-/** Reminder hours allowed outside quiet hours (21:00–08:00); anything else uses the default. */
-const FIRST_REMINDER_HOUR = 8;
-const LAST_REMINDER_HOUR = 20;
+/** Streak at risk goes out at 20:00 Colombo, the last hour before quiet hours. */
+export const STREAK_RISK_HOUR = 20;
 /** A 'sending' row older than this was left by a crash: it is marked failed and retried. */
 const STALE_SENDING_MS = 10 * 60_000;
 
-function reminderHourOf(saved: number | null | undefined): number {
-  return saved != null && saved >= FIRST_REMINDER_HOUR && saved <= LAST_REMINDER_HOUR ? saved : DEFAULT_REMINDER_HOUR;
-}
 const BATCH = 200;
 const HISTORY_DAYS = 14;
 
@@ -50,8 +62,10 @@ function colomboClock(now: Date): { hour: number; sunday: boolean } {
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /**
- * Every 15 minutes: the daily nudge (reminder, streak at risk or 3-day win-back) at each
- * learner's reminder hour, and the weekly summary on Sunday at 18:00, all Asia/Colombo.
+ * Every 15 minutes, Asia/Colombo: the daily nudge (reminder or 3-day win-back at the learner's
+ * picked hour, else their usual practice hour; streak at risk at 20:00), the weekly summary on
+ * Sunday at 18:00, and at 08:00 the messages held overnight. Each learner gets the wording in
+ * their language, with numbers from their own sessions.
  * Everything goes through NotificationsService.sendToUser, so quiet hours, caps, holdout,
  * back-off, consent and the kill switch apply. A dedupe key per day makes each send happen
  * once, however many runs or servers there are.
@@ -86,7 +100,6 @@ export class NotificationScheduler {
     const report: RunReport = { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, planned: [] };
     const today = colomboDate(now);
     const { hour, sunday } = colomboClock(now);
-    const weeklyHour = sunday && hour === WEEKLY_SUMMARY_HOUR;
     if (!opts.dryRun) {
       try {
         const freed = await this.store.releaseStaleSending(new Date(now.getTime() - STALE_SENDING_MS));
@@ -95,53 +108,78 @@ export class NotificationScheduler {
         this.logger.warn(`Scheduler: could not release stale sends: ${(e as Error).message}`);
       }
     }
+    if (hour >= FIRST_REMINDER_HOUR && hour <= LAST_REMINDER_HOUR) {
+      await this.nudgesAndWeekly(now, today, hour, sunday && hour === WEEKLY_SUMMARY_HOUR, report, opts.dryRun === true);
+    }
+    if (!opts.dryRun) {
+      try {
+        const held = await this.notifications.sendDueDeferred(now);
+        report.due += held.sent + held.skipped + held.expired + held.failed;
+        report.sent += held.sent;
+        report.skipped += held.skipped + held.expired;
+        report.failed += held.failed;
+      } catch (e) {
+        this.logger.warn(`Scheduler: could not send held messages: ${(e as Error).message}`);
+      }
+    }
+    return report;
+  }
+
+  private async nudgesAndWeekly(
+    now: Date,
+    today: string,
+    hour: number,
+    weeklyHour: boolean,
+    report: RunReport,
+    dryRun: boolean,
+  ): Promise<void> {
     const userIds = await this.store.listPushUserIds();
+    const since = new Date(Date.parse(`${addDays(today, -HISTORY_DAYS)}T00:00:00+05:30`));
 
     for (let i = 0; i < userIds.length; i += BATCH) {
       const batch = userIds.slice(i, i + BATCH);
-      const prefs = await this.store.getPrefsMany(batch);
-      const nudgeDue = new Set<string>();
-      const weeklyDue = new Set<string>();
+      // Whether a nudge is due depends on the learner's sessions (usual hour, streak), so the
+      // whole batch is loaded; three queries per 200 learners.
+      const [prefs, sessions, languages] = await Promise.all([
+        this.store.getPrefsMany(batch),
+        this.store.practiceSessions(batch, since),
+        this.store.nativeLanguages(batch),
+      ]);
+
       for (const u of batch) {
         const p = prefs.get(u);
-        if ((p?.reminders ?? true) && hour === reminderHourOf(p?.reminderHour)) nudgeDue.add(u);
-        if (weeklyHour && (p?.progress ?? true)) weeklyDue.add(u);
-      }
-      const due = batch.filter((u) => nudgeDue.has(u) || weeklyDue.has(u));
-      if (!due.length) continue;
-
-      const since = new Date(Date.parse(`${addDays(today, -HISTORY_DAYS)}T00:00:00+05:30`));
-      const [sessions, goals] = await Promise.all([this.store.practiceSessions(due, since), this.store.dailyGoals(due)]);
-
-      for (const u of due) {
         const list = sessions.get(u) ?? [];
+        const lang = languageOf(languages.get(u));
         const outgoing: OutgoingNotification[] = [];
-        if (nudgeDue.has(u)) {
+        if (p?.reminders ?? true) {
           const days = practiceDays(list);
           const type = chooseDailyNudge(days, today);
-          if (type) {
+          const dueHour = type === 'streak_risk' ? STREAK_RISK_HOUR : reminderHourOf(p?.reminderHour, usualPracticeHour(list));
+          if (type && hour === dueHour) {
+            const ctx = { streak: streakEndingYesterday(days, today), daysAway: daysSinceLastPractice(days, today) ?? 0 };
             outgoing.push({
               type,
               category: 'reminders',
               cooldownHours: NUDGE_COOLDOWN_HOURS,
-              message: nudgeMessage(type, { dailyGoal: goals.get(u) ?? 0, streak: streakEndingYesterday(days, today) }),
+              message: nudgeMessage(type, ctx, lang),
               dedupeKey: `${type}:${today}`,
+              expiresAt: expiryFor(type, now),
             });
           }
         }
-        if (weeklyDue.has(u)) {
+        if (weeklyHour && (p?.progress ?? true)) {
           outgoing.push({
             type: 'weekly_summary',
             category: 'progress',
             cooldownHours: WEEKLY_COOLDOWN_HOURS,
-            message: weeklySummaryMessage(lastSevenDays(list, today)),
+            message: weeklySummaryMessage(lastSevenDays(list, today), lang),
             dedupeKey: `weekly_summary:${today}`,
+            expiresAt: expiryFor('weekly_summary', now),
           });
         }
-        for (const n of outgoing) await this.deliver(u, n, report, opts.dryRun === true);
+        for (const n of outgoing) await this.deliver(u, n, report, dryRun);
       }
     }
-    return report;
   }
 
   private async deliver(userId: string, n: OutgoingNotification, report: RunReport, dryRun: boolean): Promise<void> {
@@ -154,7 +192,7 @@ export class NotificationScheduler {
       const { status } = await this.notifications.sendToUser(userId, n);
       if (status === 'sent') report.sent++;
       else if (status === 'duplicate') report.duplicate++;
-      else if (status.startsWith('skipped:')) report.skipped++;
+      else if (status.startsWith('skipped:') || status === 'deferred') report.skipped++;
       else report.failed++;
     } catch (e) {
       report.failed++;
