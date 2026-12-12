@@ -87,6 +87,14 @@ never against production.
   `npm install`). Release builds don't include the dev launcher; recheck once with a release APK
   after deploy.
 - Device saved with platform android and app version 1.0.0 (migration 037).
+- Notification icon: Maya's silhouette (white, accent #235EEA) instead of the plain circle,
+  via `plugins/with-notification-icon.js`.
+- Scheduler, real send: run once with the clock set to the learner's reminder hour the next day
+  (12:05), real FCM. Picked the test account for a daily reminder (practised the day before),
+  sent it to both devices, and the phone showed it. A second run the same day was a duplicate,
+  not a second push. The test rows were then deleted so the real noon run can still send.
+- If pushes stop arriving on the phone for every app, its Google push connection is stuck (seen
+  once, 23:33–23:44); the backend still reports "sent". It recovers on its own or after a nudge.
 
 ## Web test (Safari, macOS, local database)
 - Clicking a background push while on another tab brings the existing app tab to the front and
