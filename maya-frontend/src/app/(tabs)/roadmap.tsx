@@ -257,10 +257,18 @@ const scrollTopBottomOffset = isDesktop
         backendLevels = rawData;
       }
 
-      if (backendLevels.length === 0) {
+      // The request failed: show the connection error (unless cached roleplays are on screen).
+      if (!roadmapRes) {
         if (!cachedRoadmapMilestones || cachedRoadmapMilestones.length === 0) {
           setLoadError(true);
         }
+        return;
+      }
+      // The server answered with no published roleplays: "No roleplays yet", not an error.
+      if (backendLevels.length === 0) {
+        cachedRoadmapMilestones = null;
+        cachedRoadmapOwner = null;
+        setMilestones([]);
         return;
       }
 
