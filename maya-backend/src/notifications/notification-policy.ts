@@ -43,6 +43,8 @@ const DAY = 24 * HOUR;
 const TZ = 'Asia/Colombo';
 const HOLDOUT_PERCENT = 10;
 const WEEKLY_NON_TRANSACTIONAL_CAP = 5;
+const DAILY_NON_TRANSACTIONAL_CAP = 2;
+const QUIET_END_HOUR = 8;
 const BACKOFF_SOFT = 5;
 const BACKOFF_HARD = 10;
 const WEEKLY_SUMMARY_TYPE = 'weekly_summary';
@@ -54,6 +56,13 @@ const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeri
 export function isQuietHours(now: Date): boolean {
   const hour = Number(hourFormat.format(now));
   return hour >= 21 || hour < 8;
+}
+
+/** The next 08:00 Asia/Colombo at or after `now` (Colombo is UTC+05:30 all year). */
+export function quietHoursEnd(now: Date): Date {
+  const today = dayFormat.format(now);
+  const todayEnd = new Date(`${today}T0${QUIET_END_HOUR}:00:00+05:30`);
+  return todayEnd.getTime() >= now.getTime() ? todayEnd : new Date(todayEnd.getTime() + DAY);
 }
 
 /** Stable 10% holdout per learner and notification type. */
@@ -87,6 +96,9 @@ export function decide(input: PolicyInput): Decision {
 
   const today = colomboDay(now);
   const sentToday = (c: Category) => sent.some((e) => e.category === c && colomboDay(e.sentAt) === today);
+  if (nonTransactional.filter((e) => colomboDay(e.sentAt) === today).length >= DAILY_NON_TRANSACTIONAL_CAP) {
+    return skip('daily_cap');
+  }
   if (category === 'reminders' || category === 'progress') {
     if (sentToday(category)) return skip('daily_cap');
   } else if (sentToday('reminders')) {

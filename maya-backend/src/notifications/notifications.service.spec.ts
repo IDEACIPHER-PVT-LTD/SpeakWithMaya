@@ -95,7 +95,7 @@ describe('NotificationsService preferences', () => {
 });
 
 describe('NotificationsService.sendToUser', () => {
-  const n = { type: 'daily_reminder', category: 'reminders' as const, cooldownHours: 20, message: MSG };
+  const n = { type: 'daily_reminder', category: 'reminders' as const, cooldownHours: 20, message: MSG, expiresAt: new Date('2026-12-12T18:30:00Z') }; // midnight Colombo
 
   it('sends to every device, deletes dead tokens and logs one sent row', async () => {
     const sender = new ScriptedSender((t) => (t === 'dead' ? { ok: false, dead: true } : { ok: true, dead: false }));
@@ -123,8 +123,8 @@ describe('NotificationsService.sendToUser', () => {
     const sender = new ScriptedSender();
     const { store, svc } = setup(sender, new Date('2026-12-12T16:00:00Z')); // 21:30 Colombo
     await svc.registerDevice(U, 'web', 'tok');
-    const r = await svc.sendToUser(U, n);
-    expect(r.status).toBe('skipped:quiet_hours');
+    const r = await svc.sendToUser(U, n); // expires at midnight, before quiet hours end
+    expect(r.status).toBe('skipped:expired');
     expect(sender.calls).toHaveLength(0);
     expect(store.log).toHaveLength(1);
   });
@@ -161,7 +161,7 @@ describe('NotificationsService.sendToUser', () => {
     await svc.registerDevice(U, 'web', 'tok');
     const first = await svc.sendToUser(U, { ...n, dedupeKey: 'k1' });
     const second = await svc.sendToUser(U, { ...n, dedupeKey: 'k1' });
-    expect(first.status).toBe('skipped:quiet_hours');
+    expect(first.status).toBe('skipped:expired');
     expect(second.status).toBe('duplicate');
     expect(store.log).toHaveLength(1);
   });
@@ -212,11 +212,125 @@ describe('NotificationsService.markEvent', () => {
   it('sets opened_at only on the caller’s own log row', async () => {
     const { store, svc } = setup();
     await svc.registerDevice(U, 'web', 'tok');
-    const r = await svc.sendToUser(U, { type: 'renewal_soon', category: 'transactional', cooldownHours: 0, message: MSG });
+    const r = await svc.sendToUser(U, { type: 'renewal_soon', category: 'transactional', cooldownHours: 0, message: MSG, expiresAt: new Date(NOON.getTime() + 86_400_000) });
     const logId = r.logId!;
     await svc.markEvent('someone-else', logId, 'opened');
     expect(store.log[0].openedAt).toBeNull();
     await svc.markEvent(U, logId, 'opened');
     expect(store.log[0].openedAt?.toISOString()).toBe(NOON.toISOString());
+  });
+});
+
+describe('NotificationsService quiet hours hold (Phase 2 alignment)', () => {
+  const W = userNotHeldOut('weekly_summary');
+  // Sunday 22:00 Colombo, then Monday 08:05 Colombo.
+  const NIGHT = new Date('2026-12-13T16:30:00Z');
+  const MORNING = new Date('2026-12-14T02:35:00Z');
+  const weekly = {
+    type: 'weekly_summary',
+    category: 'progress' as const,
+    cooldownHours: 144,
+    message: { title: 'Week', body: 'Nice', link: '/history' },
+    expiresAt: new Date(NIGHT.getTime() + 7 * 86_400_000),
+    dedupeKey: 'weekly_summary:2026-12-13',
+  };
+
+  function clocked(sender = new ScriptedSender()) {
+    const store = new MemoryNotificationStore();
+    let now = NIGHT;
+    const svc = new NotificationsService(store, sender, () => now);
+    return { store, sender, svc, at: (d: Date) => (now = d) };
+  }
+
+  it('at 22:00 a message that lasts past 08:00 is held, then sent at 08:00 with ttl and tag', async () => {
+    const { store, sender, svc, at } = clocked();
+    await svc.registerDevice(W, 'web', 'tok');
+    const held = await svc.sendToUser(W, weekly);
+    expect(held.status).toBe('deferred');
+    expect(sender.calls).toHaveLength(0);
+    expect(store.log[0]).toMatchObject({
+      status: 'deferred',
+      sendAfter: new Date('2026-12-14T02:30:00Z'),
+      dedupeKey: 'weekly_summary:2026-12-13',
+    });
+    at(MORNING);
+    expect(await svc.sendDueDeferred(MORNING)).toEqual({ sent: 1, skipped: 0, expired: 0, failed: 0 });
+    expect(sender.calls).toHaveLength(1);
+    expect(sender.calls[0].msg).toMatchObject({ title: 'Week', tag: 'maya-weekly_summary', data: { logId: held.logId } });
+    expect(sender.calls[0].msg.ttlSeconds).toBe(Math.floor((weekly.expiresAt.getTime() - MORNING.getTime()) / 1000));
+    expect(store.log[0]).toMatchObject({ status: 'sent', deviceCount: 1, sentAt: MORNING });
+  });
+
+  it('a message expiring before 08:00 is dropped as skipped:expired', async () => {
+    const { store, sender, svc } = clocked();
+    await svc.registerDevice(W, 'web', 'tok');
+    const r = await svc.sendToUser(W, { ...weekly, expiresAt: new Date('2026-12-13T18:30:00Z') });
+    expect(r.status).toBe('skipped:expired');
+    expect(store.log[0].dedupeKey).toBe('weekly_summary:2026-12-13');
+    expect(sender.calls).toHaveLength(0);
+  });
+
+  it('a held message past its expiry at send time is marked expired', async () => {
+    const { store, sender, svc, at } = clocked();
+    await svc.registerDevice(W, 'web', 'tok');
+    await svc.sendToUser(W, { ...weekly, expiresAt: new Date('2026-12-14T03:00:00Z') });
+    const late = new Date('2026-12-14T03:05:00Z');
+    at(late);
+    expect(await svc.sendDueDeferred(late)).toEqual({ sent: 0, skipped: 0, expired: 1, failed: 0 });
+    expect(store.log[0].status).toBe('expired');
+    expect(sender.calls).toHaveLength(0);
+  });
+
+  it('a held message is not sent if the kill switch is on at 08:00', async () => {
+    const { store, sender, svc, at } = clocked();
+    await svc.registerDevice(W, 'web', 'tok');
+    await svc.sendToUser(W, weekly);
+    await svc.setKillSwitch(true, 'admin');
+    at(MORNING);
+    expect(await svc.sendDueDeferred(MORNING)).toEqual({ sent: 0, skipped: 1, expired: 0, failed: 0 });
+    expect(store.log[0].status).toBe('skipped:kill_switch');
+    expect(sender.calls).toHaveLength(0);
+  });
+
+  it('a held message is not sent if the learner turned reminders off', async () => {
+    const { store, sender, svc, at } = clocked();
+    await svc.registerDevice(W, 'web', 'tok');
+    await svc.sendToUser(W, weekly);
+    await svc.updatePreferences(W, { progress: false }, 'settings');
+    at(MORNING);
+    await svc.sendDueDeferred(MORNING);
+    expect(store.log[0].status).toBe('skipped:opted_out');
+    expect(sender.calls).toHaveLength(0);
+  });
+
+  it('a held message is sent once when two runs race', async () => {
+    const { sender, svc, at } = clocked();
+    await svc.registerDevice(W, 'web', 'tok');
+    await svc.sendToUser(W, weekly);
+    at(MORNING);
+    const [a, b] = await Promise.all([svc.sendDueDeferred(MORNING), svc.sendDueDeferred(MORNING)]);
+    expect(a.sent + b.sent).toBe(1);
+    expect(sender.calls).toHaveLength(1);
+  });
+
+  it('billing is never held at night', async () => {
+    const { sender, svc } = clocked();
+    await svc.registerDevice(W, 'web', 'tok');
+    const r = await svc.sendToUser(W, {
+      type: 'renewal_soon',
+      category: 'transactional',
+      cooldownHours: 0,
+      message: MSG,
+      expiresAt: new Date(NIGHT.getTime() + 86_400_000),
+    });
+    expect(r.status).toBe('sent');
+    expect(sender.calls).toHaveLength(1);
+  });
+
+  it('a daytime send carries ttl and tag', async () => {
+    const { sender, svc } = setup();
+    await svc.registerDevice(U, 'web', 'tok');
+    await svc.sendToUser(U, { type: 'daily_reminder', category: 'reminders', cooldownHours: 0, message: MSG, expiresAt: new Date('2026-12-12T18:30:00Z') });
+    expect(sender.calls[0].msg).toMatchObject({ tag: 'maya-daily_reminder', ttlSeconds: 12 * 3600 });
   });
 });

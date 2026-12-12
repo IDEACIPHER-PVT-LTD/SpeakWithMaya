@@ -63,13 +63,19 @@ describe('NotificationsController auth', () => {
   it('admin test push is sent as transactional to the chosen learner', async () => {
     const { controller, service } = setup();
     const dto = { userId: LOG_ID, title: 'Test', body: 'Hello', link: '/dashboard' } as AdminTestPushDto;
+    const before = Date.now();
     await controller.adminTestPush(dto);
     expect(service.sendToUser).toHaveBeenCalledWith(LOG_ID, {
       type: 'admin_test',
       category: 'transactional',
       cooldownHours: 0,
       message: { title: 'Test', body: 'Hello', link: '/dashboard' },
+      expiresAt: expect.any(Date),
     });
+    // An admin test is only worth showing for an hour.
+    const expiresAt: Date = service.sendToUser.mock.calls[0][1].expiresAt;
+    expect(expiresAt.getTime() - before).toBeGreaterThanOrEqual(3_600_000);
+    expect(expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(3_600_000);
   });
 });
 

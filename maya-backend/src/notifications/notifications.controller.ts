@@ -4,6 +4,7 @@ import { AuthService } from '../auth/auth.service.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
 import { NotificationsService, type PreferencesPatch } from './notifications.service.js';
 import { NotificationScheduler } from './notification-scheduler.js';
+import { expiryFor } from './messages.js';
 import {
   AdminTestPushDto,
   KillSwitchDto,
@@ -75,6 +76,7 @@ export class NotificationsController {
       category: 'transactional',
       cooldownHours: 0,
       message: { title: dto.title, body: dto.body, link: dto.link },
+      expiresAt: expiryFor('admin_test', new Date()),
     });
   }
 

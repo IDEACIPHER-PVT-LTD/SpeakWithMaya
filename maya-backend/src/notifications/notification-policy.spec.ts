@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decide, inHoldout, isQuietHours, type LogEntry, type PolicyInput } from './notification-policy.js';
+import { decide, inHoldout, isQuietHours, quietHoursEnd, type LogEntry, type PolicyInput } from './notification-policy.js';
 
 // 2026-12-12 12:00 Colombo (UTC+5:30) = 06:30 UTC: daytime, not quiet hours.
 const NOON = new Date('2026-12-12T06:30:00Z');
@@ -199,5 +199,32 @@ describe('decide', () => {
   it('recent practice does not block progress messages', () => {
     const d = decide(input({ category: 'progress', type: 'level_done', lastPracticeAt: new Date(NOON.getTime() - 10 * 60_000) }));
     expect(d).toMatchObject({ send: true });
+  });
+});
+
+describe('Phase 2 alignment: 2-a-day cap and quiet hours end', () => {
+  it('daily cap: a third non-billing push the same day is skipped', () => {
+    // An offer and a progress push today; the per-category rules alone would still let a reminder through.
+    const recent = [sent('offer_e2', 'offers', 3 * HOUR), sent('level_done', 'progress', 1 * HOUR)];
+    expect(decide(input({ recent }))).toMatchObject({ send: false, reason: 'daily_cap' });
+  });
+
+  it('two pushes from yesterday do not count toward today', () => {
+    const recent = [sent('daily_reminder', 'reminders', 13 * HOUR), sent('level_done', 'progress', 14 * HOUR)];
+    expect(decide(input({ recent }))).toMatchObject({ send: true });
+  });
+
+  it('billing does not count toward the cap and is never capped', () => {
+    const recent = [sent('renewal_soon', 'transactional', 2 * HOUR), sent('payment_ok', 'transactional', 1 * HOUR)];
+    expect(decide(input({ recent }))).toMatchObject({ send: true });
+    const full = [sent('daily_reminder', 'reminders', 2 * HOUR), sent('level_done', 'progress', 1 * HOUR)];
+    expect(decide(input({ category: 'transactional', type: 'renewal_soon', recent: full }))).toMatchObject({ send: true });
+  });
+
+  it('quietHoursEnd', () => {
+    expect(quietHoursEnd(new Date('2026-12-13T23:30:00+05:30')).toISOString()).toBe(new Date('2026-12-14T08:00:00+05:30').toISOString());
+    expect(quietHoursEnd(new Date('2026-12-13T06:00:00+05:30')).toISOString()).toBe(new Date('2026-12-13T08:00:00+05:30').toISOString());
+    expect(quietHoursEnd(new Date('2026-12-13T21:00:00+05:30')).toISOString()).toBe(new Date('2026-12-14T08:00:00+05:30').toISOString());
+    expect(quietHoursEnd(new Date('2026-12-13T08:00:00+05:30')).toISOString()).toBe(new Date('2026-12-13T08:00:00+05:30').toISOString());
   });
 });

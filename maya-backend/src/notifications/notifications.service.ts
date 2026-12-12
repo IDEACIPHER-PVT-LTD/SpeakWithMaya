@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { decide, type Category, type Prefs } from './notification-policy.js';
+import { decide, quietHoursEnd, type Category, type Prefs } from './notification-policy.js';
 import { NOTIFICATION_STORE, type NotificationStore, type Platform, type PrefsRow } from './notification-store.js';
 import { PUSH_SENDER, type PushMessage, type PushSender } from './senders/push-sender.js';
 
@@ -16,6 +16,15 @@ export interface OutgoingNotification {
   message: PushMessage;
   /** Sends at most once per (learner, type, key), even across servers. Skips claim the key too. */
   dedupeKey?: string;
+  /** After this the message is not sent (held or not) and devices drop it (see expiryFor). */
+  expiresAt: Date;
+}
+
+export interface DeferredRunReport {
+  sent: number;
+  skipped: number;
+  expired: number;
+  failed: number;
 }
 
 const DEFAULT_PREFS: PrefsRow = {
@@ -29,6 +38,11 @@ const DEFAULT_PREFS: PrefsRow = {
 const LOG_WINDOW_MS = 14 * 24 * 3_600_000;
 /** Skips that may clear up later the same day: logged without the dedupe key so a later run can send. */
 const TRANSIENT_SKIPS = new Set(['recently_active', 'kill_switch']);
+/** Held rows sent per scheduler run. */
+const DEFERRED_BATCH = 200;
+/** FCM keeps a message at most 28 days (docs/facts.md, "Push expiry and replace"); at least a minute. */
+const MIN_TTL_SECONDS = 60;
+const MAX_TTL_SECONDS = 2_419_200;
 
 @Injectable()
 export class NotificationsService {
@@ -80,7 +94,10 @@ export class NotificationsService {
     this.logger.warn(`Notifications kill switch ${on ? 'ON' : 'OFF'} (by ${by})`);
   }
 
-  /** Runs the policy, sends to all of the learner's devices, removes dead tokens and logs the outcome. */
+  /**
+   * Runs the policy and sends to all of the learner's devices, or, in quiet hours, holds the
+   * message until 08:00 (dropped if it would expire first). Removes dead tokens and logs the outcome.
+   */
   async sendToUser(userId: string, n: OutgoingNotification): Promise<{ logId: string | null; status: string }> {
     const now = this.clock();
     const [prefsRow, killSwitch, recent, lastPracticeAt, tokens] = await Promise.all([
@@ -104,6 +121,25 @@ export class NotificationsService {
     const base = { userId, type: n.type, category: n.category, sentAt: now, dedupeKey: n.dedupeKey ?? null };
     const duplicate = { logId: null, status: 'duplicate' };
 
+    if (!decision.send && decision.reason === 'quiet_hours') {
+      const sendAfter = quietHoursEnd(now);
+      if (n.expiresAt.getTime() <= sendAfter.getTime()) {
+        const status = 'skipped:expired';
+        const logId = await this.store.insertLog({ ...base, status, deviceCount: 0, holdout: false });
+        return logId ? { logId, status } : duplicate;
+      }
+      const status = 'deferred';
+      const logId = await this.store.insertLog({
+        ...base,
+        status,
+        deviceCount: 0,
+        holdout: false,
+        sendAfter,
+        expiresAt: n.expiresAt,
+        payload: { cooldownHours: n.cooldownHours, message: n.message },
+      });
+      return logId ? { logId, status } : duplicate;
+    }
     if (!decision.send) {
       const status = `skipped:${decision.reason}`;
       const dedupeKey = TRANSIENT_SKIPS.has(decision.reason) ? null : base.dedupeKey;
@@ -120,19 +156,86 @@ export class NotificationsService {
     // dedupe key is claimed before anything is sent.
     const logId = await this.store.insertLog({ ...base, status: 'sending', deviceCount: 0, holdout: false });
     if (!logId) return duplicate;
+    const status = await this.deliver(logId, tokens, n.type, n.message, n.expiresAt, now, !!n.dedupeKey);
+    return { logId, status };
+  }
+
+  /**
+   * Sends messages held overnight whose time has come. Each is claimed first (so two servers send it
+   * once), then the policy runs again with today's kill switch, preferences and log: anything turned
+   * off since the night before is not sent.
+   */
+  async sendDueDeferred(now: Date): Promise<DeferredRunReport> {
+    const report: DeferredRunReport = { sent: 0, skipped: 0, expired: 0, failed: 0 };
+    const rows = await this.store.dueDeferred(now, DEFERRED_BATCH);
+    if (rows.length === 0) return report;
+    const killSwitch = await this.store.getKillSwitch();
+    for (const row of rows) {
+      if (!row.expiresAt || row.expiresAt.getTime() <= now.getTime()) {
+        await this.store.finishLog(row.id, 'expired', 0);
+        report.expired++;
+        continue;
+      }
+      if (!(await this.store.claimDeferred(row.id, now))) continue; // another run has it
+      const [prefsRow, recent, lastPracticeAt, tokens] = await Promise.all([
+        this.store.getPrefs(row.userId),
+        this.store.recentLog(row.userId, new Date(now.getTime() - LOG_WINDOW_MS)),
+        this.store.lastPracticeAt(row.userId),
+        this.store.listTokens(row.userId),
+      ]);
+      const decision = decide({
+        now,
+        userId: row.userId,
+        type: row.type,
+        category: row.category,
+        cooldownHours: row.payload.cooldownHours,
+        prefs: toPreferences(prefsRow ?? DEFAULT_PREFS),
+        killSwitch,
+        recent,
+        lastPracticeAt,
+      });
+      if (!decision.send || tokens.length === 0) {
+        const reason = decision.send ? 'no_device' : decision.reason;
+        await this.store.finishLog(row.id, `skipped:${reason}`, 0, TRANSIENT_SKIPS.has(reason) && !!row.dedupeKey);
+        report.skipped++;
+        continue;
+      }
+      const status = await this.deliver(row.id, tokens, row.type, row.payload.message, row.expiresAt, now, !!row.dedupeKey);
+      if (status === 'sent') report.sent++;
+      else report.failed++;
+    }
+    return report;
+  }
+
+  /** Sends one logged message to the devices and finishes its log row; returns 'sent' or 'failed'. */
+  private async deliver(
+    logId: string,
+    tokens: string[],
+    type: string,
+    message: PushMessage,
+    expiresAt: Date,
+    now: Date,
+    hasDedupeKey: boolean,
+  ): Promise<string> {
+    const ttlSeconds = Math.min(MAX_TTL_SECONDS, Math.max(MIN_TTL_SECONDS, Math.floor((expiresAt.getTime() - now.getTime()) / 1000)));
     let status = 'failed';
     let delivered = 0;
     try {
-      const results = await this.sender.send(tokens, { ...n.message, data: { ...(n.message.data ?? {}), logId } });
+      const results = await this.sender.send(tokens, {
+        ...message,
+        ttlSeconds,
+        tag: `maya-${type}`,
+        data: { ...(message.data ?? {}), logId },
+      });
       delivered = results.filter((r) => r.ok).length;
       status = delivered > 0 ? 'sent' : 'failed';
       const dead = results.filter((r) => r.dead).map((r) => r.token);
       if (dead.length) await this.store.deleteTokens(dead);
     } finally {
       // Nothing delivered (e.g. FCM down): free the key so the next run this hour retries.
-      await this.store.finishLog(logId, status, delivered, status === 'failed' && !!n.dedupeKey);
+      await this.store.finishLog(logId, status, delivered, status === 'failed' && hasDedupeKey);
     }
-    return { logId, status };
+    return status;
   }
 }
 
