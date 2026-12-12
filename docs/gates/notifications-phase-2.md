@@ -118,3 +118,32 @@ never against production.
 - Later (agreed 2026-12-12): back-off for the after-call Premium offer. If a learner closes it 3
   days in a row, show it only every few days. Decide the interval from real dismiss and purchase
   numbers first.
+
+## Phase 2 alignment (2026-12-13)
+
+Brings Phase 2 in line with the approved behaviour doc ("How Maya's notifications behave"). Spec:
+`docs/superpowers/specs/2026-12-13-notifications-phase-2-alignment-design.md`; plan:
+`docs/superpowers/plans/2026-12-13-notifications-phase-2-alignment.md`.
+
+What changed:
+- Wording: all five messages in Sinhala (default) and English, in Maya's voice. Sinhala for `native_language` sinhala, missing or unknown; English for english and tamil.
+- Numbers come from the learner's own sessions at send time: streak days, weekly days and minutes, and days away in the win-back (was a fixed "3 days").
+- Timing: streak at risk at 20:00; the other daily nudges at the learner's own pick, else their usual practice hour (lower median of the last 10 sessions, kept within 8–20), else 18:00.
+- Quiet hours hold: a message that would fall in 21:00–08:00 is saved as `deferred` and sent at 08:00, after checking the kill switch, opt-outs and caps again. If it would expire before 08:00 it is dropped (`skipped:expired`). Billing is never held.
+- Expiry and replace: every push carries an expiry (reminder and streak: midnight; win-back: 2 days; weekly: 7 days; admin test: 1 hour) and a tag (`maya-<type>`), so a newer one replaces the older one on the phone. Facts in `docs/facts.md`, "Push expiry and replace".
+- Caps: at most 2 non-billing pushes a day (on top of the existing rules); in-app rows never count toward push caps.
+- Premium offer after a call: the app asks `POST /v1/notifications/in-app/premium-offer` first. Starter only; hidden for 14 days after 3 dismissals in a row; a tap on buy resets it. The app reports `dismissed` and `clicked`. Any failure means no offer.
+- Migration `038_notification_defer_and_offer.sql` (adds `send_after`, `expires_at`, `payload`, `dismissed_at` and a partial index). Applied locally; **must run on production before this backend is deployed.**
+
+Tests:
+- Backend: `npx vitest run --maxWorkers=2`, 56 files, 487 passed, 4 skipped. `tsc` shows no errors in `src/notifications`.
+- Frontend: `npx vitest run`, 29 passed; `npx tsc --noEmit` clean; `npx expo lint` on the changed files shows no new errors (27 older errors in `complete.tsx`, "Cannot access refs during render", are not from this change).
+
+Phone check (local database, scratch scheduler with a fake clock):
+- A 2-day streak was seeded for the test account. A dry run at 19:05 planned nothing; at 20:05 it planned `streak_risk`. The real send at 20:05 went to both devices (Firebase accepted 2 of 2).
+- The Pixel was in deep sleep (Doze, screen off) at the time, so the push had not appeared after 2 minutes. A plain push with no expiry or tag was held the same way, so the delay comes from the phone, not from this change. **Still to confirm on the phone:** the notification "ඔයාගේ දවස් 2 streak එක! 🔥".
+- The test rows (the log row and the seeded session) were deleted afterwards.
+
+Sinhala texts are the user's own; native check done by the user.
+
+Follow-up for the user to decide: Firebase's docs disagree on the default Android priority for notification messages. Setting `android.priority: "high"` would wake a sleeping phone for reminders, at some battery cost. Not changed here.
