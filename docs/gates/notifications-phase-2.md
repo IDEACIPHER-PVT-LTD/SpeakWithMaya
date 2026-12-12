@@ -88,6 +88,12 @@ never against production.
   after deploy.
 - Device saved with platform android and app version 1.0.0 (migration 037).
 
+## Web test (Safari, macOS, local database)
+- Clicking a background push while on another tab brings the existing app tab to the front and
+  moves it to the linked page (History); no new tab. Click recorded as opened.
+- macOS "Summarize notifications" (Apple Intelligence) and Focus can delay or hold web banners;
+  that is a Mac setting, not the app. The notification still lands in Notification Center.
+
 ## Known limits / not in Phase 2
 - English only (Sinhala is Phase 3). No getting-started messages for learners who never practised,
   and no win-back after 4+ days (Phase 3).
