@@ -35,10 +35,16 @@ export class SupabaseNotificationStore implements NotificationStore {
     if (error) throw new Error(`notifications store ${op} failed: ${error.message}`);
   }
 
-  async upsertDevice(userId: string, platform: Platform, token: string, now: Date): Promise<void> {
-    const { error } = await this.db
-      .from('notification_devices')
-      .upsert({ user_id: userId, platform, token, last_seen_at: now.toISOString() }, { onConflict: 'token' });
+  async upsertDevice(userId: string, platform: Platform, token: string, now: Date, appVersion?: string): Promise<void> {
+    const row = {
+      user_id: userId,
+      platform,
+      token,
+      last_seen_at: now.toISOString(),
+      // Only when sent (migration 037), so an app that sends none keeps the stored value.
+      ...(appVersion ? { app_version: appVersion } : {}),
+    };
+    const { error } = await this.db.from('notification_devices').upsert(row, { onConflict: 'token' });
     this.check('upsertDevice', error);
   }
 

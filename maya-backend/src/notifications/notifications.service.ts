@@ -40,8 +40,8 @@ export class NotificationsService {
     @Optional() @Inject(NOTIFICATIONS_CLOCK) private readonly clock: () => Date = () => new Date(),
   ) {}
 
-  async registerDevice(userId: string, platform: Platform, token: string): Promise<void> {
-    await this.store.upsertDevice(userId, platform, token, this.clock());
+  async registerDevice(userId: string, platform: Platform, token: string, appVersion?: string): Promise<void> {
+    await this.store.upsertDevice(userId, platform, token, this.clock(), appVersion);
   }
 
   async unregisterDevice(userId: string, token: string): Promise<void> {

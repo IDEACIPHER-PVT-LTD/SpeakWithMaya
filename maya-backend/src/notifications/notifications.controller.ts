@@ -33,7 +33,7 @@ export class NotificationsController {
   @Post('notifications/devices')
   @HttpCode(204)
   async registerDevice(@Body() dto: RegisterDeviceDto, @Headers('authorization') auth?: string): Promise<void> {
-    await this.notifications.registerDevice(this.userFrom(auth), dto.platform, dto.token);
+    await this.notifications.registerDevice(this.userFrom(auth), dto.platform, dto.token, dto.appVersion);
   }
 
   @Delete('notifications/devices')

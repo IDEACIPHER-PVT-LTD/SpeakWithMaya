@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { OnboardingStore } from '../store/onboarding-store';
 import { getBackendBaseUrl } from '@/utils/backend-url';
 
@@ -34,8 +35,14 @@ async function call(method: string, path: string, body?: unknown): Promise<Respo
   return res;
 }
 
+/** The app version from app.json (e.g. "1.0.3"), saved with the device. */
+function appVersion(): string | undefined {
+  const v = Constants.expoConfig?.version;
+  return v && /^[0-9A-Za-z.+-]{1,32}$/.test(v) ? v : undefined;
+}
+
 export async function registerDevice(token: string, platform: DevicePlatform): Promise<void> {
-  await call('POST', '/v1/notifications/devices', { token, platform });
+  await call('POST', '/v1/notifications/devices', { token, platform, appVersion: appVersion() });
 }
 
 export async function unregisterDevice(token: string): Promise<void> {

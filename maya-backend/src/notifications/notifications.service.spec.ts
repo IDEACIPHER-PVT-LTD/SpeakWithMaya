@@ -38,6 +38,12 @@ describe('NotificationsService devices', () => {
     expect(await store.listTokens('bob')).toEqual(['tok-1']);
   });
 
+  it('keeps the app version the device registered with', async () => {
+    const { store, svc } = setup();
+    await svc.registerDevice('alice', 'android', 'tok-1', '1.0.3');
+    expect(store.devices.get('tok-1')).toMatchObject({ userId: 'alice', platform: 'android', appVersion: '1.0.3' });
+  });
+
   it('unregister only removes the caller’s own token', async () => {
     const { store, svc } = setup();
     await svc.registerDevice('alice', 'web', 'tok-1');

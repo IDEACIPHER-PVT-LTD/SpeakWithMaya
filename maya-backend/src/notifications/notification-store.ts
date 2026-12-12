@@ -27,7 +27,7 @@ export interface NewLogRow {
 /** Storage used by NotificationsService (Supabase in production, memory in tests). */
 export interface NotificationStore {
   /** Insert or move a token to this learner. */
-  upsertDevice(userId: string, platform: Platform, token: string, now: Date): Promise<void>;
+  upsertDevice(userId: string, platform: Platform, token: string, now: Date, appVersion?: string): Promise<void>;
   deleteDevice(userId: string, token: string): Promise<void>;
   deleteTokens(tokens: string[]): Promise<void>;
   listTokens(userId: string): Promise<string[]>;

@@ -11,7 +11,7 @@ interface MemoryLogRow extends NewLogRow {
 
 /** In-memory NotificationStore for tests. */
 export class MemoryNotificationStore implements NotificationStore {
-  devices = new Map<string, { userId: string; platform: Platform }>();
+  devices = new Map<string, { userId: string; platform: Platform; appVersion?: string }>();
   prefs = new Map<string, PrefsRow>();
   log: MemoryLogRow[] = [];
   practice = new Map<string, Date>();
@@ -20,8 +20,9 @@ export class MemoryNotificationStore implements NotificationStore {
   killSwitch = false;
   private dedupe = new Set<string>();
 
-  async upsertDevice(userId: string, platform: Platform, token: string): Promise<void> {
-    this.devices.set(token, { userId, platform });
+  async upsertDevice(userId: string, platform: Platform, token: string, _now?: Date, appVersion?: string): Promise<void> {
+    const appV = appVersion ?? this.devices.get(token)?.appVersion;
+    this.devices.set(token, { userId, platform, ...(appV ? { appVersion: appV } : {}) });
   }
   async deleteDevice(userId: string, token: string): Promise<void> {
     if (this.devices.get(token)?.userId === userId) this.devices.delete(token);

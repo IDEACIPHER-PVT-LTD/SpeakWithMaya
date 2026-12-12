@@ -141,3 +141,17 @@ describe('SupabaseNotificationStore.releaseStaleSending', () => {
     expect(calls).toContainEqual(['lt', ['sent_at', before.toISOString()]]);
   });
 });
+
+describe('SupabaseNotificationStore.upsertDevice', () => {
+  const now = new Date('2026-12-12T12:00:00Z');
+  it('saves the app version when given', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseNotificationStore(db).upsertDevice('u1', 'android', 'tok', now, '1.0.3');
+    expect(calls.find(([op]) => op === 'upsert')?.[1][0]).toMatchObject({ app_version: '1.0.3', platform: 'android' });
+  });
+  it('leaves app_version out when the app sent none (older apps keep their last value)', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseNotificationStore(db).upsertDevice('u1', 'web', 'tok', now);
+    expect(calls.find(([op]) => op === 'upsert')?.[1][0]).not.toHaveProperty('app_version');
+  });
+});

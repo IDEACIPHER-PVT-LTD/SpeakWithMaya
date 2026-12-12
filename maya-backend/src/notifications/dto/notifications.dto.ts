@@ -14,6 +14,12 @@ export class RegisterDeviceDto {
 
   @IsIn(['web', 'android', 'ios'])
   platform!: 'web' | 'android' | 'ios';
+
+  /** The app's version, e.g. "1.0.3" (semver characters only). */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9A-Za-z.+-]{1,32}$/)
+  appVersion?: string;
 }
 
 export class UnregisterDeviceDto {

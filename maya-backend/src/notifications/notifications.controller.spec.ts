@@ -36,7 +36,13 @@ describe('NotificationsController auth', () => {
   it('registers the device for the user in the token', async () => {
     const { controller, service } = setup();
     await controller.registerDevice({ token: 'tok', platform: 'android' } as RegisterDeviceDto, 'Bearer good');
-    expect(service.registerDevice).toHaveBeenCalledWith('user-1', 'android', 'tok');
+    expect(service.registerDevice).toHaveBeenCalledWith('user-1', 'android', 'tok', undefined);
+  });
+
+  it('passes the app version along when the app sends one', async () => {
+    const { controller, service } = setup();
+    await controller.registerDevice({ token: 'tok', platform: 'android', appVersion: '1.0.3' } as RegisterDeviceDto, 'Bearer good');
+    expect(service.registerDevice).toHaveBeenCalledWith('user-1', 'android', 'tok', '1.0.3');
   });
 
   it('passes the change source to preferences, defaulting to settings', async () => {
@@ -91,6 +97,14 @@ describe('Notifications DTO validation', () => {
     await expect(validate(RegisterDeviceDto, { token: 't', platform: 'web', userId: 'someone' })).rejects.toBeInstanceOf(
       BadRequestException,
     );
+  });
+
+  it('accepts a short app version, rejects anything else', async () => {
+    await expect(validate(RegisterDeviceDto, { token: 't', platform: 'web', appVersion: '1.0.3' })).resolves.toBeTruthy();
+    await expect(validate(RegisterDeviceDto, { token: 't', platform: 'web', appVersion: '2.1.0-beta.1+42' })).resolves.toBeTruthy();
+    for (const bad of ['', '1.0 beta', 'x'.repeat(33), '<script>']) {
+      await expect(validate(RegisterDeviceDto, { token: 't', platform: 'web', appVersion: bad })).rejects.toBeInstanceOf(BadRequestException);
+    }
   });
 
   it('rejects an empty or huge token', async () => {
