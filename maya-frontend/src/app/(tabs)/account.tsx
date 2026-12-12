@@ -27,6 +27,7 @@ import { CrownNavIcon, CrownSolidIcon } from '@/components/icons/nav-icons';
 import { LKFlag } from '@/components/icons/lk-flag';
 import { MayaPrimaryButton } from '@/components/ui/maya-primary-button';
 import { useOnboardingStore } from '@/services/store/onboarding-store';
+import { MyFeedbackList } from '@/components/complaints/my-feedback-list';
 import { authService } from '@/services/auth/auth-service';
 import { useUserStats } from '@/hooks/useUserStats';
 import { paymentApi } from '@/services/payment/payment-api';
@@ -1391,6 +1392,8 @@ function AccountScreen() {
                     <Feather name="x" size={20} color="#64748B" />
                   </Pressable>
                 </View>
+
+                <MyFeedbackList visible={isComplaintModalOpen} />
 
                 <TextInput
                   style={[

@@ -13,6 +13,7 @@ import { ConfigService } from '@nestjs/config';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as crypto from 'crypto';
 import { renderSmsTemplate } from './sms/sms-template.js';
+import { listMyComplaints, markComplaintReplySeen, resolveComplaintWithReply } from './complaint-replies.js';
 import { hasActivePaidSubscription, trialEndStatus } from '../payments/paid-status.js';
 import { formatPaymentFailureReason } from '../payments/payment-failure.util.js';
 import {
@@ -4545,6 +4546,10 @@ export class AuthService {
             status: (row.status || 'open') as 'open' | 'resolved',
             createdAt: row.created_at || new Date().toISOString(),
             updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
+            adminReply: row.admin_reply || null,
+            resolvedAt: row.resolved_at || null,
+            replySeenAt: row.reply_seen_at || null,
+            smsStatus: row.sms_status || null,
           })),
           pagination: win.pagination,
         };
@@ -4649,7 +4654,7 @@ export class AuthService {
     // Rows with a null status are treated as open, so open = total - resolved.
     const openCount = Math.max(0, totalCount - resolvedCount);
 
-    const cols = 'id, user_id, display_name, phone_number, email, avatar_url, plan_tier, message, status, created_at, updated_at';
+    const cols = 'id, user_id, display_name, phone_number, email, avatar_url, plan_tier, message, status, created_at, updated_at, admin_reply, resolved_at, reply_seen_at, sms_status';
     let pagination: { page: number; pageSize: number; total: number; totalPages: number } | undefined;
     let rowsQ = this.supabase.from('user_complaints').select(cols).order('created_at', { ascending: false });
     if (pageReq) {
@@ -4692,6 +4697,10 @@ export class AuthService {
           status: (row.status || 'open') as 'open' | 'resolved',
           createdAt: row.created_at || new Date().toISOString(),
           updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
+          adminReply: row.admin_reply || null,
+          resolvedAt: row.resolved_at || null,
+          replySeenAt: row.reply_seen_at || null,
+          smsStatus: row.sms_status || null,
         };
       })
       ;
@@ -4718,6 +4727,23 @@ export class AuthService {
       .eq('id', complaintId);
 
     return { success: true, id: complaintId, status };
+  }
+
+  /**
+   * Admin: resolve a complaint with a reply the learner sees in the app, optionally texting them.
+   */
+  async resolveComplaintWithReply(complaintId: string, reply: string, sendSms: boolean) {
+    return resolveComplaintWithReply(this.supabase, this.smsProvider, this.logger, { complaintId, reply, sendSms });
+  }
+
+  /** Learner: their own complaints and any replies (Account -> My feedback, reply popup). */
+  async getMyComplaints(userId: string) {
+    return { complaints: await listMyComplaints(this.supabase, userId) };
+  }
+
+  /** Learner: closed the reply popup, so it is not shown again. */
+  async markComplaintReplySeen(userId: string, complaintId: string) {
+    return markComplaintReplySeen(this.supabase, userId, complaintId);
   }
 
   /**
