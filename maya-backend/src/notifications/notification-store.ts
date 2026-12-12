@@ -1,0 +1,45 @@
+import type { Category, LogEntry } from './notification-policy.js';
+
+export type Platform = 'web' | 'android' | 'ios';
+
+export interface PrefsRow {
+  reminders: boolean;
+  progress: boolean;
+  offers: boolean;
+  reminderHour: number | null;
+  offersConsentAt: string | null;
+  offersConsentSource: string | null;
+}
+
+export interface NewLogRow {
+  userId: string;
+  type: string;
+  category: Category;
+  status: string;
+  deviceCount: number;
+  holdout: boolean;
+  sentAt: Date;
+}
+
+/** Storage used by NotificationsService (Supabase in production, memory in tests). */
+export interface NotificationStore {
+  /** Insert or move a token to this learner. */
+  upsertDevice(userId: string, platform: Platform, token: string, now: Date): Promise<void>;
+  deleteDevice(userId: string, token: string): Promise<void>;
+  deleteTokens(tokens: string[]): Promise<void>;
+  listTokens(userId: string): Promise<string[]>;
+  getPrefs(userId: string): Promise<PrefsRow | null>;
+  savePrefs(userId: string, prefs: PrefsRow, now: Date): Promise<void>;
+  getKillSwitch(): Promise<boolean>;
+  setKillSwitch(on: boolean, by: string, now: Date): Promise<void>;
+  /** Log rows since `since`, newest first. */
+  recentLog(userId: string, since: Date): Promise<LogEntry[]>;
+  insertLog(row: NewLogRow): Promise<string>;
+  /** Final status and delivered-device count of a send that was logged before sending. */
+  finishLog(logId: string, status: string, deviceCount: number): Promise<void>;
+  /** Set opened_at / clicked_at on the learner's own row, once. */
+  markLog(userId: string, logId: string, field: 'opened' | 'clicked', at: Date): Promise<void>;
+  lastPracticeAt(userId: string): Promise<Date | null>;
+}
+
+export const NOTIFICATION_STORE = Symbol('NOTIFICATION_STORE');
