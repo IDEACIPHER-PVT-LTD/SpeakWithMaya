@@ -10,6 +10,7 @@ import {
   unregisterCurrentDevice,
 } from '@/services/notifications/push';
 import { reportNotificationEvent } from '@/services/notifications/notifications-api';
+import { runWhenSignedIn } from '@/services/notifications/when-signed-in';
 
 /**
  * Keeps this device's push token registered while signed in, and handles taps on notifications:
@@ -33,7 +34,14 @@ export function PushBridge() {
     });
 
     const unsubOpen = addNotificationOpenListener((link, logId) => {
-      if (logId) reportNotificationEvent(logId, 'opened');
+      // A tap can start the app before the saved sign-in has loaded: report once it has.
+      if (logId) {
+        runWhenSignedIn(
+          () => OnboardingStore.getState().accessToken,
+          (listener) => OnboardingStore.subscribe(() => listener()),
+          () => reportNotificationEvent(logId, 'opened'),
+        );
+      }
       const current =
         typeof window !== 'undefined' && window.location ? window.location.pathname + window.location.search : null;
       if (link !== current) router.push(link as never);
