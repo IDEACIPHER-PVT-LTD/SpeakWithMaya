@@ -1,80 +1,102 @@
 import { describe, expect, it } from 'vitest';
-import { nudgeMessage, weeklySummaryMessage } from './messages.js';
+import { expiryFor, languageOf, nudgeMessage, weeklySummaryMessage } from './messages.js';
 import type { PushMessage } from './senders/push-sender.js';
 
+describe('languageOf', () => {
+  it('languageOf maps profile values', () => {
+    expect(languageOf('sinhala')).toBe('si');
+    expect(languageOf(null)).toBe('si');
+    expect(languageOf(undefined)).toBe('si');
+    expect(languageOf('klingon')).toBe('si');
+    expect(languageOf('english')).toBe('en');
+    expect(languageOf('tamil')).toBe('en');
+  });
+});
+
 describe('nudgeMessage', () => {
-  it('daily_reminder', () => {
-    expect(nudgeMessage('daily_reminder', { dailyGoal: 15, streak: 0 })).toEqual({
-      title: 'Time to practise with Maya',
-      body: 'Your 15-minute practice is waiting. One chat today keeps you improving.',
+  it('Sinhala daily reminder is the user text', () => {
+    expect(nudgeMessage('daily_reminder', { streak: 0, daysAway: 1 }, 'si')).toMatchObject({
+      title: 'අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀',
+      body: 'මායා එක්ක පොඩි chat එකක් දාමුද? විනාඩි කිහිපයක් English කතා කරමු! 😊',
       link: '/dashboard',
     });
   });
 
-  it('daily_reminder falls back to a 10-minute goal', () => {
-    expect(nudgeMessage('daily_reminder', { dailyGoal: 0, streak: 0 }).body).toContain('Your 10-minute practice');
-  });
-
-  it('streak_risk', () => {
-    expect(nudgeMessage('streak_risk', { dailyGoal: 10, streak: 4 })).toEqual({
-      title: 'Keep your 4-day streak',
-      body: "You've practised 4 days in a row. One quick chat today keeps it going.",
+  it('English daily reminder', () => {
+    expect(nudgeMessage('daily_reminder', { streak: 0, daysAway: 1 }, 'en')).toEqual({
+      title: "Haven't chatted with Maya yet today? 👀",
+      body: "How about a quick chat? Let's speak a little English together! 😊",
       link: '/dashboard',
     });
   });
 
-  it('winback_3d', () => {
-    expect(nudgeMessage('winback_3d', { dailyGoal: 10, streak: 0 })).toEqual({
-      title: 'Maya misses you',
-      body: "It's been 3 days. A 2-minute chat today keeps your English fresh.",
-      link: '/dashboard',
-    });
+  it('streak fills the number in both languages', () => {
+    expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'si').title).toBe('ඔයාගේ දවස් 5 streak එක! 🔥');
+    expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'si').body).toBe(
+      'දවස් 5ක් දිගටම practice කළා! අදත් මායා එක්ක පොඩි chat එකක් දාලා streak එක දිගටම තියාගමුද?',
+    );
+    expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'en').title).toBe('Your 5-day streak! 🔥');
+    expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'en').body).toBe(
+      '5 days of practice in a row! Want to keep it going with a quick chat with Maya today?',
+    );
+  });
+
+  it('win-back uses the real days away', () => {
+    expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 3 }, 'si').body).toContain('දවස් 3ක් නේද?');
+    expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 3 }, 'en').body).toContain("It's been 3 days since");
+    expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 1 }, 'en').body).toContain("It's been 1 day since");
+    expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 3 }, 'si').title).toBe('මායාට ඔයාව මතක් වුණා 🥺');
   });
 });
 
 describe('weeklySummaryMessage', () => {
-  it('with practice: minutes rounded down, links to history', () => {
-    expect(weeklySummaryMessage({ minutes: 42.9, days: 3 })).toEqual({
-      title: 'Your week with Maya',
-      body: 'You practised 42 minutes on 3 days this week. Nice work. Ready for next week?',
-      link: '/history',
-    });
+  it('weekly summary pluralises in English only', () => {
+    expect(weeklySummaryMessage({ minutes: 23.7, days: 4 }, 'en').body.startsWith('4 days, 23 minutes!')).toBe(true);
+    expect(weeklySummaryMessage({ minutes: 1, days: 1 }, 'en').body.startsWith('1 day, 1 minute!')).toBe(true);
+    expect(weeklySummaryMessage({ minutes: 23, days: 4 }, 'si').body.startsWith('දවස් 4ක්, විනාඩි 23ක්!')).toBe(true);
+    expect(weeklySummaryMessage({ minutes: 0, days: 0 }, 'si').title).toBe('මේ සතියේ අපි ආයෙත් පටන් ගමුද? ✨');
   });
 
-  it('"1 day" and "1 minute" are singular', () => {
-    expect(weeklySummaryMessage({ minutes: 1, days: 1 }).body).toBe(
-      'You practised 1 minute on 1 day this week. Nice work. Ready for next week?',
-    );
-  });
-
-  it('no practice: a restart message to the dashboard', () => {
-    expect(weeklySummaryMessage({ minutes: 0, days: 0 })).toEqual({
-      title: 'A new week with Maya',
-      body: 'No practice this week yet. A short chat today is a great restart.',
-      link: '/dashboard',
-    });
-  });
-
-  it('under a minute counts as no practice', () => {
-    expect(weeklySummaryMessage({ minutes: 0.5, days: 1 }).title).toBe('A new week with Maya');
+  it('links to history with practice, dashboard without', () => {
+    expect(weeklySummaryMessage({ minutes: 10, days: 2 }, 'en').link).toBe('/history');
+    expect(weeklySummaryMessage({ minutes: 0.5, days: 1 }, 'en').link).toBe('/dashboard');
+    expect(weeklySummaryMessage({ minutes: 0.5, days: 1 }, 'en').title).toBe('Shall we start fresh this week? ✨');
   });
 });
 
 describe('every message', () => {
-  const all: PushMessage[] = [
-    nudgeMessage('daily_reminder', { dailyGoal: 999, streak: 0 }),
-    nudgeMessage('streak_risk', { dailyGoal: 10, streak: 365 }),
-    nudgeMessage('winback_3d', { dailyGoal: 10, streak: 0 }),
-    weeklySummaryMessage({ minutes: 10_000, days: 7 }),
-    weeklySummaryMessage({ minutes: 0, days: 0 }),
-  ];
-  it('has no leftover placeholders, fits on a lock screen and links inside the app', () => {
-    for (const m of all) {
-      expect(m.title + m.body).not.toMatch(/[{}]/);
-      expect(m.title.length).toBeLessThanOrEqual(80);
-      expect(m.body.length).toBeLessThanOrEqual(200);
-      expect(m.link).toMatch(/^\/(?!\/)\S*$/);
-      expect(m.title + m.body).not.toMatch(/google|gemini/i);
+  it('no message leaves a placeholder or names Google/Gemini, and fits a lock screen', () => {
+    for (const lang of ['en', 'si'] as const) {
+      const all: PushMessage[] = [
+        ...(['daily_reminder', 'streak_risk', 'winback_3d'] as const).map((t) =>
+          nudgeMessage(t, { streak: 3, daysAway: 3 }, lang),
+        ),
+        weeklySummaryMessage({ minutes: 10, days: 2 }, lang),
+        weeklySummaryMessage({ minutes: 0, days: 0 }, lang),
+      ];
+      for (const m of all) {
+        expect(`${m.title} ${m.body}`).not.toMatch(/[{}]|google|gemini/i);
+        expect(m.title.length).toBeLessThanOrEqual(80);
+        expect(m.body.length).toBeLessThanOrEqual(200);
+        expect(m.link).toMatch(/^\/(?!\/)\S*$/);
+      }
     }
+  });
+});
+
+describe('expiryFor', () => {
+  it('expiryFor', () => {
+    const now = new Date('2026-12-13T09:00:00+05:30');
+    expect(expiryFor('daily_reminder', now).toISOString()).toBe(new Date('2026-12-14T00:00:00+05:30').toISOString());
+    expect(expiryFor('streak_risk', now).toISOString()).toBe(new Date('2026-12-14T00:00:00+05:30').toISOString());
+    expect(expiryFor('winback_3d', now).getTime() - now.getTime()).toBe(2 * 86_400_000);
+    expect(expiryFor('weekly_summary', now).getTime() - now.getTime()).toBe(7 * 86_400_000);
+    expect(expiryFor('admin_test', now).getTime() - now.getTime()).toBe(3_600_000);
+    expect(expiryFor('something_else', now).getTime() - now.getTime()).toBe(86_400_000);
+  });
+
+  it('midnight is Colombo midnight even late in the UTC day', () => {
+    const late = new Date('2026-12-13T23:30:00+05:30'); // 18:00 UTC
+    expect(expiryFor('daily_reminder', late).toISOString()).toBe(new Date('2026-12-14T00:00:00+05:30').toISOString());
   });
 });
