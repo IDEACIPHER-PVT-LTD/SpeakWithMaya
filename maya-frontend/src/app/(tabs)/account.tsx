@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { ReminderAsk } from '@/services/notifications/reminder-ask';
 import { fontStyle } from '@/theme/fonts';
 import { DesktopSidebar, DashboardTab } from '@/components/navigation/desktop-sidebar';
 import { MobileTopBar } from '@/components/navigation/mobile-top-bar';
@@ -249,9 +250,11 @@ function AccountScreen() {
         nativeLanguage: editLang,
         dailyGoalMinutes: editGoal,
       });
+      const goalChanged = editGoal !== (user?.dailyGoalMinutes || 10);
       await stats.refreshStats();
       setIsEditProfileModalOpen(false);
       mayaAlert.toast('Profile updated successfully!', 'success');
+      if (goalChanged) ReminderAsk.askAfterGoalChange();
     } catch {
       mayaAlert.toast('Could not save changes. Please try again.', 'error');
     } finally {
@@ -864,6 +867,7 @@ function AccountScreen() {
                     onLanguagePress={() => setIsLanguageModalOpen(true)}
                     onLeaderboardPress={() => router.push('/leaderboard' as any)}
                     onComplaintPress={() => setIsComplaintModalOpen(true)}
+                    onNotificationsPress={() => ReminderAsk.openSettings()}
                   />
                 </View>
 
@@ -911,6 +915,7 @@ function AccountScreen() {
                   onLanguagePress={() => setIsLanguageModalOpen(true)}
                   onLeaderboardPress={() => router.push('/leaderboard' as any)}
                   onComplaintPress={() => setIsComplaintModalOpen(true)}
+                  onNotificationsPress={() => ReminderAsk.openSettings()}
                 />
 
                 <CustomerSupportCard onEmailPress={handleSupportEmail} />
@@ -1843,11 +1848,13 @@ function AccountActionCards({
   onLanguagePress,
   onLeaderboardPress,
   onComplaintPress,
+  onNotificationsPress,
 }: {
   language?: string;
   onLanguagePress: () => void;
   onLeaderboardPress: () => void;
   onComplaintPress: () => void;
+  onNotificationsPress: () => void;
 }) {
   return (
     <View style={styles.actionCardsStack}>
@@ -1873,6 +1880,27 @@ function AccountActionCards({
           <Ionicons name="lock-closed-outline" size={15} color="#94A3B8" />
         </View>
       </View>
+
+      {/* Notifications: reminders, progress, offers */}
+      <Pressable
+        style={({ pressed }) => [styles.actionItemCard, pressed && styles.cardPressed]}
+        onPress={onNotificationsPress}
+        accessibilityRole="button"
+        accessibilityLabel="Notifications"
+      >
+        <View style={[styles.actionIconBox, { backgroundColor: '#EFF6FF' }]}>
+          <Feather name="bell" size={20} color="#0D4EFD" />
+        </View>
+        <View style={styles.prefTextCol}>
+          <Text style={styles.prefTitleText}>Notifications</Text>
+          <Text style={styles.prefSubtitleText} numberOfLines={2}>
+            Choose your practice reminders and other messages.
+          </Text>
+        </View>
+        <View style={styles.prefRightCol}>
+          <Feather name="chevron-right" size={18} color="#64748B" />
+        </View>
+      </Pressable>
 
       {/* Card 2: Leaderboard */}
       <Pressable

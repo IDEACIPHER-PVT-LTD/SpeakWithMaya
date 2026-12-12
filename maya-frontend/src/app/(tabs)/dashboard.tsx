@@ -35,6 +35,7 @@ import { Ionicons, Feather } from '@expo/vector-icons';
 import { useOnboardingStore, OnboardingStore } from '@/services/store/onboarding-store';
 import { CallSessionStore } from '@/services/store/call-session-store';
 import { authService } from '@/services/auth/auth-service';
+import { ReminderAsk } from '@/services/notifications/reminder-ask';
 import { useUserStats } from '@/hooks/useUserStats';
 import { UserLevelBadge } from '@/components/ui/user-level-badge';
 import { useActiveConversation, ActiveConversationStore, isRoadmapOrIntroTopic, isValidConversationSummary } from '@/services/store/active-conversation-store';
@@ -288,6 +289,14 @@ function DashboardTourController({
 }
 
 function DashboardScreen() {
+  // Practice-reminder ask left waiting by a finished call (shown a moment after the dashboard settles).
+  const dashboardFocused = useIsFocused();
+  useEffect(() => {
+    if (!dashboardFocused) return;
+    const t = setTimeout(() => ReminderAsk.showPendingAsk(), 1500);
+    return () => clearTimeout(t);
+  }, [dashboardFocused]);
+
   const params = useLocalSearchParams<{
     name?: string;
     pro?: string;

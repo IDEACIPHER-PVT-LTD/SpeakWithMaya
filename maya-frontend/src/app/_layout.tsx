@@ -43,6 +43,7 @@ import { reportSmsLinkClick } from '@/utils/sms-click';
 import { installResilientFetch } from '@/utils/network-fetch';
 import { initFirebase } from '@/services/firebase/firebase';
 import { PushBridge } from '@/components/notifications/push-bridge';
+import { NotificationPopupsHost } from '@/components/notifications/notification-popups-host';
 
 installResilientFetch();
 // Android/iOS: start Crashlytics early so it catches JavaScript crashes (no-op on web).
@@ -385,6 +386,7 @@ export default function RootLayout() {
         </TourProvider>
       <MaintenanceOverlay />
       <PlanPopupsHost />
+      <NotificationPopupsHost />
       <AlertHost />
       </NativeAnimatedSplash>
     </ThemeProvider>

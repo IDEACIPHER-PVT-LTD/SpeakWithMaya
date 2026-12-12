@@ -73,6 +73,8 @@ export const MAYA_ART = {
   thinking: { source: require('@/assets/images/maya-hints-thinking.png'), ratio: 728 / 668 },
   /** Payment still being confirmed: looking at her phone. */
   confirming: { source: require('@/assets/images/maya-payment-confirming.png'), ratio: 764 / 595 },
+  /** Practice reminders: pointing at an alarm clock. */
+  clock: { source: require('@/assets/images/mayaclock.png'), ratio: 229 / 214 },
 };
 export type MayaArt = keyof typeof MAYA_ART;
 
