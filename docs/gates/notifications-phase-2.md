@@ -81,11 +81,11 @@ never against production.
 ## Phone test (Pixel 8, Android dev build, local database)
 - Push shows with the app open, in the background, and swiped away.
 - Tap from the background opens the linked page and is recorded as opened.
-- Tap from a swiped-away app opens the app on the dashboard, not the linked page, and is not
-  recorded: Firebase reports no starting notification (`[Push] app started from a notification: no`).
-  Likely the dev build's start-up (dev launcher) drops it. **To check after deploy** with a release
-  APK (`./gradlew assembleRelease`) on production: close the app, tap a push linking to /history,
-  it should open History.
+- Tap from a swiped-away app opens the linked page and is recorded as opened. This first failed
+  in the dev build: expo-dev-launcher (debug builds only) dropped the notification when it reloaded
+  the dev server. Fixed with `patches/expo-dev-launcher+57.0.22.patch` (patch-package, applied on
+  `npm install`). Release builds don't include the dev launcher; recheck once with a release APK
+  after deploy.
 - Device saved with platform android and app version 1.0.0 (migration 037).
 
 ## Known limits / not in Phase 2
