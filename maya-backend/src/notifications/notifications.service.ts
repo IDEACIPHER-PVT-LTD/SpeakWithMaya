@@ -14,6 +14,8 @@ export interface OutgoingNotification {
   /** Same type is not re-sent within this many hours (0 = none). */
   cooldownHours: number;
   message: PushMessage;
+  /** Sends at most once per (learner, type, key), even across servers. Skips claim the key too. */
+  dedupeKey?: string;
 }
 
 const DEFAULT_PREFS: PrefsRow = {
@@ -77,7 +79,7 @@ export class NotificationsService {
   }
 
   /** Runs the policy, sends to all of the learner's devices, removes dead tokens and logs the outcome. */
-  async sendToUser(userId: string, n: OutgoingNotification): Promise<{ logId: string; status: string }> {
+  async sendToUser(userId: string, n: OutgoingNotification): Promise<{ logId: string | null; status: string }> {
     const now = this.clock();
     const [prefsRow, killSwitch, recent, lastPracticeAt, tokens] = await Promise.all([
       this.store.getPrefs(userId),
@@ -97,25 +99,35 @@ export class NotificationsService {
       recent,
       lastPracticeAt,
     });
-    const base = { userId, type: n.type, category: n.category, sentAt: now };
+    const base = { userId, type: n.type, category: n.category, sentAt: now, dedupeKey: n.dedupeKey ?? null };
+    const duplicate = { logId: null, status: 'duplicate' };
 
     if (!decision.send) {
       const status = `skipped:${decision.reason}`;
-      return { logId: await this.store.insertLog({ ...base, status, deviceCount: 0, holdout: decision.holdout }), status };
+      const logId = await this.store.insertLog({ ...base, status, deviceCount: 0, holdout: decision.holdout });
+      return logId ? { logId, status } : duplicate;
     }
     if (tokens.length === 0) {
       const status = 'skipped:no_device';
-      return { logId: await this.store.insertLog({ ...base, status, deviceCount: 0, holdout: false }), status };
+      const logId = await this.store.insertLog({ ...base, status, deviceCount: 0, holdout: false });
+      return logId ? { logId, status } : duplicate;
     }
 
-    // Log first so the push can carry its log id (used for opened/clicked tracking).
+    // Log first so the push can carry its log id (used for opened/clicked tracking), and so the
+    // dedupe key is claimed before anything is sent.
     const logId = await this.store.insertLog({ ...base, status: 'sending', deviceCount: 0, holdout: false });
-    const results = await this.sender.send(tokens, { ...n.message, data: { ...(n.message.data ?? {}), logId } });
-    const dead = results.filter((r) => r.dead).map((r) => r.token);
-    if (dead.length) await this.store.deleteTokens(dead);
-    const delivered = results.filter((r) => r.ok).length;
-    const status = delivered > 0 ? 'sent' : 'failed';
-    await this.store.finishLog(logId, status, delivered);
+    if (!logId) return duplicate;
+    let status = 'failed';
+    let delivered = 0;
+    try {
+      const results = await this.sender.send(tokens, { ...n.message, data: { ...(n.message.data ?? {}), logId } });
+      delivered = results.filter((r) => r.ok).length;
+      status = delivered > 0 ? 'sent' : 'failed';
+      const dead = results.filter((r) => r.dead).map((r) => r.token);
+      if (dead.length) await this.store.deleteTokens(dead);
+    } finally {
+      await this.store.finishLog(logId, status, delivered);
+    }
     return { logId, status };
   }
 }

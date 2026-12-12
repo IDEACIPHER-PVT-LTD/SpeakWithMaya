@@ -137,6 +137,40 @@ describe('NotificationsService.sendToUser', () => {
     expect((await svc.sendToUser(U, n)).status).toBe('skipped:recently_active');
   });
 
+  it('sends once when the same dedupe key is used twice', async () => {
+    const sender = new ScriptedSender();
+    const { store, svc } = setup(sender);
+    await svc.registerDevice(U, 'web', 'tok');
+    const first = await svc.sendToUser(U, { ...n, cooldownHours: 0, dedupeKey: 'daily_reminder:2026-12-12' });
+    const second = await svc.sendToUser(U, { ...n, cooldownHours: 0, dedupeKey: 'daily_reminder:2026-12-12' });
+    expect(first.status).toBe('sent');
+    expect(second).toEqual({ logId: null, status: 'duplicate' });
+    expect(sender.calls).toHaveLength(1);
+    expect(store.log).toHaveLength(1);
+  });
+
+  it('a skip also claims the key', async () => {
+    const sender = new ScriptedSender();
+    const { store, svc } = setup(sender, new Date('2026-12-12T16:00:00Z')); // 21:30 Colombo
+    await svc.registerDevice(U, 'web', 'tok');
+    const first = await svc.sendToUser(U, { ...n, dedupeKey: 'k1' });
+    const second = await svc.sendToUser(U, { ...n, dedupeKey: 'k1' });
+    expect(first.status).toBe('skipped:quiet_hours');
+    expect(second.status).toBe('duplicate');
+    expect(store.log).toHaveLength(1);
+  });
+
+  it('finishes the log row even when removing dead tokens throws', async () => {
+    const sender = new ScriptedSender(() => ({ ok: false, dead: true }));
+    const { store, svc } = setup(sender);
+    await svc.registerDevice(U, 'web', 'tok');
+    store.deleteTokens = async () => {
+      throw new Error('db down');
+    };
+    await expect(svc.sendToUser(U, n)).rejects.toThrow('db down');
+    expect(store.log[0].status).toBe('failed');
+  });
+
   it('the kill switch stops reminders', async () => {
     const { svc } = setup();
     await svc.registerDevice(U, 'web', 'tok');

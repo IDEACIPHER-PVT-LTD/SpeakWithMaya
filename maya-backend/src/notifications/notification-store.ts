@@ -19,6 +19,8 @@ export interface NewLogRow {
   deviceCount: number;
   holdout: boolean;
   sentAt: Date;
+  /** Unique per (user, type) when set: a second row with the same key is refused. */
+  dedupeKey?: string | null;
 }
 
 /** Storage used by NotificationsService (Supabase in production, memory in tests). */
@@ -34,7 +36,8 @@ export interface NotificationStore {
   setKillSwitch(on: boolean, by: string, now: Date): Promise<void>;
   /** Log rows since `since`, newest first. */
   recentLog(userId: string, since: Date): Promise<LogEntry[]>;
-  insertLog(row: NewLogRow): Promise<string>;
+  /** New row id, or null when a row with the same (user, type, dedupeKey) already exists. */
+  insertLog(row: NewLogRow): Promise<string | null>;
   /** Final status and delivered-device count of a send that was logged before sending. */
   finishLog(logId: string, status: string, deviceCount: number): Promise<void>;
   /** Set opened_at / clicked_at on the learner's own row, once. */

@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Category, LogEntry } from './notification-policy.js';
 import type { NewLogRow, NotificationStore, Platform, PrefsRow } from './notification-store.js';
 
-/** NotificationStore on the tables from migration 034 (service-role client). */
+/** NotificationStore on the tables from migrations 034 and 036 (service-role client). */
 export class SupabaseNotificationStore implements NotificationStore {
   private readonly logger = new Logger('SupabaseNotificationStore');
 
@@ -110,7 +110,7 @@ export class SupabaseNotificationStore implements NotificationStore {
     }));
   }
 
-  async insertLog(row: NewLogRow): Promise<string> {
+  async insertLog(row: NewLogRow): Promise<string | null> {
     const { data, error } = await this.db
       .from('notification_log')
       .insert({
@@ -122,9 +122,12 @@ export class SupabaseNotificationStore implements NotificationStore {
         device_count: row.deviceCount,
         holdout: row.holdout,
         sent_at: row.sentAt.toISOString(),
+        dedupe_key: row.dedupeKey ?? null,
       })
       .select('id')
       .single();
+    // 23505 = unique violation on notification_log_dedupe_idx: this send was already claimed.
+    if ((error as { code?: string } | null)?.code === '23505') return null;
     this.check('insertLog', error);
     return (data as any).id as string;
   }

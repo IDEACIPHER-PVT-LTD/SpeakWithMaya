@@ -15,6 +15,7 @@ export class MemoryNotificationStore implements NotificationStore {
   log: MemoryLogRow[] = [];
   practice = new Map<string, Date>();
   killSwitch = false;
+  private dedupe = new Set<string>();
 
   async upsertDevice(userId: string, platform: Platform, token: string): Promise<void> {
     this.devices.set(token, { userId, platform });
@@ -46,7 +47,12 @@ export class MemoryNotificationStore implements NotificationStore {
       .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())
       .map((l) => ({ type: l.type, category: l.category, status: l.status, sentAt: l.sentAt, openedAt: l.openedAt }));
   }
-  async insertLog(row: NewLogRow): Promise<string> {
+  async insertLog(row: NewLogRow): Promise<string | null> {
+    if (row.dedupeKey) {
+      const key = `${row.userId}|${row.type}|${row.dedupeKey}`;
+      if (this.dedupe.has(key)) return null;
+      this.dedupe.add(key);
+    }
     const id = randomUUID();
     this.log.push({ ...row, id, openedAt: null, clickedAt: null });
     return id;
