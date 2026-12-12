@@ -112,15 +112,18 @@ email of any kind; new notification types; Tamil.
   (fail quiet, never nag).
 - No other screen changes.
 
-### Wording (English as today; Sinhala drafts, casual spoken tone, to be checked by a native speaker)
+### Wording (English as today; Sinhala in the user's chosen style: casual, playful, one emoji)
+
+Style set by the user's own example (the daily reminder): spoken Sinhala, English words kept, a light
+emoji. A native speaker checks all five before release.
 
 | Type | Sinhala title | Sinhala body |
 |---|---|---|
-| Daily reminder | මායා එක්ක පොඩ්ඩක් කතා කරමුද? | අද විනාඩි {goal} practice එක තාම ඉතුරුයි. එක chat එකක් දාමු, English එක දියුණු වෙනවා. |
-| Streak at risk | දවස් {streak} streak එක නැති කරගන්න එපා! | දවස් {streak}ක් දිගටම කතා කළා. අදත් පොඩි chat එකක් දාලා ඒක තියාගමු. |
-| 3-day win-back | මායා ඔයාව මිස් කරනවා | දවස් 3ක් වෙනවා. අද විනාඩි 2ක් කතා කරලා English එක fresh තියාගමු. |
-| Weekly summary | ඔයාගේ සතිය මායා එක්ක | මේ සතියේ දවස් {days}ක විනාඩි {minutes}ක් practice කළා. නියමයි! ලබන සතියටත් ලෑස්තිද? |
-| Weekly summary, no practice | මායා එක්ක අලුත් සතියක් | මේ සතියේ තාම practice කරලා නෑ. අද පොඩි chat එකකින් ආයෙත් පටන් ගමු. |
+| Daily reminder | අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀 | පොඩි chat එකක් දාමු. English practice එකත් ඉබේම වෙයි! |
+| Streak at risk | දවස් {streak} streak එක කැඩෙන්න දෙන්න එපා! 🔥 | දවස් {streak}ක් දිගටම කතා කළා නේ. අදත් පොඩි chat එකක් දාලා streak එක බේරගමු! |
+| 3-day win-back | මායා ඔයාව මිස් කරනවා 🥺 | දවස් 3ක් වෙනවා නේද? විනාඩි 2ක් කතා කරමු, English එක අමතක වෙන්න කලින්! 😄 |
+| Weekly summary | මේ සතියේ ඔයා නියමයි! 🎉 | දවස් {days}ක විනාඩි {minutes}ක් practice කළා. ලබන සතියෙත් මෙහෙම යමුද? 💪 |
+| Weekly summary, no practice | අලුත් සතියක්, අලුත් පටන් ගැනීමක් ✨ | මේ සතියේ තාම කතා කළේ නෑ නේ. අද පොඩි chat එකකින් පටන් ගමු! |
 
 ## Testing
 
