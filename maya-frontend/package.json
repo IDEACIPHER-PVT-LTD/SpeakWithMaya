@@ -56,6 +56,7 @@
     "@types/react": "~19.2.2",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~57.0.2",
+    "patch-package": "^8.0.1",
     "typescript": "~6.0.3",
     "vitest": "^4.1.2"
   },
@@ -67,7 +68,8 @@
     "web": "expo start --web",
     "build:web": "expo export --platform web && node ./scripts/precompress-dist.js",
     "lint": "expo lint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "postinstall": "patch-package"
   },
   "private": true
 }
