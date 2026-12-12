@@ -119,11 +119,13 @@ emoji. A native speaker checks all five before release.
 
 | Type | Sinhala title | Sinhala body |
 |---|---|---|
-| Daily reminder | අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀 | පොඩි chat එකක් දාමු. English practice එකත් ඉබේම වෙයි! |
-| Streak at risk | දවස් {streak} streak එක කැඩෙන්න දෙන්න එපා! 🔥 | දවස් {streak}ක් දිගටම කතා කළා නේ. අදත් පොඩි chat එකක් දාලා streak එක බේරගමු! |
-| 3-day win-back | මායා ඔයාව මිස් කරනවා 🥺 | දවස් 3ක් වෙනවා නේද? විනාඩි 2ක් කතා කරමු, English එක අමතක වෙන්න කලින්! 😄 |
-| Weekly summary | මේ සතියේ ඔයා නියමයි! 🎉 | දවස් {days}ක විනාඩි {minutes}ක් practice කළා. ලබන සතියෙත් මෙහෙම යමුද? 💪 |
-| Weekly summary, no practice | අලුත් සතියක්, අලුත් පටන් ගැනීමක් ✨ | මේ සතියේ තාම කතා කළේ නෑ නේ. අද පොඩි chat එකකින් පටන් ගමු! |
+| Daily reminder | අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀 | මායා එක්ක පොඩි chat එකක් දාමුද? විනාඩි කිහිපයක් English කතා කරමු! 😊 |
+| Streak at risk | ඔයාගේ දවස් {streak} streak එක! 🔥 | දවස් {streak}ක් දිගටම practice කළා! අදත් මායා එක්ක පොඩි chat එකක් දාලා streak එක දිගටම තියාගමුද? |
+| 3-day win-back | මායාට ඔයාව මතක් වුණා 🥺 | අපි අන්තිමට chat කරලා දවස් 3ක් නේද? අද විනාඩි 2කින් ආයෙත් පටන් ගමුද? ❤️ |
+| Weekly summary | මේ සතියේ ඔයා නියමයි! 🎉 | දවස් {days}ක්, විනාඩි {minutes}ක්! ඔයා මේ සතියේ හොඳට practice කළා. ලබන සතියෙත් මේ ගමන යමු! 💪 |
+| Weekly summary, no practice | මේ සතියේ අපි ආයෙත් පටන් ගමුද? ✨ | මේ සතියේ තාම chat එකක් දැම්මේ නැහැ නේද? කමක් නෑ! අද මායා එක්ක පොඩි කතාවකින් පටන් ගමු. ❤️ |
+
+These are the user's final texts (2026-12-13); use them exactly, filling only the placeholders.
 
 ## Testing
 
