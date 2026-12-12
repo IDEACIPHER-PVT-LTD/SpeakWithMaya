@@ -153,7 +153,7 @@ export function addNotificationOpenListener(cb: (link: string, logId?: string) =
       if (Notification.permission !== 'granted' || !payload.notification?.title) return;
       // Pushes that arrive while the page is open are not shown by the browser, so show one here.
       // Through the service worker: `new Notification()` throws on Android Chrome. A click opens the
-      // link with ?push=<logId> (handled in the service worker), which reports the open on load.
+      // tab via a service-worker message (or a new tab at the link with ?push=<logId>).
       const link = safeAppLink(payload.data?.link) ?? '/';
       const id = payload.data?.logId;
       const url = new URL(link, window.location.origin);
@@ -164,14 +164,24 @@ export function addNotificationOpenListener(cb: (link: string, logId?: string) =
           reg?.showNotification(payload.notification!.title!, {
             body: payload.notification?.body,
             icon: '/icon-192.png',
-            data: { mayaLink: url.toString() },
+            data: { mayaLink: url.toString(), link, logId: id },
           }),
         )
         .catch((err) => __DEV__ && console.warn('[Push] foreground notification failed', err));
     });
   });
+  // Clicks on those notifications: the service worker focuses this tab and posts where to go.
+  const onWorkerMessage = (event: MessageEvent) => {
+    const msg = event.data;
+    if (!msg || msg.type !== 'maya-push-click') return;
+    const link = safeAppLink(msg.link) ?? '/';
+    cb(link, typeof msg.logId === 'string' ? msg.logId : undefined);
+  };
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', onWorkerMessage);
+
   return () => {
     cancelled = true;
     unsubscribe?.();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.removeEventListener('message', onWorkerMessage);
   };
 }

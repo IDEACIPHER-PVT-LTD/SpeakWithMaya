@@ -22,17 +22,25 @@ firebase.initializeApp({
 // Creating the messaging instance is what makes the SDK display background pushes.
 firebase.messaging();
 
+// A new version of this file takes over at once, instead of waiting until every tab is closed.
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+
 // Clicks on notifications the open page showed itself (foreground pushes, see push.web.ts).
 // Pushes shown by the Firebase SDK carry its own data and are handled by the SDK.
+// An open tab is focused and told where to go (Safari cannot navigate a tab from here);
+// with no tab open, a new one opens at the link (?push=<logId> reports the open on load).
 self.addEventListener('notificationclick', (event) => {
-  const link = event.notification && event.notification.data && event.notification.data.mayaLink;
-  if (typeof link !== 'string' || new URL(link).origin !== self.location.origin) return;
+  const data = (event.notification && event.notification.data) || {};
+  const url = data.mayaLink;
+  if (typeof url !== 'string' || new URL(url).origin !== self.location.origin) return;
   event.notification.close();
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
       const open = windows.find((w) => new URL(w.url).origin === self.location.origin);
-      if (open) return open.navigate(link).then((w) => (w || open).focus());
-      return self.clients.openWindow(link);
+      if (!open) return self.clients.openWindow(url);
+      open.postMessage({ type: 'maya-push-click', link: data.link, logId: data.logId });
+      return open.focus();
     }),
   );
 });
