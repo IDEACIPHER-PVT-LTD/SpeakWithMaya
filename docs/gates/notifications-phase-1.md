@@ -2,6 +2,10 @@
 
 Plan: `docs/plans/2026-12-12-notifications-phase-1.md` (from `docs/plans/notifications-retention-plan.md`).
 Branch: `feat/notifications-foundations`. Date: 2026-12-12.
+**Status: APPROVED by the product owner on 2026-12-12.** Web push tested end to end locally
+(allow → device saved → FCM → notification → click opens the dashboard). Phones not tested yet
+(need a new development build).
+
 Design canvas (approved screens to compare against): https://claude.ai/artifact/EkdwYUjuEBn9NsVBxH8VCg
 
 ## Done
