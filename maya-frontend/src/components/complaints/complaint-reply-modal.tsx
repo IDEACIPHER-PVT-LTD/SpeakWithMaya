@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { fontStyle } from '@/theme/fonts';
 import { MayaPrimaryButton } from '@/components/ui/maya-primary-button';
-import { PlanSplitLayout } from '@/components/premium/premium-sheet';
+import { PlanSplitLayout, usePlanPopupIsPhone } from '@/components/premium/premium-sheet';
 import type { MyComplaint } from '@/services/auth/auth-service';
 
 function shorten(text: string, max = 140): string {
@@ -23,6 +23,7 @@ export function ComplaintReplyModal({
   onClose: () => void;
   onPractice: () => void;
 }) {
+  const isPhone = usePlanPopupIsPhone();
   return (
     <PlanSplitLayout
       visible
@@ -40,6 +41,8 @@ export function ComplaintReplyModal({
         <Text style={[styles.label, styles.replyLabel]}>Our reply</Text>
         <Text style={styles.reply}>{complaint.adminReply}</Text>
       </View>
+      {/* Desktop: message at the top, buttons pinned to the bottom of the panel */}
+      {!isPhone && <View style={styles.spacer} />}
       <MayaPrimaryButton label="Try it now" onPress={onPractice} showArrow={false} height={54} borderRadius={16} />
       <Text style={styles.close} onPress={onClose} suppressHighlighting>
         Close
@@ -57,6 +60,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   replyBox: { backgroundColor: '#F3F6FF', marginBottom: 20 },
+  spacer: { flex: 1, minHeight: 12 },
   label: { ...fontStyle('inter', 'semiBold'), fontSize: 13, color: '#64748B', marginBottom: 4 },
   replyLabel: { color: '#2F5BFF' },
   quote: { ...fontStyle('inter', 'regular'), fontSize: 14, lineHeight: 20, color: '#475569' },
@@ -66,6 +70,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#64748B',
     textAlign: 'center',
-    paddingVertical: 14,
+    paddingTop: 14,
+    paddingBottom: 6,
   },
 });
