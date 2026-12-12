@@ -68,7 +68,7 @@ export function ResolveComplaintModal({
             <View style={[s.box, sendSms && s.boxOn]}>{sendSms && <Feather name="check" size={12} color="#FFFFFF" />}</View>
             <View style={{ flex: 1 }}>
               <Text style={s.checkText}>Also send an SMS</Text>
-              <Text style={s.checkHint}>“We fixed the issue you reported. Open the Maya app to read our reply and try again!”</Text>
+              <Text style={s.checkHint}>“We fixed the issue you reported. Read our reply and try again: app.speakwithmaya.com”</Text>
             </View>
           </Pressable>
 

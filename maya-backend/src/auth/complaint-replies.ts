@@ -9,9 +9,9 @@ import { renderSmsTemplate } from './sms/sms-template.js';
  * Needs migration 033 (admin_reply, resolved_at, reply_seen_at, sms_status, sms_sent_at).
  */
 
-/** One GSM-7 SMS (under 160 characters). Does not include the reply itself: that is read in the app. */
+/** One GSM-7 SMS (under 160 characters). Does not include the reply itself: that is read in the web app (link below). */
 export const COMPLAINT_REPLY_SMS =
-  'Hi {{first_name|there}}, Maya here. We fixed the issue you reported. Open the Maya app to read our reply and try again!';
+  'Hi {{first_name|there}}, Maya here. We fixed the issue you reported. Read our reply and try again: https://app.speakwithmaya.com';
 
 export const MAX_COMPLAINT_REPLY_LENGTH = 500;
 
