@@ -6,6 +6,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { AuthModule } from '../auth/auth.module.js';
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsService } from './notifications.service.js';
+import { NotificationScheduler } from './notification-scheduler.js';
 import { NOTIFICATION_STORE } from './notification-store.js';
 import { SupabaseNotificationStore } from './notification-store.supabase.js';
 import { PUSH_SENDER, type PushSender } from './senders/push-sender.js';
@@ -38,6 +39,7 @@ export function createPushSender(config: ConfigService): PushSender {
   controllers: [NotificationsController],
   providers: [
     NotificationsService,
+    NotificationScheduler,
     { provide: PUSH_SENDER, inject: [ConfigService], useFactory: createPushSender },
     {
       provide: NOTIFICATION_STORE,

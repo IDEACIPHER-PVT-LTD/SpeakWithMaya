@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException, UnauthorizedException, ValidationPipe } from '@nestjs/common';
 import { NotificationsController, NOTIFICATIONS_VALIDATION } from './notifications.controller.js';
-import { AdminTestPushDto, NotificationEventDto, RegisterDeviceDto, UpdatePreferencesDto } from './dto/notifications.dto.js';
+import { AdminTestPushDto, NotificationEventDto, RegisterDeviceDto, RunSchedulerDto, UpdatePreferencesDto } from './dto/notifications.dto.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
 
 const LOG_ID = '11111111-1111-4111-8111-111111111111';
@@ -17,8 +17,9 @@ function setup() {
     setKillSwitch: vi.fn().mockResolvedValue(undefined),
   };
   const auth = { validateAuthToken: vi.fn((h: string) => (h === 'Bearer good' ? 'user-1' : (() => { throw new UnauthorizedException(); })())) };
-  const controller = new NotificationsController(service as any, auth as any);
-  return { service, auth, controller };
+  const scheduler = { runDue: vi.fn().mockResolvedValue({ due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, planned: [] }) };
+  const controller = new NotificationsController(service as any, auth as any, scheduler as any);
+  return { service, auth, controller, scheduler };
 }
 
 const pipe = new ValidationPipe(NOTIFICATIONS_VALIDATION);
@@ -48,7 +49,7 @@ describe('NotificationsController auth', () => {
 
   it('admin endpoints are protected by AdminGuard', () => {
     const proto = NotificationsController.prototype as any;
-    for (const name of ['adminTestPush', 'adminKillSwitch']) {
+    for (const name of ['adminTestPush', 'adminKillSwitch', 'adminRunScheduler']) {
       expect(Reflect.getMetadata('__guards__', proto[name])).toContain(AdminGuard);
     }
   });
@@ -63,6 +64,21 @@ describe('NotificationsController auth', () => {
       cooldownHours: 0,
       message: { title: 'Test', body: 'Hello', link: '/dashboard' },
     });
+  });
+});
+
+describe('NotificationsController run-scheduler', () => {
+  it('run-scheduler is admin-only and dry-runs by default', async () => {
+    const { controller, scheduler } = setup();
+    expect(Reflect.getMetadata('__guards__', (NotificationsController.prototype as any).adminRunScheduler)).toContain(AdminGuard);
+    await controller.adminRunScheduler({} as RunSchedulerDto);
+    expect(scheduler.runDue).toHaveBeenLastCalledWith(expect.any(Date), { dryRun: true });
+    await controller.adminRunScheduler({ dryRun: false } as RunSchedulerDto);
+    expect(scheduler.runDue).toHaveBeenLastCalledWith(expect.any(Date), { dryRun: false });
+  });
+
+  it('rejects a non-boolean dryRun', async () => {
+    await expect(validate(RunSchedulerDto, { dryRun: 'no' })).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 

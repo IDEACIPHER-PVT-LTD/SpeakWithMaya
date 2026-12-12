@@ -3,11 +3,13 @@ import type { ValidationPipeOptions } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
 import { NotificationsService, type PreferencesPatch } from './notifications.service.js';
+import { NotificationScheduler } from './notification-scheduler.js';
 import {
   AdminTestPushDto,
   KillSwitchDto,
   NotificationEventDto,
   RegisterDeviceDto,
+  RunSchedulerDto,
   UnregisterDeviceDto,
   UpdatePreferencesDto,
 } from './dto/notifications.dto.js';
@@ -20,6 +22,7 @@ export class NotificationsController {
   constructor(
     private readonly notifications: NotificationsService,
     private readonly authService: AuthService,
+    private readonly scheduler: NotificationScheduler,
   ) {}
 
   private userFrom(authHeader?: string): string {
@@ -73,6 +76,17 @@ export class NotificationsController {
       cooldownHours: 0,
       message: { title: dto.title, body: dto.body, link: dto.link },
     });
+  }
+
+  /**
+   * Runs the reminder scheduler once, now. Dry run by default: returns who would get what,
+   * sends nothing. Pass {"dryRun": false} to really send (policy and dedupe still apply).
+   */
+  @Post('admin/notifications/run-scheduler')
+  @HttpCode(200)
+  @UseGuards(AdminGuard)
+  async adminRunScheduler(@Body() dto: RunSchedulerDto) {
+    return this.scheduler.runDue(new Date(), { dryRun: dto.dryRun ?? true });
   }
 
   /** Pauses (on) or resumes (off) every non-transactional notification. */

@@ -59,6 +59,13 @@ export class AdminTestPushDto {
   link!: string;
 }
 
+export class RunSchedulerDto {
+  /** Default true: report what would be sent without sending or logging anything. */
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+}
+
 export class KillSwitchDto {
   @IsBoolean()
   on!: boolean;
