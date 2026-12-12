@@ -14,6 +14,14 @@ export class CreateSessionTokenDto {
   @IsString()
   level?: string;
 
+  /**
+   * Silence (ms) the app waits before reporting the end of the learner's turn. Sent by apps with
+   * level-adaptive turn-taking; the server adds the rest of the level's pause (live/turn-taking.ts).
+   */
+  @IsOptional()
+  @IsNumber()
+  clientSilenceMs?: number;
+
   @IsOptional()
   @IsString()
   goal?: string;

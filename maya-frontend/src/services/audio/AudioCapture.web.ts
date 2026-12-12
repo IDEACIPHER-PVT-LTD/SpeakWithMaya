@@ -1,6 +1,7 @@
 import { IAudioCapture, AudioCaptureCallbacks } from './AudioCapture';
 import { getLogTimestamp } from '@/utils/time';
 import { ensureWorkletModule, getSharedAudioContext } from './web-audio-session';
+import { createVadGate, type VadGate } from './vad-gate';
 
 export class WebAudioCapture implements IAudioCapture {
   private audioCtx: AudioContext | null = null;
@@ -10,6 +11,7 @@ export class WebAudioCapture implements IAudioCapture {
   private recording: boolean = false;
   private callbacks: AudioCaptureCallbacks | null = null;
   private networkQuality: 'good' | 'fair' | 'poor' = 'good';
+  private gate: VadGate | null = null;
 
   async start(callbacks: AudioCaptureCallbacks): Promise<void> {
     if (this.recording) return;
@@ -58,113 +60,26 @@ export class WebAudioCapture implements IAudioCapture {
 
       this.sourceNode = this.audioCtx.createMediaStreamSource(this.stream);
       this.workletNode = new AudioWorkletNode(this.audioCtx, 'pcm-downsampler-processor');
-      let chunkCount = 0;
-      let noiseFloor = 0.010;
-      let isSpeaking = false;
-      let hangoverRemaining = 0;
-      let candidateChunks: ArrayBuffer[] = [];
-      let candidateMaxRms = 0;
-      const preRollBuffer: ArrayBuffer[] = [];
-      const HANGOVER_CHUNKS = 8; // ~640ms snappy silence cutoff while preserving mid-clause pauses via pre-roll
+      // Shared voice detection (vad-gate.ts): same rules on web and native, silence counted in ms
+      this.gate = createVadGate({
+        preRollMs: 320, // ~4 x 80 ms worklet chunks
+        goodMultiplier: 2.2,
+        callbacks: {
+          onAudioData: (c) => this.callbacks?.onAudioData(c),
+          onVolumeChange: (v) => this.callbacks?.onVolumeChange?.(v),
+          onVoiceStart: () => this.callbacks?.onVoiceStart?.(),
+          onVoiceEnd: () => this.callbacks?.onVoiceEnd?.(),
+          onUserSpeechDetected: () => this.callbacks?.onUserSpeechDetected?.(),
+          isOutputPlaying: () => Boolean(this.callbacks?.isOutputPlaying?.()),
+        },
+        log: (message) => console.log(`[${getLogTimestamp()}] 🎤 [VAD] ${message}`),
+      });
+      this.gate.setNetworkQuality(this.networkQuality);
 
       this.workletNode.port.onmessage = (event) => {
         if (!this.recording) return;
         const chunk = event.data as ArrayBuffer;
-        if (chunk && chunk.byteLength > 0) {
-          chunkCount++;
-
-          // Calculate RMS voice strength for real-time visual feedback
-          const int16 = new Int16Array(chunk);
-          let sumSquares = 0;
-          for (let i = 0; i < int16.length; i++) {
-            const norm = int16[i] / 32768.0;
-            sumSquares += norm * norm;
-          }
-          const rms = Math.sqrt(sumSquares / int16.length);
-
-          // Update adaptive noise floor during quiet room / idle ambiance (prevent fan noise from sticking below threshold)
-          if (rms < 0.016) {
-            noiseFloor = noiseFloor * 0.95 + rms * 0.05;
-          } else if (!isSpeaking && rms < 0.045) {
-            noiseFloor = Math.min(0.032, noiseFloor * 0.985 + rms * 0.015);
-          }
-
-          // Check if speaker is outputting AI audio or room echo is decaying
-          if (this.callbacks?.isOutputPlaying?.()) {
-            const wasSpeaking = isSpeaking;
-            if (isSpeaking) {
-              isSpeaking = false;
-              hangoverRemaining = 0;
-              preRollBuffer.length = 0;
-            }
-            candidateChunks = [];
-            candidateMaxRms = 0;
-            this.callbacks?.onVolumeChange?.(0);
-            if (wasSpeaking) {
-              this.callbacks?.onVoiceEnd?.();
-            }
-            return;
-          }
-
-          // Scale RMS so conversational voice maps from 0.0 to 1.0 (noise gate < noiseFloor)
-          const volume = rms < noiseFloor ? 0 : Math.min(1, Math.max(0, (rms - noiseFloor) * 7.5));
-          this.callbacks?.onVolumeChange?.(volume);
-
-          // Client-Side VAD & Silence Gate: adapts dynamically to network quality to avoid spurious 3G uploads
-          const multiplier = this.networkQuality === 'poor' ? 2.6 : 2.2;
-          const minThreshold = this.networkQuality === 'poor' ? 0.032 : 0.024;
-          const speechThreshold = Math.max(minThreshold, noiseFloor * multiplier);
-
-          if (rms >= speechThreshold) {
-            if (!isSpeaking) {
-              candidateChunks.push(chunk);
-              if (rms > candidateMaxRms) candidateMaxRms = rms;
-
-              // Commit to speaking if sustained for >= 2 chunks (~160ms) or single high-energy spoken chunk (RMS >= 0.050)
-              if (candidateChunks.length >= 2 || candidateMaxRms >= 0.050) {
-                isSpeaking = true;
-                console.log(`[${getLogTimestamp()}] 🎤 [User Speaking] Started (RMS=${candidateMaxRms.toFixed(3)})`);
-                this.callbacks?.onVoiceStart?.();
-                this.callbacks?.onUserSpeechDetected?.();
-
-                while (preRollBuffer.length > 0) {
-                  const preChunk = preRollBuffer.shift();
-                  if (preChunk) this.callbacks?.onAudioData(preChunk);
-                }
-
-                for (const cand of candidateChunks) {
-                  this.callbacks?.onAudioData(cand);
-                }
-                candidateChunks = [];
-                candidateMaxRms = 0;
-                hangoverRemaining = HANGOVER_CHUNKS;
-              }
-            } else {
-              hangoverRemaining = HANGOVER_CHUNKS;
-              this.callbacks?.onAudioData(chunk);
-            }
-          } else if (hangoverRemaining > 0) {
-            hangoverRemaining--;
-            this.callbacks?.onAudioData(chunk);
-          } else {
-            if (candidateChunks.length > 0) {
-              // Discard transient spike (murmur/breath/click) without starting a speech turn
-              candidateChunks = [];
-              candidateMaxRms = 0;
-            }
-
-            if (isSpeaking) {
-              isSpeaking = false;
-              this.callbacks?.onVoiceEnd?.();
-            }
-
-            // ~320ms pre-roll (4 x 80ms) so first syllables reach Gemini before activityStart's speech
-            if (preRollBuffer.length >= 4) {
-              preRollBuffer.shift();
-            }
-            preRollBuffer.push(chunk);
-          }
-        }
+        if (chunk && chunk.byteLength > 0) this.gate?.process(chunk);
       };
 
       this.sourceNode.connect(this.workletNode);
@@ -210,6 +125,7 @@ export class WebAudioCapture implements IAudioCapture {
 
   setNetworkQuality(quality: 'good' | 'fair' | 'poor'): void {
     this.networkQuality = quality;
+    this.gate?.setNetworkQuality(quality);
   }
 }
 
