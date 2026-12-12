@@ -40,7 +40,14 @@ export function PushBridge() {
     });
 
     if (__DEV__) {
-      (globalThis as any).__mayaPush = { getPushPermission, enablePush, syncPushToken, unregisterCurrentDevice };
+      (globalThis as any).__mayaPush = {
+        getPushPermission,
+        enablePush,
+        syncPushToken,
+        unregisterCurrentDevice,
+        /** Dev only: your account id, for sending yourself a test push from the admin endpoint. */
+        userId: () => OnboardingStore.getState().user?.id ?? null,
+      };
     }
 
     return () => {
