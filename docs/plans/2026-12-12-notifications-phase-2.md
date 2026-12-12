@@ -35,14 +35,14 @@
 ### Task 1: Send once per key (dedupe)
 
 **Files:**
-- Create: `maya-backend/src/database/035_notification_dedupe.sql`
+- Create: `maya-backend/src/database/036_notification_dedupe.sql`
 - Modify: `maya-backend/src/notifications/notification-store.ts`, `notification-store.memory.ts`, `notification-store.supabase.ts`, `notifications.service.ts`
 - Test: `notifications.service.spec.ts`, `notification-store.supabase.spec.ts`
 
 **Interfaces:**
 - Produces: `NewLogRow.dedupeKey?: string | null`; `insertLog(row): Promise<string | null>` (null = that `(user_id, type, dedupe_key)` already exists); `OutgoingNotification.dedupeKey?: string`; `sendToUser` returns `{ logId: null, status: 'duplicate' }` and sends nothing on conflict.
 
-- [ ] **Step 1: Migration 035**: `ALTER TABLE notification_log ADD COLUMN IF NOT EXISTS dedupe_key TEXT NULL;` and `CREATE UNIQUE INDEX IF NOT EXISTS notification_log_dedupe_idx ON notification_log (user_id, type, dedupe_key) WHERE dedupe_key IS NOT NULL;` Header comment like 034 (safe to re-run, run before deploying).
+- [ ] **Step 1: Migration 036**: `ALTER TABLE notification_log ADD COLUMN IF NOT EXISTS dedupe_key TEXT NULL;` and `CREATE UNIQUE INDEX IF NOT EXISTS notification_log_dedupe_idx ON notification_log (user_id, type, dedupe_key) WHERE dedupe_key IS NOT NULL;` Header comment like 034 (safe to re-run, run before deploying).
 - [ ] **Step 2: Failing tests**
   - service: `sends once when the same dedupe key is used twice` → second call `{ status: 'duplicate' }`, sender called once.
   - service: `a skip also claims the key` → first call skipped (quiet hours), second call with same key → `duplicate`, one log row.
@@ -159,5 +159,5 @@
 ### Task 8: Gate
 
 - [ ] Full suites: backend `npx vitest run --maxWorkers=2`, frontend `npx vitest run` and `npx tsc --noEmit`, `npx expo export -p web`.
-- [ ] `docs/gates/notifications-phase-2.md` (format of phase 1): done, verification, deploy order (035 → backend with `NOTIFICATIONS_SCHEDULER=on` on **one** server → web), manual test script (dry-run endpoint first, then one learner), known limits.
+- [ ] `docs/gates/notifications-phase-2.md` (format of phase 1): done, verification, deploy order (036 → backend with `NOTIFICATIONS_SCHEDULER=on` on **one** server → web), manual test script (dry-run endpoint first, then one learner), known limits.
 - [ ] Final whole-branch review (fresh reviewer), fix Critical/Important, report rulings and deferred minors. Stop for approval.
