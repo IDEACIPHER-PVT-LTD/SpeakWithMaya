@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ISmsGatewayProvider, SmsDeliveryResult } from './sms-gateway.interface.js';
 
 @Injectable()
@@ -6,14 +7,27 @@ export class IdeamartSmsProvider implements ISmsGatewayProvider {
   private readonly logger = new Logger(IdeamartSmsProvider.name);
 
   // Ideamart API Configuration (Dialog / Axiata Telco Gateway)
-  private readonly apiUrl =
-    process.env.IDEAMART_SMS_URL || 'https://api.dialog.lk/sms/send';
-  private readonly applicationId =
-    process.env.IDEAMART_APP_ID || 'APP_000001';
-  private readonly password =
-    process.env.IDEAMART_PASSWORD || 'password123';
-  private readonly sourceAddress =
-    process.env.IDEAMART_SOURCE_ADDRESS || '77000';
+  private readonly apiUrl: string;
+  private readonly applicationId: string | null;
+  private readonly password: string | null;
+  private readonly sourceAddress: string;
+
+  constructor(@Optional() config?: ConfigService) {
+    const read = (key: string) => (config ? config.get<string>(key) : process.env[key])?.trim() || null;
+    this.apiUrl = read('IDEAMART_SMS_URL') ?? 'https://api.dialog.lk/sms/send';
+    this.applicationId = read('IDEAMART_APP_ID');
+    this.password = read('IDEAMART_PASSWORD');
+    this.sourceAddress = read('IDEAMART_SOURCE_ADDRESS') ?? '77000';
+    const missing = [
+      !this.applicationId && 'IDEAMART_APP_ID',
+      !this.password && 'IDEAMART_PASSWORD',
+    ].filter(Boolean);
+    if (missing.length) {
+      this.logger.error(
+        `[IDEAMART] ${missing.join(' and ')} not set: SMS sending is disabled and every send will fail with "SMS not configured".`,
+      );
+    }
+  }
 
   /**
    * Ideamart uses tel:9477xxxxxxx or standard tel: format
@@ -27,6 +41,9 @@ export class IdeamartSmsProvider implements ISmsGatewayProvider {
   }
 
   async sendOtp(phoneNumber: string, code: string, customMessage?: string): Promise<SmsDeliveryResult> {
+    if (!this.applicationId || !this.password) {
+      return { success: false, error: 'SMS not configured' };
+    }
     const formattedTel = this.formatRecipient(phoneNumber);
     let message = customMessage
       ? customMessage.replace(/\{CODE\}/gi, code).replace(/\{OTP\}/gi, code)
