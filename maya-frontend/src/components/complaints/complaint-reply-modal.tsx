@@ -27,7 +27,8 @@ export function ComplaintReplyModal({
     <PlanSplitLayout
       visible
       onClose={onClose}
-      art="thumbsUp"
+      art="fixedIt"
+      contentAlign="top"
       title="We fixed it"
       subtitle="Thanks for telling us. Here's our reply to your message."
     >

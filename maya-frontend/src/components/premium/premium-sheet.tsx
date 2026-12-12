@@ -63,6 +63,8 @@ function CheckIcon({ size = 20 }: { size?: number }) {
 
 /** Maya illustrations for the plan popups (transparent PNGs), with their height / width ratio. */
 export const MAYA_ART = {
+  /** Complaint fixed: the main Maya character (as on the dashboard) holding a wrench, job done. */
+  fixedIt: { source: require('@/assets/images/maya-fixed-it.png'), ratio: 751 / 760 },
   thumbsUp: { source: require('@/assets/images/maya-celebrate.png'), ratio: 578 / 632 },
   waving: { source: require('@/assets/images/maya-wave-cheer.png'), ratio: 1241 / 1267 },
   /** Premium is active: both fists up. */
@@ -218,6 +220,7 @@ export function PlanSplitLayout({
   subtitle,
   art,
   panelExtra,
+  contentAlign = 'center',
   children,
 }: {
   visible: boolean;
@@ -226,6 +229,8 @@ export function PlanSplitLayout({
   subtitle: string;
   art: MayaArt;
   panelExtra?: React.ReactNode;
+  /** Desktop: 'top' starts short content near the top of the white panel instead of centring it. */
+  contentAlign?: 'center' | 'top';
   children: React.ReactNode;
 }) {
   const isPhone = usePlanPopupIsPhone();
@@ -260,7 +265,7 @@ export function PlanSplitLayout({
             <MayaRise visible={visible} width={300} art={art} />
           </View>
         </BluePanel>
-        <View style={styles.right}>{children}</View>
+        <View style={[styles.right, contentAlign === 'top' && styles.rightTop]}>{children}</View>
       </View>
     </PlanModalFrame>
   );
@@ -469,6 +474,8 @@ const styles = StyleSheet.create({
   changeFromLight: { color: '#94A3B8' },
   changeToLight: { color: '#0C1B33' },
   right: { flex: 1, paddingHorizontal: 32, paddingTop: 34, paddingBottom: 22, justifyContent: 'center' },
+  /** Clears the close button and lines the first box up with the title on the blue panel. */
+  rightTop: { justifyContent: 'flex-start', paddingTop: 76 },
 
   // Phone: header + body
   phoneHeader: { minHeight: 168, flexDirection: 'row', alignItems: 'flex-end' },
