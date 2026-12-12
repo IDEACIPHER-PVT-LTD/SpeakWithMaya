@@ -1,13 +1,29 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ISmsGatewayProvider, SmsDeliveryResult } from './sms-gateway.interface.js';
+
+const DEMO_SENDER_ID = 'SMSAPI Demo';
+const NOT_CONFIGURED: SmsDeliveryResult = { success: false, error: 'SMS not configured' };
 
 @Injectable()
 export class SmsApiLkProvider implements ISmsGatewayProvider {
   private readonly logger = new Logger(SmsApiLkProvider.name);
   private readonly apiEndpoint = 'https://dashboard.smsapi.lk/api/v3/sms/send';
-  private readonly apiToken =
-    process.env.SMSAPI_LK_TOKEN || '144|kMx9xkQ0VDVdfFLVkJPJLPXDYXKJgXtAKG62GtBa';
-  private readonly senderId = process.env.SMSAPI_LK_SENDER_ID || 'SMSAPI Demo';
+  private readonly apiToken: string | null;
+  private readonly senderId: string;
+
+  constructor(@Optional() config?: ConfigService) {
+    const read = (key: string) => (config ? config.get<string>(key) : process.env[key])?.trim() || null;
+    this.apiToken = read('SMSAPI_LK_TOKEN');
+    // The sender ID is not a secret. Without one, use the account's approved
+    // demo mask, which the retry below already falls back to.
+    this.senderId = read('SMSAPI_LK_SENDER_ID') ?? DEMO_SENDER_ID;
+    if (!this.apiToken) {
+      this.logger.error(
+        '[SMSAPI.LK] SMSAPI_LK_TOKEN is not set: SMS sending is disabled and every send will fail with "SMS not configured".',
+      );
+    }
+  }
 
   /**
    * Normalizes phone number into standard international format without '+'
@@ -22,6 +38,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
   }
 
   async sendOtp(phoneNumber: string, code: string, customMessage?: string): Promise<SmsDeliveryResult> {
+    if (!this.apiToken) return { ...NOT_CONFIGURED };
     const recipient = this.formatRecipient(phoneNumber);
     let message = customMessage
       ? customMessage.replace(/\{CODE\}/gi, code).replace(/\{OTP\}/gi, code)
@@ -76,7 +93,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
 
       // Automatic fallback: If custom sender ID is not yet approved by TRCSL/telecom operators,
       // fallback to the approved account mask 'SMSAPI Demo' so the user receives their OTP immediately!
-      if (this.senderId !== 'SMSAPI Demo') {
+      if (this.senderId !== DEMO_SENDER_ID) {
         this.logger.log(`[SMSAPI.LK] 🔄 Auto-retrying delivery with approved account sender ID 'SMSAPI Demo'...`);
         const fallbackRes = await fetch(this.apiEndpoint, {
           method: 'POST',
@@ -117,6 +134,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
    * Dispatches a direct marketing, announcement, or maintenance notification SMS.
    */
   async sendRawMessage(phoneNumber: string, message: string): Promise<SmsDeliveryResult> {
+    if (!this.apiToken) return { ...NOT_CONFIGURED };
     const recipient = this.formatRecipient(phoneNumber);
     if (!recipient || recipient.length < 9) {
       return { success: false, error: 'Invalid recipient phone number' };
@@ -151,7 +169,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
       }
 
       // Retry with SMSAPI Demo fallback if custom senderId rejected
-      if (this.senderId !== 'SMSAPI Demo') {
+      if (this.senderId !== DEMO_SENDER_ID) {
         const fallbackRes = await fetch(this.apiEndpoint, {
           method: 'POST',
           headers,

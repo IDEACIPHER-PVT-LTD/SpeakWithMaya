@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
-import { usePathname } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { useOnboardingStore } from '@/services/store/onboarding-store';
 import { PremiumStore, openPurchaseSuccess, usePremiumState } from '@/services/store/premium-store';
 import { billingApi, DEFAULT_PREMIUM, type MyPlan, type PlanAnnouncementKind } from '@/services/payment/billing-api';
@@ -12,6 +12,8 @@ import { HintPacksSheet } from './hint-packs-sheet';
 import { PlanAnnouncementModal } from './plan-announcement-modal';
 import { PurchaseSuccessModal } from './purchase-success-modal';
 import { PaymentPendingModal } from './payment-pending-modal';
+import { ComplaintReplyModal } from '@/components/complaints/complaint-reply-modal';
+import { authService, pickUnseenComplaintReply } from '@/services/auth/auth-service';
 
 /** Screens where the one-time plan announcement may pop up (the main app tabs, not calls or onboarding). */
 function isAnnouncementScreen(path: string): boolean {
@@ -89,6 +91,7 @@ export function PlanPopupsHost() {
   const accessToken = useOnboardingStore().accessToken;
   const pathname = usePathname() || '';
   const announcedRef = useRef(false);
+  const replyCheckedRef = useRef(false);
 
   // Dev preview from the URL
   useEffect(() => {
@@ -146,6 +149,7 @@ export function PlanPopupsHost() {
     if (!accessToken) {
       PremiumStore.clear();
       announcedRef.current = false;
+      replyCheckedRef.current = false;
       return;
     }
     if (pathname.startsWith('/admin')) return;
@@ -164,7 +168,35 @@ export function PlanPopupsHost() {
     return () => clearTimeout(t);
   }, [myPlan?.announcement?.kind, pathname, preview, sheet]);
 
+  // After any plan announcement: show a complaint reply the learner hasn't seen yet (once per sign-in)
+  useEffect(() => {
+    if (preview || !accessToken || replyCheckedRef.current || sheet) return;
+    if (!isAnnouncementScreen(pathname)) return;
+    if (myPlan?.announcement && !announcedRef.current) return; // the plan announcement goes first
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      replyCheckedRef.current = true;
+      const reply = pickUnseenComplaintReply(await authService.getMyComplaints());
+      if (cancelled) {
+        replyCheckedRef.current = false; // screen changed mid-check: try again on the next main screen
+        return;
+      }
+      if (reply && !PremiumStore.getState().sheet) {
+        PremiumStore.open({ kind: 'complaintReply', complaint: reply });
+      }
+    }, 1200);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [accessToken, pathname, preview, sheet, myPlan?.announcement?.kind]);
+
   const close = () => PremiumStore.close();
+
+  const closeComplaintReply = (complaintId: string) => {
+    close();
+    void authService.markComplaintReplySeen(complaintId);
+  };
 
   /** Swaps the buy popup for the success popup, showing what the payment unlocked. */
   const afterPurchase = async (purchase: Parameters<typeof openPurchaseSuccess>[0]) => {
@@ -217,6 +249,16 @@ export function PlanPopupsHost() {
       )}
       {sheet?.kind === 'purchaseSuccess' && (
         <PurchaseSuccessModal visible purchase={sheet.purchase} myPlan={myPlan} onClose={close} />
+      )}
+      {sheet?.kind === 'complaintReply' && (
+        <ComplaintReplyModal
+          complaint={sheet.complaint}
+          onClose={() => closeComplaintReply(sheet.complaint.id)}
+          onPractice={() => {
+            closeComplaintReply(sheet.complaint.id);
+            router.navigate('/(tabs)/dashboard');
+          }}
+        />
       )}
       {sheet?.kind === 'announcement' && (
         <PlanAnnouncementModal

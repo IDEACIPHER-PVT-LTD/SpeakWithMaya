@@ -48,6 +48,11 @@ export interface AdminComplaintItem {
   status: 'open' | 'resolved';
   createdAt: string;
   updatedAt?: string;
+  /** Reply the learner sees in the app (complaint replies, migration 033). */
+  adminReply?: string | null;
+  resolvedAt?: string | null;
+  replySeenAt?: string | null;
+  smsStatus?: 'sent' | 'failed' | 'skipped' | null;
 }
 
 export interface UserSummaryItem {

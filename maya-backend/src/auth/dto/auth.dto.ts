@@ -476,6 +476,17 @@ export class UpdateComplaintStatusDto {
   status!: 'open' | 'resolved';
 }
 
+/** Admin: resolve a complaint with a reply the learner sees in the app (optional SMS heads-up). */
+export class ResolveComplaintDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reply!: string;
+
+  @IsBoolean()
+  sendSms!: boolean;
+}
+
 export class ClaimPromotionDto {
   @IsString()
   @IsNotEmpty()

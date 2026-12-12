@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { SHOW_PRICING } from "../lib/site-config";
 
 interface LegalFooterProps {
   active?: "terms" | "privacy" | "refund" | "none";
@@ -68,11 +69,13 @@ export function LegalFooter({ active }: LegalFooterProps) {
                   How It Works
                 </Link>
               </li>
-              <li>
-                <Link href="/#pricing" className="hover:text-[#0D4EFD] transition-colors">
-                  Pricing
-                </Link>
-              </li>
+              {SHOW_PRICING && (
+                <li>
+                  <Link href="/#pricing" className="hover:text-[#0D4EFD] transition-colors">
+                    Pricing
+                  </Link>
+                </li>
+              )}
               <li>
                 <Link href="/#faq" className="hover:text-[#0D4EFD] transition-colors">
                   FAQ

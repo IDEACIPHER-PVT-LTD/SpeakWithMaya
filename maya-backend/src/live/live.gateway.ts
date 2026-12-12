@@ -26,6 +26,7 @@ import {
 import { isAllowedOrigin } from '../realtime/events.gateway.js';
 import type { IncomingMessage } from 'http';
 import { hasUnlimitedMinutes } from '../billing/plan-rules.js';
+import { MAX_IDLE_FOLLOW_UPS, resolveTurnProfile, serverTurnGraceMs, type TurnTakingProfile } from './turn-taking.js';
 
 let OpusEncoderClass: any = null;
 import('@discordjs/opus')
@@ -139,6 +140,20 @@ interface ClientSessionState {
    * Reset when the learner starts speaking again.
    */
   userTurnSavedThisExchange?: boolean;
+  /** Index and text of the learner turn saved last, so speech they resume before Maya answers joins it. */
+  lastSavedUserTurnIdx?: number;
+  lastSavedUserTurnText?: string;
+  /** Learner level from their profile (falls back to the app's dto.level). */
+  learnerLevel?: string;
+  /** Level-adaptive turn-taking (see turn-taking.ts). Unset means legacy: no grace, no follow-up. */
+  turnProfile?: TurnTakingProfile;
+  /** Server wait after the app reports end of turn, before activityEnd goes to Gemini. */
+  turnGraceMs?: number;
+  turnEndGraceTimer?: ReturnType<typeof setTimeout> | null;
+  turnEndGraceStartedAt?: number;
+  /** Follow-up when the learner stays silent after Maya's turn. */
+  idleFollowUpTimer?: ReturnType<typeof setTimeout> | null;
+  idleFollowUpCount?: number;
   /** How many wrong-script transcript fixes were logged this session (capped). */
   scriptFixLogged?: number;
   /** App-reported timeline events accepted this session (capped, see client_event). */
@@ -883,6 +898,11 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   private clearTurnTimers(state: ClientSessionState) {
+    if (state.turnEndGraceTimer) {
+      clearTimeout(state.turnEndGraceTimer);
+      state.turnEndGraceTimer = null;
+    }
+    this.clearIdleFollowUp(state);
     if (state.speechOpenTimer) {
       clearTimeout(state.speechOpenTimer);
       state.speechOpenTimer = null;
@@ -1183,6 +1203,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
               }
             }
             state.planTier = (profile?.plan_tier || 'starter').toLowerCase();
+            if (typeof (profile as any)?.level === 'string') state.learnerLevel = (profile as any).level;
             // Intro calls are free and skip the balance checks: the server decides, not the app
             if (dto.isIntroCall) {
               const intro = await this.sessionsService.checkIntroCallEligibility(
@@ -1374,6 +1395,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         // Instead, activityEnd marks stream interruption per Gemini docs.
         try {
           state.pendingStartAudioChunks = [];
+          this.cancelTurnEndGrace(state, 'mic_pause');
           if (state.speechOpenTimer) {
             clearTimeout(state.speechOpenTimer);
             state.speechOpenTimer = null;
@@ -1405,6 +1427,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.addSessionLog(state, 'curriculum_pacing_cue', `${nextTitle} (${nextId})`);
         if (state.geminiSession && state.isConnectedToGemini) {
           try {
+            this.cancelTurnEndGrace(state, 'pacing_cue');
             if (state.userSpeechActive) {
               try {
                 state.geminiSession.sendRealtimeInput({ activityEnd: {} });
@@ -1619,6 +1642,9 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         state.userSpeechActive = true;
         state.userTurnSavedThisExchange = false;
         state.activityStartAt = Date.now();
+        // Learner is talking: no silence follow-up needed, and the follow-up count starts over
+        this.clearIdleFollowUp(state);
+        state.idleFollowUpCount = 0;
         state.geminiSession.sendRealtimeInput({ activityStart: {} });
         this.addSessionLog(
           state,
@@ -1639,22 +1665,13 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         }
 
         // Guard against a noisy mic pinning hangover open indefinitely
-        if (state.speechOpenTimer) {
-          clearTimeout(state.speechOpenTimer);
-        }
-        state.speechOpenTimer = setTimeout(() => {
-          state.speechOpenTimer = null;
-          if (state.userSpeechActive && state.isConnectedToGemini && state.geminiSession) {
-            this.logger.warn(`[${state.sessionId}] ⏱️ Max open utterance (${LIVE_MAX_OPEN_UTTERANCE_MS}ms) reached — forcing activityEnd`);
-            this.addSessionLog(state, 'max_open_utterance_end');
-            void this.handleEndOfTurn(state);
-          }
-        }, LIVE_MAX_OPEN_UTTERANCE_MS);
-        state.speechOpenTimer.unref?.();
+        this.armSpeechOpenTimer(state);
         return;
       }
 
       if (!buffer || buffer.length === 0) return;
+      // Learner carried on while the end of their turn was held: same turn, no new activityStart
+      if (state.turnEndGraceTimer) this.resumeHeldTurn(state);
       state.currentUserTurnAudioChunks.push(buffer);
 
       // Stream raw 16kHz PCM audio chunk to Gemini
@@ -1792,6 +1809,44 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         return;
       }
 
+      // Level-adaptive grace: wait a little longer before telling Gemini the turn is over, so a
+      // learner who pauses mid-sentence to find a word can carry on in the same turn.
+      const graceMs = state.turnProfile ? state.turnGraceMs || 0 : 0;
+      if (graceMs > 0) {
+        const restarted = Boolean(state.turnEndGraceTimer);
+        if (state.turnEndGraceTimer) clearTimeout(state.turnEndGraceTimer);
+        state.turnEndGraceStartedAt = Date.now();
+        state.turnEndGraceTimer = setTimeout(() => {
+          state.turnEndGraceTimer = null;
+          if (!state.userSpeechActive) return; // closed meanwhile (mic pause, pacing cue, disconnect)
+          this.addSessionLog(
+            state,
+            'turn_end_grace_expired',
+            `${graceMs}ms level=${state.turnProfile?.level}`,
+          );
+          this.finishEndOfTurn(state);
+        }, graceMs);
+        state.turnEndGraceTimer.unref?.();
+        this.addSessionLog(
+          state,
+          'turn_end_grace_started',
+          `${graceMs}ms level=${state.turnProfile?.level}${restarted ? ' restarted' : ''}`,
+        );
+        this.logger.debug(`[${state.sessionId}] ⏳ End of turn held ${graceMs}ms (level=${state.turnProfile?.level})`);
+        return;
+      }
+
+      this.finishEndOfTurn(state);
+    } catch (err: any) {
+      this.logger.error(`[${state.sessionId}] handleEndOfTurn error: ${err?.message}`);
+      this.addSessionLog(state, 'end_of_turn_error', err?.message);
+    }
+  }
+
+  /** Tells Gemini the learner's turn is over and starts waiting for Maya's reply. */
+  private finishEndOfTurn(state: ClientSessionState) {
+    if (!state.geminiSession || !state.isConnectedToGemini || !state.userSpeechActive) return;
+    try {
       // Manual VAD: signal activityEnd so Gemini immediately processes all accumulated audio.
       // Trailing silence padding: 80ms of 16kHz 16-bit PCM (2560 bytes) ensures final phonemes
       // are not clipped while minimizing per-turn latency.
@@ -1818,9 +1873,106 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       state.turnWatchdogNudged = false;
       this.armResponseWatchdogs(state);
     } catch (err: any) {
-      this.logger.error(`[${state.sessionId}] handleEndOfTurn error: ${err?.message}`);
+      this.logger.error(`[${state.sessionId}] finishEndOfTurn error: ${err?.message}`);
       this.addSessionLog(state, 'end_of_turn_error', err?.message);
     }
+  }
+
+  /** Drops a pending end-of-turn wait, e.g. because the turn is being closed another way. */
+  private cancelTurnEndGrace(state: ClientSessionState, reason: string) {
+    if (!state.turnEndGraceTimer) return;
+    clearTimeout(state.turnEndGraceTimer);
+    state.turnEndGraceTimer = null;
+    this.addSessionLog(state, 'turn_end_grace_cancelled', reason);
+  }
+
+  /** Learner started speaking again while the end of their turn was held: keep the same turn open. */
+  private resumeHeldTurn(state: ClientSessionState) {
+    if (!state.turnEndGraceTimer) return;
+    clearTimeout(state.turnEndGraceTimer);
+    state.turnEndGraceTimer = null;
+    const afterMs = state.turnEndGraceStartedAt ? Date.now() - state.turnEndGraceStartedAt : 0;
+    this.addSessionLog(state, 'turn_end_cancelled_resume', `${afterMs}ms level=${state.turnProfile?.level}`);
+    this.logger.debug(`[${state.sessionId}] ▶️ Learner resumed ${afterMs}ms after pausing: same turn continues`);
+    this.armSpeechOpenTimer(state);
+    // Newer apps clear their "thinking" state; older apps ignore unknown message types
+    this.safeSendToClient(state, JSON.stringify({ type: 'turn_resumed' }));
+  }
+
+  private armSpeechOpenTimer(state: ClientSessionState) {
+    if (state.speechOpenTimer) clearTimeout(state.speechOpenTimer);
+    state.speechOpenTimer = setTimeout(() => {
+      state.speechOpenTimer = null;
+      if (state.userSpeechActive && state.isConnectedToGemini && state.geminiSession) {
+        this.logger.warn(`[${state.sessionId}] ⏱️ Max open utterance (${LIVE_MAX_OPEN_UTTERANCE_MS}ms) reached — forcing activityEnd`);
+        this.addSessionLog(state, 'max_open_utterance_end');
+        this.cancelTurnEndGrace(state, 'max_open_utterance');
+        this.finishEndOfTurn(state);
+      }
+    }, LIVE_MAX_OPEN_UTTERANCE_MS);
+    state.speechOpenTimer.unref?.();
+  }
+
+  private clearIdleFollowUp(state: ClientSessionState) {
+    if (state.idleFollowUpTimer) {
+      clearTimeout(state.idleFollowUpTimer);
+      state.idleFollowUpTimer = null;
+    }
+  }
+
+  /** After Maya's turn: if the learner stays silent for the level's idle time, Maya gently follows up. */
+  private armIdleFollowUp(state: ClientSessionState) {
+    this.clearIdleFollowUp(state);
+    const profile = state.turnProfile;
+    if (!profile) return;
+    state.idleFollowUpTimer = setTimeout(() => {
+      state.idleFollowUpTimer = null;
+      const skip = this.idleFollowUpSkipReason(state);
+      if (skip) {
+        this.addSessionLog(state, 'idle_followup_skipped', skip);
+        return;
+      }
+      state.idleFollowUpCount = (state.idleFollowUpCount || 0) + 1;
+      const seconds = Math.round(profile.idleFollowUpMs / 1000);
+      this.addSessionLog(
+        state,
+        'idle_followup_nudge',
+        `${state.idleFollowUpCount}/${MAX_IDLE_FOLLOW_UPS} after ${seconds}s level=${profile.level}`,
+      );
+      this.logger.log(`[${state.sessionId}] 💬 Learner silent ${seconds}s -> Maya follows up (${state.idleFollowUpCount}/${MAX_IDLE_FOLLOW_UPS})`);
+      try {
+        state.geminiSession.sendClientContent({
+          turns: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text:
+                    `[SILENCE NOTICE: The student has been quiet for about ${seconds} seconds. In one short, warm sentence, ` +
+                    'gently encourage them or ask your last question again in simpler words. Do not mention the silence, timing or this notice.]',
+                },
+              ],
+            },
+          ],
+          turnComplete: true,
+        });
+      } catch (err: any) {
+        this.addSessionLog(state, 'idle_followup_error', err?.message);
+      }
+    }, profile.idleFollowUpMs);
+    state.idleFollowUpTimer.unref?.();
+  }
+
+  private idleFollowUpSkipReason(state: ClientSessionState): string | null {
+    if (!state.isConnectedToGemini || !state.geminiSession) return 'disconnected';
+    if ((state.idleFollowUpCount || 0) >= MAX_IDLE_FOLLOW_UPS) return 'limit';
+    if (state.wrapupNoticeSent || state.isTimeWrapupTriggered) return 'wrapup';
+    if (state.isGreetingInProgress) return 'greeting';
+    if (state.micMuted) return 'mic_muted';
+    if (typeof state.guideStatus === 'string' && state.guideStatus.startsWith('step_')) return 'guide';
+    if (state.userSpeechActive || state.pendingStartAudioChunks.length > 0) return 'learner_speaking';
+    if (state.awaitingGeminiResponse || state.toolCallInCurrentTurn) return 'awaiting_reply';
+    return null;
   }
 
   private commitPendingUserTurnAudio(state: ClientSessionState, forceCommit: boolean = false) {
@@ -1829,7 +1981,12 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // Learner still talking: save the whole turn once they finish, not a piece of it now
     if (state.userSpeechActive && !forceCommit) return;
 
-    // This exchange's turn is already saved: what arrives now is trailing mic audio, not a new turn
+    // This exchange's turn is already saved. If Maya has not started answering yet, this is the
+    // learner carrying on after a pause: join it to the saved turn so the rest of the sentence is kept.
+    // Once Maya is speaking, what still arrives is trailing mic audio, not a new turn.
+    if (state.userTurnSavedThisExchange && !state.hasModelSpokenThisTurn && this.joinToSavedUserTurn(state)) {
+      return;
+    }
     if (state.userTurnSavedThisExchange) {
       const trailingBytes = state.currentUserTurnAudioChunks.reduce((acc, c) => acc + c.length, 0);
       state.currentUserTurnAudioChunks = [];
@@ -1876,6 +2033,8 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
       state.userTurnCount++;
       state.userTurnSavedThisExchange = true;
+      state.lastSavedUserTurnIdx = currentTurnIdx;
+      state.lastSavedUserTurnText = effectiveText;
       this.syncPersistentSessionState(state);
 
       // Progressively upload turn audio in background so it is instantly available in Cloud storage
@@ -1883,6 +2042,45 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         .uploadSingleTurnAudio(state.sessionId, currentTurnIdx, turnBuffer, 'user', effectiveText)
         .catch(() => {});
     }
+  }
+
+  /**
+   * Appends the pending learner audio (and any new transcript) to the turn saved last in this exchange,
+   * and re-uploads that turn's clip. Returns false when there is no saved turn to join.
+   */
+  private joinToSavedUserTurn(state: ClientSessionState): boolean {
+    const idx = state.lastSavedUserTurnIdx;
+    if (idx === undefined) return false;
+    const saved = state.userTurnAudioMap.get(idx);
+    if (!saved) return false;
+
+    const extra = Buffer.concat(state.currentUserTurnAudioChunks);
+    state.currentUserTurnAudioChunks = [];
+    if (extra.length === 0) return true;
+
+    const joined = Buffer.concat([saved, extra]);
+    state.userTurnAudioMap.set(idx, joined);
+    const entry = state.chronologicalAudioTurns.find((t) => t.speaker === 'user' && t.turnIdx === idx);
+    if (entry) entry.pcm = joined;
+
+    const previousText = (state.lastSavedUserTurnText || '').trim();
+    const newText = (state.userTranscriptAccumulator || state.lastStudentTranscript || '').trim();
+    const text =
+      newText && newText !== previousText && !previousText.endsWith(newText)
+        ? previousText && previousText !== '(spoken audio)'
+          ? `${previousText} ${newText}`
+          : newText
+        : previousText || '(spoken audio)';
+    state.lastSavedUserTurnText = text;
+
+    this.addSessionLog(
+      state,
+      'user_turn_joined',
+      `turn ${idx} +${(extra.length / 1024).toFixed(1)} KB (now ${(joined.length / 1024).toFixed(1)} KB)`,
+    );
+    this.syncPersistentSessionState(state);
+    this.sessionsService.uploadSingleTurnAudio(state.sessionId, idx, joined, 'user', text).catch(() => {});
+    return true;
   }
 
   private async initGeminiLiveSession(
@@ -1904,7 +2102,17 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         : isIntroCall
           ? true // Always enable grammar & rephrase tool calling during intro call to demonstrate Maya's coaching capabilities
           : (dto.aiSuggestions !== false && correctionMode !== 'let_me_speak');
-      const systemInstruction = this.sessionsService.getSystemPrompt(dto);
+      // Level-adaptive turn-taking: how long to wait for a pausing learner, when to follow up, Maya's pace
+      const turnProfile = resolveTurnProfile(state.learnerLevel || dto.level);
+      state.turnProfile = turnProfile;
+      state.turnGraceMs = serverTurnGraceMs(turnProfile, dto.clientSilenceMs);
+      this.addSessionLog(
+        state,
+        'turn_profile',
+        `level=${turnProfile.level} (profile=${state.learnerLevel || '-'} app=${dto.level || '-'}) grace=${state.turnGraceMs}ms ` +
+          `clientSilence=${dto.clientSilenceMs ?? 'legacy'} idleFollowUp=${turnProfile.idleFollowUpMs}ms`,
+      );
+      const systemInstruction = `${this.sessionsService.getSystemPrompt(dto)}\n\n${turnProfile.paceInstruction}`;
       const toolsDeclaration = this.sessionsService.getToolsDeclaration(
         aiSuggestions,
         isSinhala,
@@ -2046,6 +2254,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         uplinkAdpcm: !!state.uplinkAdpcm,
         sessionLimitSeconds: state.sessionLimitSec,
         wrapupReason: state.wrapupReason,
+        turnLevel: state.turnProfile?.level,
       }));
 
       // Server-side fallback for the goodbye. The client normally sends time_wrapup_cue when its
@@ -2637,6 +2846,8 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         state.hasModelSpokenThisTurn = false;
         state.modelTurnPacketCount = 0;
         state.practiceTaskToolCalledThisTurn = false;
+        // Maya finished speaking: if the learner stays silent for the level's idle time, follow up
+        this.armIdleFollowUp(state);
         this.safeSendToClient(state, JSON.stringify({
           type: 'turn_complete',
           userText: userText || undefined,

@@ -890,8 +890,10 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             transportRef.current.sendEndOfTurn();
             userChunksSentRef.current = 0;
 
-            // Protect post-activityEnd tool-call / thinking window (900ms) from spurious noise-floor barge-ins
-            replyCooldownUntilRef.current = now + 900;
+            // Direct Gemini mode only: shield the post-activityEnd window (900ms) from noise-floor barge-ins.
+            // With the server transport the server holds the turn open for a learner who pauses mid-sentence,
+            // so the mic must keep listening; the server's stricter onset rule filters noise meanwhile.
+            if (!USE_SERVER_LIVE) replyCooldownUntilRef.current = now + 900;
 
             // Start round-trip timer for turn response: if no response in 5s, show "thinking" indicator
             turnStartTimeRef.current = now;
@@ -1316,6 +1318,17 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             userChunksSentRef.current = 0;
             isModelSpeakingRef.current = false;
             setStatus('listening');
+          },
+          onTurnResumed: () => {
+            if (hasFinishedRef.current || statusRef.current === 'ended') return;
+            // Same turn continues: drop the "thinking" state; the next end of turn restarts the timer
+            if (responseTimeoutRef.current) {
+              clearTimeout(responseTimeoutRef.current);
+              responseTimeoutRef.current = null;
+            }
+            turnStartTimeRef.current = null;
+            setIsAwaitingReply(false);
+            setIsSlowResponse(false);
           },
           onTurnTimeout: () => {
             if (hasFinishedRef.current || statusRef.current === 'ended') return;

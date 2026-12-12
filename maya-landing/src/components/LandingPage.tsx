@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { LandingPlans } from "../lib/plans";
+import { SHOW_PRICING } from "../lib/site-config";
 import {
   trackLandingViewPlanSelection,
   trackLandingSelectPlan,
@@ -665,16 +666,18 @@ export default function LandingPage({ plans }: { plans: LandingPlans }) {
                 >
                   How It Works
                 </a>
-                <a
-                  href="#pricing"
-                  className={`transition-colors ${
-                    activeSection === "pricing"
-                      ? "text-[#0D4EFD] font-semibold"
-                      : "hover:text-[#0D4EFD]"
-                  }`}
-                >
-                  Pricing
-                </a>
+                {SHOW_PRICING && (
+                  <a
+                    href="#pricing"
+                    className={`transition-colors ${
+                      activeSection === "pricing"
+                        ? "text-[#0D4EFD] font-semibold"
+                        : "hover:text-[#0D4EFD]"
+                    }`}
+                  >
+                    Pricing
+                  </a>
+                )}
                 <a
                   href="#faq"
                   className={`transition-colors ${
@@ -753,13 +756,15 @@ export default function LandingPage({ plans }: { plans: LandingPlans }) {
                     >
                       How It Works
                     </a>
-                    <a
-                      href="#pricing"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="hover:text-[#0D4EFD] py-1"
-                    >
-                      Pricing
-                    </a>
+                    {SHOW_PRICING && (
+                      <a
+                        href="#pricing"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="hover:text-[#0D4EFD] py-1"
+                      >
+                        Pricing
+                      </a>
+                    )}
                     <a
                       href="#faq"
                       onClick={() => setMobileMenuOpen(false)}
@@ -1479,7 +1484,8 @@ export default function LandingPage({ plans }: { plans: LandingPlans }) {
           </div>
         </section>
 
-        {/* ================= SECTION 4: PRICING ================= */}
+        {/* ================= SECTION 4: PRICING (hidden while SHOW_PRICING is false) ================= */}
+        {SHOW_PRICING && (
         <section
           id="pricing"
           className="relative py-16 sm:py-24 overflow-hidden"
@@ -1592,6 +1598,7 @@ export default function LandingPage({ plans }: { plans: LandingPlans }) {
             </div>
           </div>
         </section>
+        )}
 
         {/* ================= SECTION 5: TESTIMONIALS ================= */}
         <section className="relative bg-[#0D4EFD] pt-16 sm:pt-20 pb-0 overflow-hidden text-white">
@@ -1852,14 +1859,16 @@ export default function LandingPage({ plans }: { plans: LandingPlans }) {
                       How It Works
                     </a>
                   </li>
-                  <li>
-                    <a
-                      href="#pricing"
-                      className="hover:text-[#0D4EFD] transition-colors"
-                    >
-                      Pricing
-                    </a>
-                  </li>
+                  {SHOW_PRICING && (
+                    <li>
+                      <a
+                        href="#pricing"
+                        className="hover:text-[#0D4EFD] transition-colors"
+                      >
+                        Pricing
+                      </a>
+                    </li>
+                  )}
                   <li>
                     <a
                       href="#faq"

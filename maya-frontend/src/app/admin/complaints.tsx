@@ -24,6 +24,7 @@ import { AdminTableSkeleton } from '@/components/ui/skeleton';
 import { mayaAlert } from '@/components/ui/alert-modal';
 import { AdminAuthStore } from '@/services/store/admin-auth-store';
 import type { AdminComplaintItem } from './users';
+import { ResolveComplaintModal } from '@/components/admin/ResolveComplaintModal';
 
 /* -------------------------------------------------------------------------- */
 /*  Types                                                                     */
@@ -395,6 +396,8 @@ export default function AdminComplaintsScreen() {
   const [complaintFilter, setComplaintFilter] = useState<ComplaintFilter>('ALL');
   const [complaintSort, setComplaintSort] = useState<ComplaintSort>('newest');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [resolving, setResolving] = useState<AdminComplaintItem | null>(null);
+  const [resolveBusy, setResolveBusy] = useState(false);
 
   // Reviews
   const [reviews, setReviews] = useState<AdminSessionReviewItem[]>([]);
@@ -524,6 +527,33 @@ export default function AdminComplaintsScreen() {
       setComplaints((prev) => prev.map((c) => (c.id === item.id ? { ...c, status: item.status } : c)));
     } finally {
       setBusyId(null);
+    }
+  };
+
+  /** Resolve with a reply the learner sees in the app, optionally texting them. */
+  const handleResolveWithReply = async (reply: string, sendSms: boolean) => {
+    const item = resolving;
+    if (!item) return;
+    setResolveBusy(true);
+    try {
+      const res = await fetch(`${getBackendBaseUrl()}/v1/admin/complaints/${item.id}/resolve`, {
+        method: 'PUT',
+        headers: adminHeaders(),
+        body: JSON.stringify({ reply, sendSms }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || 'Could not resolve the complaint.');
+      setResolving(null);
+      const sms = body?.smsStatus;
+      mayaAlert.toast(
+        sms === 'sent' ? 'Resolved · SMS sent' : sms === 'failed' ? 'Resolved · SMS failed (the reply is still in their app)' : 'Resolved · no SMS',
+        sms === 'failed' ? 'warning' : 'success',
+      );
+      fetchComplaints();
+    } catch (e: any) {
+      mayaAlert.toast(e?.message || 'Could not resolve the complaint.', 'error');
+    } finally {
+      setResolveBusy(false);
     }
   };
 
@@ -1048,13 +1078,25 @@ export default function AdminComplaintsScreen() {
                   <Text style={s.complaintText}>{c.message}</Text>
                 </View>
 
+                {isResolved && c.adminReply ? (
+                  <View style={[s.commentBox, { marginTop: 8, backgroundColor: '#f0fdfa' }]}>
+                    <Text style={[s.userSub, { color: C.teal, marginBottom: 4 }]}>
+                      Our reply
+                      {c.resolvedAt ? ` · ${new Date(c.resolvedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
+                      {c.smsStatus === 'sent' ? ' · SMS sent' : c.smsStatus === 'failed' ? ' · SMS failed' : c.smsStatus === 'skipped' ? ' · no SMS' : ''}
+                      {c.replySeenAt ? ' · seen by learner' : ' · not seen yet'}
+                    </Text>
+                    <Text style={s.complaintText}>{c.adminReply}</Text>
+                  </View>
+                ) : null}
+
                 <View style={s.reviewFoot}>
                   <Text style={s.userSub}>
                     {c.createdAt ? new Date(c.createdAt as any).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Pressable
-                      onPress={() => handleToggleStatus(c)}
+                      onPress={() => (isResolved ? handleToggleStatus(c) : setResolving(c))}
                       disabled={busyId === c.id}
                       style={({ hovered }: any) => [
                         s.actionBtn,
@@ -1068,7 +1110,7 @@ export default function AdminComplaintsScreen() {
                       ) : (
                         <Feather name={isResolved ? 'rotate-ccw' : 'check'} size={13} color={isResolved ? '#475569' : C.teal} />
                       )}
-                      <Text style={isResolved ? s.reopenText : s.resolveText}>{isResolved ? 'Reopen' : 'Mark resolved'}</Text>
+                      <Text style={isResolved ? s.reopenText : s.resolveText}>{isResolved ? 'Reopen' : 'Resolve & notify'}</Text>
                     </Pressable>
                     <Pressable
                       onPress={() => handleDeleteComplaint(c)}
@@ -1162,6 +1204,17 @@ export default function AdminComplaintsScreen() {
           </ScrollView>
         </View>
       </View>
+      {resolving && (
+        <ResolveComplaintModal
+          key={resolving.id}
+          visible
+          learnerName={resolving.displayName || ''}
+          complaintMessage={resolving.message || ''}
+          busy={resolveBusy}
+          onCancel={() => setResolving(null)}
+          onSubmit={handleResolveWithReply}
+        />
+      )}
     </SafeAreaView>
   );
 }

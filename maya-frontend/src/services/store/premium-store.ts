@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { billingApi, type MyPlan, type PlanAnnouncementKind } from '@/services/payment/billing-api';
+import type { MyComplaint } from '@/services/auth/auth-service';
 
 /**
  * Which plan popup is open, plus the learner's plan summary from GET /v1/billing/me.
@@ -12,7 +13,9 @@ export type PlanSheet =
   | { kind: 'announcement'; announcement: PlanAnnouncementKind; fromPlanLabel?: string }
   | { kind: 'purchaseSuccess'; purchase: PurchasedItem }
   /** PayHere said success, the server has not confirmed yet. `slow`: still not confirmed after the in-page checks. */
-  | { kind: 'paymentPending'; purchase: PurchasedItem; slow?: boolean };
+  | { kind: 'paymentPending'; purchase: PurchasedItem; slow?: boolean }
+  /** The team resolved one of the learner's complaints with a reply (shown once). */
+  | { kind: 'complaintReply'; complaint: MyComplaint };
 
 /** What a confirmed payment bought, for the success popup. */
 export type PurchasedItem =

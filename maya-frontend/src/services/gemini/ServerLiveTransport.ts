@@ -4,6 +4,7 @@ import { getLogTimestamp } from '@/utils/time';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { getBackendWsUrl } from '@/utils/backend-url';
 import { traceCallback } from '@/utils/audio-debug';
+import { CLIENT_SILENCE_MS } from '@/services/audio/vad-gate';
 import {
   createImaAdpcmState,
   decodeImaAdpcm,
@@ -202,9 +203,13 @@ export class ServerLiveTransport implements ILiveTransport {
             supportsUplinkOpus: !!this.opusEncoder,
             supportsAdpcm: ADPCM_ENABLED,
             supportsUplinkAdpcm: ADPCM_ENABLED,
-            options: config.sessionOptions || {
-              languageMode: config.languageMode,
-              sinhalaStyle: config.sinhalaStyle,
+            options: {
+              ...(config.sessionOptions || {
+                languageMode: config.languageMode,
+                sinhalaStyle: config.sinhalaStyle,
+              }),
+              // The server adds the learner's level-based pause on top of this (level-adaptive turn-taking)
+              clientSilenceMs: CLIENT_SILENCE_MS,
             },
           }),
         );
@@ -682,6 +687,12 @@ export class ServerLiveTransport implements ILiveTransport {
       }
 
       case 'turn_handshake':
+        break;
+
+      case 'turn_resumed':
+        // Learner carried on after a pause: the server kept the same turn open, Maya is not answering yet
+        console.log(`[${getLogTimestamp()}] ▶️ [ServerLiveTransport:${this.clientSessionId}] Turn resumed (learner kept talking)`);
+        this.callbacks.onTurnResumed?.();
         break;
 
       case 'silent_turn':
