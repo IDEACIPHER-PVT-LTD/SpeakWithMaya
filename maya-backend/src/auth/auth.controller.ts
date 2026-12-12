@@ -14,6 +14,7 @@ import {
   ValidationPipe,
   BadRequestException,
   NotFoundException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { AuthService, type UserProfileData } from './auth.service.js';
 import { AuthGuard } from './guards/auth.guard.js';
@@ -41,6 +42,7 @@ import {
   CreateTestAccountDto,
   SubmitComplaintDto,
   UpdateComplaintStatusDto,
+  ResolveComplaintDto,
   ClaimPromotionDto,
   ComebackPingDto,
   AdminPromotionClaimsQueryDto,
@@ -338,6 +340,24 @@ export class AuthController {
   }
 
   /**
+   * Student: My complaints and any admin replies (Account -> My feedback, reply popup)
+   */
+  @Get('users/complaints')
+  @UseGuards(AuthGuard)
+  async getMyComplaints(@GetUser('id') userId: string) {
+    return this.authService.getMyComplaints(userId);
+  }
+
+  /**
+   * Student: Closed the reply popup for one of their complaints
+   */
+  @Post('users/complaints/:id/reply-seen')
+  @UseGuards(AuthGuard)
+  async markComplaintReplySeen(@GetUser('id') userId: string, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.authService.markComplaintReplySeen(userId, id);
+  }
+
+  /**
    * Public / Student: Get real database leaderboard ranked by XP and practice minutes consumed
    */
   @Get('users/leaderboard')
@@ -388,6 +408,16 @@ export class AuthController {
     @Body() dto: UpdateComplaintStatusDto,
   ) {
     return this.authService.updateComplaintStatus(id, dto.status);
+  }
+
+  /**
+   * Admin: Resolve a complaint with a reply the learner sees in the app, optionally sending an SMS
+   */
+  @Put('admin/complaints/:id/resolve')
+  @UseGuards(AdminGuard)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  async resolveComplaint(@Param('id') id: string, @Body() dto: ResolveComplaintDto) {
+    return this.authService.resolveComplaintWithReply(id, dto.reply, dto.sendSms);
   }
 
   /**
