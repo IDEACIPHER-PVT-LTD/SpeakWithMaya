@@ -40,7 +40,8 @@ const observeImports = isObserveEnabled
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: '.env',
+      // ENV_FILE=.env.localdb runs against the local Supabase (scripts/local-db.sh); default is .env.
+      envFilePath: process.env.ENV_FILE || '.env',
     }),
     ScheduleModule.forRoot(),
     ...observeImports,
