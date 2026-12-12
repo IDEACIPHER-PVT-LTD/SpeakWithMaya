@@ -184,9 +184,10 @@ describe('NotificationsService.markEvent', () => {
     const { store, svc } = setup();
     await svc.registerDevice(U, 'web', 'tok');
     const r = await svc.sendToUser(U, { type: 'renewal_soon', category: 'transactional', cooldownHours: 0, message: MSG });
-    await svc.markEvent('someone-else', r.logId, 'opened');
+    const logId = r.logId!;
+    await svc.markEvent('someone-else', logId, 'opened');
     expect(store.log[0].openedAt).toBeNull();
-    await svc.markEvent(U, r.logId, 'opened');
+    await svc.markEvent(U, logId, 'opened');
     expect(store.log[0].openedAt?.toISOString()).toBe(NOON.toISOString());
   });
 });
