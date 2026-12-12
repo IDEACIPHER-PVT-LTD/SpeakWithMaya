@@ -95,6 +95,9 @@ export class SupabaseNotificationStore implements NotificationStore {
       .select('type, category, status, sent_at, opened_at')
       .eq('user_id', userId)
       .gte('sent_at', since.toISOString())
+      // Skips are logged for reporting but never count for caps; leaving them out keeps real
+      // sends inside the row limit.
+      .not('status', 'like', 'skipped:%')
       .order('sent_at', { ascending: false })
       .limit(200);
     this.check('recentLog', error);

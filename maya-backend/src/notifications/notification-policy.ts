@@ -77,8 +77,6 @@ export function decide(input: PolicyInput): Decision {
   if (!categoryOn) return skip('opted_out');
 
   if (isQuietHours(now)) return skip('quiet_hours');
-  if (inHoldout(input.userId, type)) return skip('holdout', true);
-
   const sent = recent.filter((e) => e.status === 'sent');
   const nonTransactional = sent.filter((e) => e.category !== 'transactional');
   const ago = (e: LogEntry) => now.getTime() - e.sentAt.getTime();
@@ -119,6 +117,9 @@ export function decide(input: PolicyInput): Decision {
   if (category === 'reminders' && input.lastPracticeAt && now.getTime() - input.lastPracticeAt.getTime() < 2 * HOUR) {
     return skip('recently_active');
   }
+
+  // Last, so a holdout row means "would have been sent": the comparison group stays fair.
+  if (inHoldout(input.userId, type)) return skip('holdout', true);
 
   return { send: true, holdout: false };
 }

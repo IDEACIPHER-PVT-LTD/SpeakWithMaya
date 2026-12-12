@@ -4,6 +4,7 @@ import { saveTrackingUserData } from '@/utils/analytics';
 import { AppStorage } from '../storage/storage-adapter';
 import { getBackendBaseUrl } from '@/utils/backend-url';
 import { unregisterCurrentDevice } from '../notifications/push';
+import { withTimeout } from '@/utils/with-timeout';
 
 export interface SendOtpResponse {
   success: boolean;
@@ -403,8 +404,9 @@ class AuthService {
    * Revokes the current access token on the backend and purges all local session caches and cookies.
    */
   async logout(): Promise<void> {
-    // Remove this device from the account first, while we still have the auth token. Never blocks sign-out.
-    await unregisterCurrentDevice().catch(() => {});
+    // Remove this device from the account first, while we still have the auth token.
+    // At most 3 s, so a slow or offline network never holds up sign-out.
+    await withTimeout(unregisterCurrentDevice(), 3000);
     const token = OnboardingStore.getState().accessToken;
     OnboardingStore.clear();
     if (token) {

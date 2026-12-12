@@ -103,6 +103,16 @@ export async function syncPushToken(): Promise<void> {
   }
 }
 
+/** Signed out without logout() (session expired or revoked): stop pushes on this browser. No network to our backend. */
+export async function forgetThisDevice(): Promise<void> {
+  if (typeof localStorage === 'undefined' || !localStorage.getItem(TOKEN_KEY)) return;
+  localStorage.removeItem(TOKEN_KEY);
+  try {
+    const m = await messaging();
+    if (m) await deleteToken(m);
+  } catch {}
+}
+
 export async function unregisterCurrentDevice(): Promise<void> {
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
   if (!token) return;
@@ -121,7 +131,7 @@ export async function unregisterCurrentDevice(): Promise<void> {
 /**
  * Web taps: the service worker opens the link with `?push=<logId>` (added by the backend), so on
  * load we read that once and strip it from the address bar. A push that arrives while the page is
- * open is shown by onMessage as a normal browser notification; clicking it focuses the page.
+ * open is shown through the service worker and works the same way.
  */
 export function addNotificationOpenListener(cb: (link: string, logId?: string) => void): () => void {
   if (typeof window === 'undefined') return () => {};
@@ -140,18 +150,24 @@ export function addNotificationOpenListener(cb: (link: string, logId?: string) =
   messaging().then((m) => {
     if (!m || cancelled) return;
     unsubscribe = onMessage(m, (payload) => {
+      if (Notification.permission !== 'granted' || !payload.notification?.title) return;
+      // Pushes that arrive while the page is open are not shown by the browser, so show one here.
+      // Through the service worker: `new Notification()` throws on Android Chrome. A click opens the
+      // link with ?push=<logId> (handled in the service worker), which reports the open on load.
       const link = safeAppLink(payload.data?.link) ?? '/';
       const id = payload.data?.logId;
-      if (Notification.permission !== 'granted' || !payload.notification?.title) return;
-      const n = new Notification(payload.notification.title, {
-        body: payload.notification.body,
-        icon: '/icon-192.png',
-      });
-      n.onclick = () => {
-        window.focus();
-        n.close();
-        cb(link, id);
-      };
+      const url = new URL(link, window.location.origin);
+      if (id) url.searchParams.set('push', id);
+      navigator.serviceWorker
+        .getRegistration(SW_PATH)
+        .then((reg) =>
+          reg?.showNotification(payload.notification!.title!, {
+            body: payload.notification?.body,
+            icon: '/icon-192.png',
+            data: { mayaLink: url.toString() },
+          }),
+        )
+        .catch((err) => __DEV__ && console.warn('[Push] foreground notification failed', err));
     });
   });
   return () => {

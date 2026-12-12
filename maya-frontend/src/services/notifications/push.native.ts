@@ -101,6 +101,17 @@ export async function unregisterCurrentDevice(): Promise<void> {
   }
 }
 
+/** Signed out without logout() (session expired or revoked): stop pushes on this phone. No call to our backend. */
+export async function forgetThisDevice(): Promise<void> {
+  refreshUnsub?.();
+  refreshUnsub = null;
+  if (!lastToken) return;
+  lastToken = null;
+  try {
+    await deleteToken(getMessaging());
+  } catch {}
+}
+
 export function addNotificationOpenListener(cb: (link: string, logId?: string) => void): () => void {
   const handle = (message: RemoteMessage | null) => {
     if (!message) return;

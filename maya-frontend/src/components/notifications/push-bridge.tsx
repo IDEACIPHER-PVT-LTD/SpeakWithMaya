@@ -4,6 +4,7 @@ import { OnboardingStore } from '@/services/store/onboarding-store';
 import {
   addNotificationOpenListener,
   enablePush,
+  forgetThisDevice,
   getPushPermission,
   syncPushToken,
   unregisterCurrentDevice,
@@ -24,8 +25,11 @@ export function PushBridge() {
     };
     sync(OnboardingStore.getState().accessToken);
     const unsubStore = OnboardingStore.subscribe((s) => {
-      if (!s.accessToken) syncedFor = null;
-      else sync(s.accessToken);
+      if (s.accessToken) return sync(s.accessToken);
+      // Signed out by any path (logout, expired or revoked session): this device stops getting
+      // the old account's pushes. logout() has already told the backend; this is the local half.
+      if (syncedFor) forgetThisDevice();
+      syncedFor = null;
     });
 
     const unsubOpen = addNotificationOpenListener((link, logId) => {

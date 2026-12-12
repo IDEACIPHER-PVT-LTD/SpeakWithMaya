@@ -2,21 +2,9 @@ import React from 'react';
 import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { fontStyle } from '@/theme/fonts';
+import { formatHour, reminderTimeOptions } from './reminder-time';
 
-/** Reminder times on offer. Quiet hours are 9 PM to 8 AM, so 8 PM is the latest. */
-export const REMINDER_TIMES = [
-  { hour: 8, label: 'Morning' },
-  { hour: 12, label: 'Lunchtime' },
-  { hour: 18, label: 'Evening' },
-  { hour: 20, label: 'Night' },
-] as const;
-
-export const DEFAULT_REMINDER_HOUR = 18;
-
-export function formatHour(hour: number): string {
-  const h = hour % 12 === 0 ? 12 : hour % 12;
-  return `${h} ${hour < 12 ? 'AM' : 'PM'}`;
-}
+export { REMINDER_TIMES, DEFAULT_REMINDER_HOUR, formatHour } from './reminder-time';
 
 /** Big two-line options (popup) or compact pills (settings). */
 export function ReminderTimePicker({
@@ -28,8 +16,7 @@ export function ReminderTimePicker({
   onChange: (hour: number) => void;
   variant: 'cards' | 'pills';
 }) {
-  const options: { hour: number; label?: string }[] = [...REMINDER_TIMES];
-  if (!options.some((o) => o.hour === value)) options.push({ hour: value });
+  const options = reminderTimeOptions(value);
   return (
     <View accessibilityRole="radiogroup" style={variant === 'cards' ? styles.cardGrid : styles.pillRow}>
       {options.map((o) => {

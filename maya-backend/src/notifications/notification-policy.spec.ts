@@ -105,6 +105,13 @@ describe('decide', () => {
     expect(decide(input({ userId: held }))).toEqual({ send: false, reason: 'holdout', holdout: true });
   });
 
+  it('applies caps before the holdout, so held-out rows are only ones that would have been sent', () => {
+    let held = '';
+    for (let i = 0; i < 1000 && !held; i++) if (inHoldout(`h-${i}`, 'daily_reminder')) held = `h-${i}`;
+    const recent = [sent('daily_reminder', 'reminders', 2 * HOUR)];
+    expect(decide(input({ userId: held, recent }))).toEqual({ send: false, reason: 'daily_cap', holdout: false });
+  });
+
   it('respects the per-type cool-down', () => {
     const recent = [sent('daily_reminder', 'reminders', 20 * HOUR)];
     expect(decide(input({ cooldownHours: 22, recent }))).toMatchObject({ send: false, reason: 'cooldown' });

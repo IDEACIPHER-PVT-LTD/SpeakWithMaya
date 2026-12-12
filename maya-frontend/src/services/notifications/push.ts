@@ -13,6 +13,8 @@ export interface PushService {
   enablePush(): Promise<PushPermission>;
   /** If permission is already granted, makes sure the backend has this device's current token. */
   syncPushToken(): Promise<void>;
+  /** Local only: deletes this device's push token after a sign-out that did not go through logout(). */
+  forgetThisDevice(): Promise<void>;
   /** Removes this device from the signed-in account. Call before signing out. */
   unregisterCurrentDevice(): Promise<void>;
   /** Calls `cb` when the learner opens the app from a notification. Returns an unsubscribe. */
@@ -26,6 +28,7 @@ export {
   enablePush,
   syncPushToken,
   unregisterCurrentDevice,
+  forgetThisDevice,
   addNotificationOpenListener,
   needsHomeScreenInstall,
 } from './push.web';

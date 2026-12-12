@@ -10,7 +10,8 @@ export interface NotificationPreferences {
   offers: boolean;
   /** ISO time the learner agreed to offers, or null. */
   offersConsentAt: string | null;
-  reminderHour: number;
+  /** null until the learner picks a time (the app then shows 6 PM). */
+  reminderHour: number | null;
 }
 
 export type PreferencesSource = 'settings' | 'soft_ask';

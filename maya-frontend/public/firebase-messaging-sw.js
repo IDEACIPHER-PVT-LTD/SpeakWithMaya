@@ -21,3 +21,18 @@ firebase.initializeApp({
 
 // Creating the messaging instance is what makes the SDK display background pushes.
 firebase.messaging();
+
+// Clicks on notifications the open page showed itself (foreground pushes, see push.web.ts).
+// Pushes shown by the Firebase SDK carry its own data and are handled by the SDK.
+self.addEventListener('notificationclick', (event) => {
+  const link = event.notification && event.notification.data && event.notification.data.mayaLink;
+  if (typeof link !== 'string' || new URL(link).origin !== self.location.origin) return;
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+      const open = windows.find((w) => new URL(w.url).origin === self.location.origin);
+      if (open) return open.navigate(link).then((w) => (w || open).focus());
+      return self.clients.openWindow(link);
+    }),
+  );
+});
