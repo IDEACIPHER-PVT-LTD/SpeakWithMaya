@@ -89,3 +89,6 @@ never against production.
 - Left on purpose: the scheduler handles learners one at a time (fine at today's numbers; add
   limited parallel sending when a single hour has thousands due). A background-push click only
   moves to the link when the app is signed in; signed out, the tab comes forward on sign-in.
+- Later (agreed 2026-12-12): back-off for the after-call Premium offer. If a learner closes it 3
+  days in a row, show it only every few days. Decide the interval from real dismiss and purchase
+  numbers first.
