@@ -39,8 +39,11 @@ export interface NotificationStore {
   recentLog(userId: string, since: Date): Promise<LogEntry[]>;
   /** New row id, or null when a row with the same (user, type, dedupeKey) already exists. */
   insertLog(row: NewLogRow): Promise<string | null>;
-  /** Final status and delivered-device count of a send that was logged before sending. */
-  finishLog(logId: string, status: string, deviceCount: number): Promise<void>;
+  /**
+   * Final status and delivered-device count of a send that was logged before sending.
+   * `releaseKey` clears the row's dedupe key so a later run may try again (failed sends).
+   */
+  finishLog(logId: string, status: string, deviceCount: number, releaseKey?: boolean): Promise<void>;
   /** Set opened_at / clicked_at on the learner's own row, once. */
   markLog(userId: string, logId: string, field: 'opened' | 'clicked', at: Date): Promise<void>;
   lastPracticeAt(userId: string): Promise<Date | null>;

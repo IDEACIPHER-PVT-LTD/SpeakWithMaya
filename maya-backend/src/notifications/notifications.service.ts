@@ -27,6 +27,8 @@ const DEFAULT_PREFS: PrefsRow = {
   offersConsentSource: null,
 };
 const LOG_WINDOW_MS = 14 * 24 * 3_600_000;
+/** Skips that may clear up later the same day: logged without the dedupe key so a later run can send. */
+const TRANSIENT_SKIPS = new Set(['recently_active', 'kill_switch']);
 
 @Injectable()
 export class NotificationsService {
@@ -104,7 +106,8 @@ export class NotificationsService {
 
     if (!decision.send) {
       const status = `skipped:${decision.reason}`;
-      const logId = await this.store.insertLog({ ...base, status, deviceCount: 0, holdout: decision.holdout });
+      const dedupeKey = TRANSIENT_SKIPS.has(decision.reason) ? null : base.dedupeKey;
+      const logId = await this.store.insertLog({ ...base, dedupeKey, status, deviceCount: 0, holdout: decision.holdout });
       return logId ? { logId, status } : duplicate;
     }
     if (tokens.length === 0) {
@@ -126,7 +129,8 @@ export class NotificationsService {
       const dead = results.filter((r) => r.dead).map((r) => r.token);
       if (dead.length) await this.store.deleteTokens(dead);
     } finally {
-      await this.store.finishLog(logId, status, delivered);
+      // Nothing delivered (e.g. FCM down): free the key so the next run this hour retries.
+      await this.store.finishLog(logId, status, delivered, status === 'failed' && !!n.dedupeKey);
     }
     return { logId, status };
   }

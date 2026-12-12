@@ -171,6 +171,29 @@ describe('NotificationsService.sendToUser', () => {
     expect(store.log[0].status).toBe('failed');
   });
 
+  it('a failed send releases the key so a later run can retry (FCM outage)', async () => {
+    let up = false;
+    const sender = new ScriptedSender(() => ({ ok: up, dead: false }));
+    const { svc } = setup(sender);
+    await svc.registerDevice(U, 'web', 'tok');
+    expect((await svc.sendToUser(U, { ...n, cooldownHours: 0, dedupeKey: 'k' })).status).toBe('failed');
+    up = true;
+    expect((await svc.sendToUser(U, { ...n, cooldownHours: 0, dedupeKey: 'k' })).status).toBe('sent');
+    expect((await svc.sendToUser(U, { ...n, cooldownHours: 0, dedupeKey: 'k' })).status).toBe('duplicate');
+  });
+
+  it('a recently_active skip does not claim the key, so a later run that day can still send', async () => {
+    const sender = new ScriptedSender();
+    const store = new MemoryNotificationStore();
+    let now = NOON;
+    const svc = new NotificationsService(store, sender, () => now);
+    await svc.registerDevice(U, 'web', 'tok');
+    store.practice.set(U, new Date(NOON.getTime() - 30 * 60_000)); // a short call 30 min ago
+    expect((await svc.sendToUser(U, { ...n, dedupeKey: 'k' })).status).toBe('skipped:recently_active');
+    now = new Date(NOON.getTime() + 2 * 3_600_000);
+    expect((await svc.sendToUser(U, { ...n, dedupeKey: 'k' })).status).toBe('sent');
+  });
+
   it('the kill switch stops reminders', async () => {
     const { svc } = setup();
     await svc.registerDevice(U, 'web', 'tok');

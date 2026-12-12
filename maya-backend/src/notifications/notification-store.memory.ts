@@ -60,9 +60,14 @@ export class MemoryNotificationStore implements NotificationStore {
     this.log.push({ ...row, id, openedAt: null, clickedAt: null });
     return id;
   }
-  async finishLog(logId: string, status: string, deviceCount: number): Promise<void> {
+  async finishLog(logId: string, status: string, deviceCount: number, releaseKey = false): Promise<void> {
     const row = this.log.find((l) => l.id === logId);
-    if (row) Object.assign(row, { status, deviceCount });
+    if (!row) return;
+    Object.assign(row, { status, deviceCount });
+    if (releaseKey && row.dedupeKey) {
+      this.dedupe.delete(`${row.userId}|${row.type}|${row.dedupeKey}`);
+      row.dedupeKey = null;
+    }
   }
   async markLog(userId: string, logId: string, field: 'opened' | 'clicked', at: Date): Promise<void> {
     const row = this.log.find((l) => l.id === logId && l.userId === userId);

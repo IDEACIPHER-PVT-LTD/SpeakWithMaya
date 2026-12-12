@@ -99,3 +99,34 @@ describe('SupabaseNotificationStore scheduler reads', () => {
     expect(g.has('u2')).toBe(false);
   });
 });
+
+describe('SupabaseNotificationStore review fixes', () => {
+  const base = {
+    userId: 'u1',
+    type: 'admin_test',
+    category: 'transactional' as const,
+    status: 'sending',
+    deviceCount: 0,
+    holdout: false,
+    sentAt: new Date('2026-12-12T12:30:00Z'),
+  };
+
+  it('insertLog without a key does not send the dedupe_key column (works before migration 036)', async () => {
+    const { db, calls } = fakeDb({ data: { id: 'log-1' }, error: null });
+    await new SupabaseNotificationStore(db).insertLog(base);
+    const insert = calls.find(([op]) => op === 'insert');
+    expect(insert?.[1][0]).not.toHaveProperty('dedupe_key');
+  });
+
+  it('finishLog with releaseKey clears dedupe_key', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseNotificationStore(db).finishLog('log-1', 'failed', 0, true);
+    expect(calls).toContainEqual(['update', [{ status: 'failed', device_count: 0, dedupe_key: null }]]);
+  });
+
+  it('practiceSessions pages in a stable order (start_time, then id)', async () => {
+    const { db, calls } = fakeDb({ data: [], error: null });
+    await new SupabaseNotificationStore(db).practiceSessions(['u1'], new Date('2026-12-01T00:00:00Z'));
+    expect(calls).toContainEqual(['order', ['id']]);
+  });
+});

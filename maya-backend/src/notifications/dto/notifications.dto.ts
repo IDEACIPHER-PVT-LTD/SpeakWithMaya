@@ -1,7 +1,10 @@
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
-/** App path only: "/x", never "//host" or "https://…", so a push can't send learners off-site. */
-const APP_PATH = /^\/(?!\/)\S*$/;
+/**
+ * App path only: "/x", never "//host", "/\\host" or "https://…", so a push can't send learners
+ * off-site (browsers read a backslash like a slash).
+ */
+const APP_PATH = /^\/(?![/\\])[^\s\\]*$/;
 
 export class RegisterDeviceDto {
   @IsString()

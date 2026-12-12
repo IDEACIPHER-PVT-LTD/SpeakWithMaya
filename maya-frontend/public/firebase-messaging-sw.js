@@ -27,8 +27,9 @@ firebase.initializeApp({
 //  * shown by the SDK (background pushes): data.FCM_MSG.data.link / .logId
 // An open tab is focused and told where to go (Safari cannot navigate a tab from here); with no
 // tab open, a new one opens at the link (?push=<logId> reports the open on load).
+// In-app paths only; a backslash counts as a slash in browsers, so "/\\host" is refused too.
 function appPath(link) {
-  return typeof link === 'string' && /^\/(?!\/)\S*$/.test(link) ? link : '/dashboard';
+  return typeof link === 'string' && /^\/(?![/\\])[^\s\\]*$/.test(link) ? link : '/dashboard';
 }
 
 self.addEventListener('notificationclick', (event) => {
@@ -49,7 +50,11 @@ self.addEventListener('notificationclick', (event) => {
   logId = typeof logId === 'string' ? logId : undefined;
   event.stopImmediatePropagation();
   event.notification.close();
-  const url = new URL(link, self.location.origin);
+  let url = new URL(link, self.location.origin);
+  if (url.origin !== self.location.origin) {
+    link = '/dashboard';
+    url = new URL(link, self.location.origin);
+  }
   if (logId) url.searchParams.set('push', logId);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {

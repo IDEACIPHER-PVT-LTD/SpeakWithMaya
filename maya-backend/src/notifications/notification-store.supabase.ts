@@ -136,7 +136,8 @@ export class SupabaseNotificationStore implements NotificationStore {
         device_count: row.deviceCount,
         holdout: row.holdout,
         sent_at: row.sentAt.toISOString(),
-        dedupe_key: row.dedupeKey ?? null,
+        // Only when set, so sends without a key keep working on a database without migration 036.
+        ...(row.dedupeKey ? { dedupe_key: row.dedupeKey } : {}),
       })
       .select('id')
       .single();
@@ -146,8 +147,9 @@ export class SupabaseNotificationStore implements NotificationStore {
     return (data as any).id as string;
   }
 
-  async finishLog(logId: string, status: string, deviceCount: number): Promise<void> {
-    const { error } = await this.db.from('notification_log').update({ status, device_count: deviceCount }).eq('id', logId);
+  async finishLog(logId: string, status: string, deviceCount: number, releaseKey = false): Promise<void> {
+    const patch = { status, device_count: deviceCount, ...(releaseKey ? { dedupe_key: null } : {}) };
+    const { error } = await this.db.from('notification_log').update(patch).eq('id', logId);
     this.check('finishLog', error);
   }
 
@@ -213,6 +215,7 @@ export class SupabaseNotificationStore implements NotificationStore {
           .gte('start_time', since.toISOString())
           .gte('duration_seconds', 60)
           .order('start_time')
+          .order('id') // tie-breaker: offset paging needs a unique order
           .range(from, from + PAGE - 1);
         this.check('practiceSessions', error);
         for (const r of (data ?? []) as any[]) {

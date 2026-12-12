@@ -110,6 +110,11 @@ describe('Notifications DTO validation', () => {
     await expect(validate(NotificationEventDto, { logId: LOG_ID, event: 'converted' })).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('admin test links may not use a backslash (browsers read /\\host as another site)', async () => {
+    const dto = { userId: LOG_ID, title: 'T', body: 'B', link: '/\\evil.com' };
+    await expect(validate(AdminTestPushDto, dto)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('admin test links must be app paths, not external URLs', async () => {
     const ok = { userId: LOG_ID, title: 'T', body: 'B', link: '/dashboard' };
     await expect(validate(AdminTestPushDto, ok)).resolves.toBeTruthy();
