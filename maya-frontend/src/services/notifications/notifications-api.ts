@@ -1,0 +1,64 @@
+import { OnboardingStore } from '../store/onboarding-store';
+import { getBackendBaseUrl } from '@/utils/backend-url';
+
+export type DevicePlatform = 'web' | 'android' | 'ios';
+
+/** GET/PUT /v1/notifications/preferences */
+export interface NotificationPreferences {
+  reminders: boolean;
+  progress: boolean;
+  offers: boolean;
+  /** ISO time the learner agreed to offers, or null. */
+  offersConsentAt: string | null;
+  reminderHour: number;
+}
+
+export type PreferencesSource = 'settings' | 'soft_ask';
+
+function authHeaders(): Record<string, string> | null {
+  const token = OnboardingStore.getState().accessToken;
+  if (!token) return null;
+  return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+}
+
+async function call(method: string, path: string, body?: unknown): Promise<Response> {
+  const headers = authHeaders();
+  if (!headers) throw new Error('Not signed in');
+  const res = await fetch(`${getBackendBaseUrl()}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${method} ${path} failed (${res.status})`);
+  return res;
+}
+
+export async function registerDevice(token: string, platform: DevicePlatform): Promise<void> {
+  await call('POST', '/v1/notifications/devices', { token, platform });
+}
+
+export async function unregisterDevice(token: string): Promise<void> {
+  await call('DELETE', '/v1/notifications/devices', { token });
+}
+
+export async function getPreferences(): Promise<NotificationPreferences> {
+  const res = await call('GET', '/v1/notifications/preferences');
+  return (await res.json()) as NotificationPreferences;
+}
+
+export async function updatePreferences(
+  patch: Partial<Omit<NotificationPreferences, 'offersConsentAt'>>,
+  source: PreferencesSource = 'settings',
+): Promise<NotificationPreferences> {
+  const res = await call('PUT', '/v1/notifications/preferences', { ...patch, source });
+  return (await res.json()) as NotificationPreferences;
+}
+
+/** Reports a tap on a push. Never throws: tracking must not break navigation. */
+export async function reportNotificationEvent(logId: string, event: 'opened' | 'clicked'): Promise<void> {
+  try {
+    await call('POST', '/v1/notifications/events', { logId, event });
+  } catch (err) {
+    if (__DEV__) console.warn('[Push] event report failed', err);
+  }
+}

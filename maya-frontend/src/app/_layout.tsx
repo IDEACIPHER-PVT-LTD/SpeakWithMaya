@@ -42,6 +42,7 @@ import { syncAppConfigAudioSettings } from '@/services/sound/sound-service';
 import { reportSmsLinkClick } from '@/utils/sms-click';
 import { installResilientFetch } from '@/utils/network-fetch';
 import { initFirebase } from '@/services/firebase/firebase';
+import { PushBridge } from '@/components/notifications/push-bridge';
 
 installResilientFetch();
 // Android/iOS: start Crashlytics early so it catches JavaScript crashes (no-op on web).
@@ -235,6 +236,7 @@ export default function RootLayout() {
       <NativeAnimatedSplash>
         <RouteGuard />
         <WebDocumentTitle />
+        <PushBridge />
         <StatusBar style="dark" />
         <TourProvider>
         <Stack

@@ -15,6 +15,18 @@ describe('isDeadTokenCode', () => {
 });
 
 describe('FcmPushSender.send', () => {
+  it('adds the log id to a web link that already has a query, and leaves it off when there is none', async () => {
+    const sendEachForMulticast = vi.fn().mockResolvedValue({ responses: [{ success: true }] });
+    const sender = new FcmPushSender({ sendEachForMulticast } as any, 'https://app.speakwithmaya.com');
+    await sender.send(['a'], { title: 'T', body: 'B', link: '/plans?tab=premium', data: { logId: 'L 2' } });
+    await sender.send(['a'], { title: 'T', body: 'B', link: '/dashboard' });
+    expect(sendEachForMulticast.mock.calls[0][0].webpush.fcmOptions.link).toBe(
+      'https://app.speakwithmaya.com/plans?tab=premium&push=L%202',
+    );
+    expect(sendEachForMulticast.mock.calls[1][0].webpush.fcmOptions.link).toBe('https://app.speakwithmaya.com/dashboard');
+  });
+
+
   it('maps each response to its token and builds the web link from the app path', async () => {
     const sendEachForMulticast = vi.fn().mockResolvedValue({
       successCount: 1,
@@ -37,7 +49,7 @@ describe('FcmPushSender.send', () => {
     expect(msg.tokens).toEqual(['a', 'b', 'c']);
     expect(msg.notification).toEqual({ title: 'T', body: 'B' });
     expect(msg.data).toEqual({ link: '/dashboard', logId: 'L1' });
-    expect(msg.webpush.fcmOptions.link).toBe('https://app.speakwithmaya.com/dashboard');
+    expect(msg.webpush.fcmOptions.link).toBe('https://app.speakwithmaya.com/dashboard?push=L1');
   });
 
   it('splits more than 500 tokens into several calls', async () => {

@@ -1,0 +1,49 @@
+import { useEffect } from 'react';
+import { router } from 'expo-router';
+import { OnboardingStore } from '@/services/store/onboarding-store';
+import {
+  addNotificationOpenListener,
+  enablePush,
+  getPushPermission,
+  syncPushToken,
+  unregisterCurrentDevice,
+} from '@/services/notifications/push';
+import { reportNotificationEvent } from '@/services/notifications/notifications-api';
+
+/**
+ * Keeps this device's push token registered while signed in, and handles taps on notifications:
+ * reports the open and goes to the in-app link. Renders nothing.
+ */
+export function PushBridge() {
+  useEffect(() => {
+    let syncedFor: string | null = null;
+    const sync = (token: string | null) => {
+      if (!token || token === syncedFor) return;
+      syncedFor = token;
+      syncPushToken();
+    };
+    sync(OnboardingStore.getState().accessToken);
+    const unsubStore = OnboardingStore.subscribe((s) => {
+      if (!s.accessToken) syncedFor = null;
+      else sync(s.accessToken);
+    });
+
+    const unsubOpen = addNotificationOpenListener((link, logId) => {
+      if (logId) reportNotificationEvent(logId, 'opened');
+      const current =
+        typeof window !== 'undefined' && window.location ? window.location.pathname + window.location.search : null;
+      if (link !== current) router.push(link as never);
+    });
+
+    if (__DEV__) {
+      (globalThis as any).__mayaPush = { getPushPermission, enablePush, syncPushToken, unregisterCurrentDevice };
+    }
+
+    return () => {
+      unsubStore();
+      unsubOpen();
+    };
+  }, []);
+
+  return null;
+}

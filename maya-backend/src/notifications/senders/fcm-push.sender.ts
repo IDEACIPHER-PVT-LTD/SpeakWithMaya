@@ -30,14 +30,25 @@ export class FcmPushSender implements PushSender {
     return results;
   }
 
+  /** Web taps open this URL; `push=<logId>` lets the page report the open (the web SDK handles the click). */
+  private webLink(msg: PushMessage): string {
+    const url = `${this.webOrigin}${msg.link}`;
+    const logId = msg.data?.logId;
+    if (!logId) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}push=${encodeURIComponent(logId)}`;
+  }
+
   private async sendChunk(tokens: string[], msg: PushMessage): Promise<DeviceResult[]> {
     const message: MulticastMessage = {
       tokens,
       notification: { title: msg.title, body: msg.body },
       data: { link: msg.link, ...(msg.data ?? {}) },
-      webpush: { fcmOptions: { link: `${this.webOrigin}${msg.link}` } },
+      webpush: { fcmOptions: { link: this.webLink(msg) } },
     };
     try {
+      // The token overload is marked @deprecated in favour of FIDs. That is deliberate: FIDs need every
+      // client to opt in via register() (after which getToken fails). Tokens still work and are the
+      // default. Moving to FIDs is a later phase (docs/facts.md, "Tokens deprecated").
       const res = await this.messaging.sendEachForMulticast(message);
       return res.responses.map((r, i) => ({
         token: tokens[i],
