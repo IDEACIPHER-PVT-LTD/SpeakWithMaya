@@ -1,7 +1,15 @@
 import { Logger } from '@nestjs/common';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Category, LogEntry } from './notification-policy.js';
-import type { NewLogRow, NotificationStore, Platform, PrefsRow } from './notification-store.js';
+import type {
+  DeferredRow,
+  LogMark,
+  NewLogRow,
+  NotificationStore,
+  OfferRow,
+  Platform,
+  PrefsRow,
+} from './notification-store.js';
 import type { PracticeSession } from './practice.js';
 
 const PAGE = 1000; // PostgREST's default row limit
@@ -114,6 +122,7 @@ export class SupabaseNotificationStore implements NotificationStore {
       .from('notification_log')
       .select('type, category, status, sent_at, opened_at')
       .eq('user_id', userId)
+      .eq('channel', 'push')
       .gte('sent_at', since.toISOString())
       // Skips are logged for reporting but never count for caps; leaving them out keeps real
       // sends inside the row limit.
@@ -137,13 +146,17 @@ export class SupabaseNotificationStore implements NotificationStore {
         user_id: row.userId,
         type: row.type,
         category: row.category,
-        channel: 'push',
+        channel: row.channel ?? 'push',
         status: row.status,
         device_count: row.deviceCount,
         holdout: row.holdout,
         sent_at: row.sentAt.toISOString(),
         // Only when set, so sends without a key keep working on a database without migration 036.
         ...(row.dedupeKey ? { dedupe_key: row.dedupeKey } : {}),
+        // Same for migration 038's columns: only held rows send them.
+        ...(row.sendAfter ? { send_after: row.sendAfter.toISOString() } : {}),
+        ...(row.expiresAt ? { expires_at: row.expiresAt.toISOString() } : {}),
+        ...(row.payload ? { payload: row.payload } : {}),
       })
       .select('id')
       .single();
@@ -159,8 +172,8 @@ export class SupabaseNotificationStore implements NotificationStore {
     this.check('finishLog', error);
   }
 
-  async markLog(userId: string, logId: string, field: 'opened' | 'clicked', at: Date): Promise<void> {
-    const column = field === 'opened' ? 'opened_at' : 'clicked_at';
+  async markLog(userId: string, logId: string, field: LogMark, at: Date): Promise<void> {
+    const column = field === 'opened' ? 'opened_at' : field === 'clicked' ? 'clicked_at' : 'dismissed_at';
     const { error } = await this.db
       .from('notification_log')
       .update({ [column]: at.toISOString() })
@@ -256,5 +269,72 @@ export class SupabaseNotificationStore implements NotificationStore {
       }
     }
     return out;
+  }
+
+  async nativeLanguages(userIds: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const ids of chunks(userIds, ID_CHUNK)) {
+      const { data, error } = await this.db.from('profiles').select('id, native_language').in('id', ids);
+      this.check('nativeLanguages', error);
+      for (const r of (data ?? []) as any[]) {
+        if (typeof r.native_language === 'string') out.set(r.id, r.native_language);
+      }
+    }
+    return out;
+  }
+
+  async dueDeferred(now: Date, limit: number): Promise<DeferredRow[]> {
+    const { data, error } = await this.db
+      .from('notification_log')
+      .select('id, user_id, type, category, dedupe_key, expires_at, payload')
+      .eq('status', 'deferred')
+      .lte('send_after', now.toISOString())
+      .order('send_after', { ascending: true })
+      .limit(limit);
+    this.check('dueDeferred', error);
+    return ((data ?? []) as any[]).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      type: r.type,
+      category: r.category as Category,
+      dedupeKey: r.dedupe_key ?? null,
+      expiresAt: r.expires_at ? new Date(r.expires_at) : null,
+      payload: r.payload,
+    }));
+  }
+
+  async claimDeferred(id: string, now: Date): Promise<boolean> {
+    // sent_at moves to now so releaseStaleSending treats it as a fresh send, and caps count it today.
+    const { data, error } = await this.db
+      .from('notification_log')
+      .update({ status: 'sending', sent_at: now.toISOString() })
+      .eq('id', id)
+      .eq('status', 'deferred')
+      .select('id');
+    this.check('claimDeferred', error);
+    return (data ?? []).length === 1;
+  }
+
+  async recentOffers(userId: string, type: string, limit: number): Promise<OfferRow[]> {
+    const { data, error } = await this.db
+      .from('notification_log')
+      .select('sent_at, clicked_at, dismissed_at')
+      .eq('user_id', userId)
+      .eq('channel', 'in_app')
+      .eq('type', type)
+      .order('sent_at', { ascending: false })
+      .limit(limit);
+    this.check('recentOffers', error);
+    return ((data ?? []) as any[]).map((r) => ({
+      sentAt: new Date(r.sent_at),
+      clickedAt: r.clicked_at ? new Date(r.clicked_at) : null,
+      dismissedAt: r.dismissed_at ? new Date(r.dismissed_at) : null,
+    }));
+  }
+
+  async planTier(userId: string): Promise<string | null> {
+    const { data, error } = await this.db.from('profiles').select('plan_tier').eq('id', userId).maybeSingle();
+    this.check('planTier', error);
+    return (data as any)?.plan_tier ?? null;
   }
 }

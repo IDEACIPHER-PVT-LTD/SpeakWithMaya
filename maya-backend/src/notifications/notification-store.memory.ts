@@ -1,12 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import type { LogEntry } from './notification-policy.js';
-import type { NewLogRow, NotificationStore, Platform, PrefsRow } from './notification-store.js';
+import type {
+  DeferredRow,
+  LogMark,
+  NewLogRow,
+  NotificationStore,
+  OfferRow,
+  Platform,
+  PrefsRow,
+} from './notification-store.js';
 import type { PracticeSession } from './practice.js';
 
 interface MemoryLogRow extends NewLogRow {
   id: string;
   openedAt: Date | null;
   clickedAt: Date | null;
+  dismissedAt: Date | null;
 }
 
 /** In-memory NotificationStore for tests. */
@@ -17,6 +26,8 @@ export class MemoryNotificationStore implements NotificationStore {
   practice = new Map<string, Date>();
   sessions = new Map<string, PracticeSession[]>();
   goals = new Map<string, number>();
+  languages = new Map<string, string>();
+  tiers = new Map<string, string>();
   killSwitch = false;
   private dedupe = new Set<string>();
 
@@ -47,7 +58,7 @@ export class MemoryNotificationStore implements NotificationStore {
   }
   async recentLog(userId: string, since: Date): Promise<LogEntry[]> {
     return this.log
-      .filter((l) => l.userId === userId && l.sentAt >= since)
+      .filter((l) => l.userId === userId && (l.channel ?? 'push') === 'push' && l.sentAt >= since)
       .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())
       .map((l) => ({ type: l.type, category: l.category, status: l.status, sentAt: l.sentAt, openedAt: l.openedAt }));
   }
@@ -58,7 +69,7 @@ export class MemoryNotificationStore implements NotificationStore {
       this.dedupe.add(key);
     }
     const id = randomUUID();
-    this.log.push({ ...row, id, openedAt: null, clickedAt: null });
+    this.log.push({ ...row, id, openedAt: null, clickedAt: null, dismissedAt: null });
     return id;
   }
   async finishLog(logId: string, status: string, deviceCount: number, releaseKey = false): Promise<void> {
@@ -70,11 +81,47 @@ export class MemoryNotificationStore implements NotificationStore {
       row.dedupeKey = null;
     }
   }
-  async markLog(userId: string, logId: string, field: 'opened' | 'clicked', at: Date): Promise<void> {
+  async markLog(userId: string, logId: string, field: LogMark, at: Date): Promise<void> {
     const row = this.log.find((l) => l.id === logId && l.userId === userId);
     if (!row) return;
     if (field === 'opened' && !row.openedAt) row.openedAt = at;
     if (field === 'clicked' && !row.clickedAt) row.clickedAt = at;
+    if (field === 'dismissed' && !row.dismissedAt) row.dismissedAt = at;
+  }
+  async recentOffers(userId: string, type: string, limit: number): Promise<OfferRow[]> {
+    return this.log
+      .filter((l) => l.userId === userId && l.channel === 'in_app' && l.type === type)
+      .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())
+      .slice(0, limit)
+      .map((l) => ({ sentAt: l.sentAt, clickedAt: l.clickedAt, dismissedAt: l.dismissedAt }));
+  }
+  async planTier(userId: string): Promise<string | null> {
+    return this.tiers.get(userId) ?? null;
+  }
+  async nativeLanguages(userIds: string[]): Promise<Map<string, string>> {
+    return new Map(userIds.filter((u) => this.languages.has(u)).map((u) => [u, this.languages.get(u)!]));
+  }
+  async dueDeferred(now: Date, limit: number): Promise<DeferredRow[]> {
+    return this.log
+      .filter((l) => l.status === 'deferred' && l.sendAfter && l.sendAfter <= now)
+      .sort((a, b) => a.sendAfter!.getTime() - b.sendAfter!.getTime())
+      .slice(0, limit)
+      .map((l) => ({
+        id: l.id,
+        userId: l.userId,
+        type: l.type,
+        category: l.category,
+        dedupeKey: l.dedupeKey ?? null,
+        expiresAt: l.expiresAt ?? null,
+        payload: l.payload!,
+      }));
+  }
+  async claimDeferred(id: string, now: Date): Promise<boolean> {
+    const row = this.log.find((l) => l.id === id && l.status === 'deferred');
+    if (!row) return false;
+    row.status = 'sending';
+    row.sentAt = now;
+    return true;
   }
   async lastPracticeAt(userId: string): Promise<Date | null> {
     const times = [this.practice.get(userId), ...(this.sessions.get(userId) ?? []).map((s) => s.startTime)].filter(

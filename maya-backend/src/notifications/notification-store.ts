@@ -1,5 +1,6 @@
 import type { Category, LogEntry } from './notification-policy.js';
 import type { PracticeSession } from './practice.js';
+import type { PushMessage } from './senders/push-sender.js';
 
 export type Platform = 'web' | 'android' | 'ios';
 
@@ -22,7 +23,37 @@ export interface NewLogRow {
   sentAt: Date;
   /** Unique per (user, type) when set: a second row with the same key is refused. */
   dedupeKey?: string | null;
+  /** Default 'push'. In-app rows never count toward push caps. */
+  channel?: 'push' | 'in_app';
+  /** Held rows (status 'deferred'): when to send, when to give up, and what to send. */
+  sendAfter?: Date | null;
+  expiresAt?: Date | null;
+  payload?: DeferredPayload | null;
 }
+
+/** What a held notification needs to be sent later exactly as it was built. */
+export interface DeferredPayload {
+  cooldownHours: number;
+  message: PushMessage;
+}
+
+export interface DeferredRow {
+  id: string;
+  userId: string;
+  type: string;
+  category: Category;
+  dedupeKey: string | null;
+  expiresAt: Date | null;
+  payload: DeferredPayload;
+}
+
+export interface OfferRow {
+  sentAt: Date;
+  clickedAt: Date | null;
+  dismissedAt: Date | null;
+}
+
+export type LogMark = 'opened' | 'clicked' | 'dismissed';
 
 /** Storage used by NotificationsService (Supabase in production, memory in tests). */
 export interface NotificationStore {
@@ -35,7 +66,7 @@ export interface NotificationStore {
   savePrefs(userId: string, prefs: PrefsRow, now: Date): Promise<void>;
   getKillSwitch(): Promise<boolean>;
   setKillSwitch(on: boolean, by: string, now: Date): Promise<void>;
-  /** Log rows since `since`, newest first. */
+  /** Push log rows since `since`, newest first (in-app rows are left out). */
   recentLog(userId: string, since: Date): Promise<LogEntry[]>;
   /** New row id, or null when a row with the same (user, type, dedupeKey) already exists. */
   insertLog(row: NewLogRow): Promise<string | null>;
@@ -44,8 +75,12 @@ export interface NotificationStore {
    * `releaseKey` clears the row's dedupe key so a later run may try again (failed sends).
    */
   finishLog(logId: string, status: string, deviceCount: number, releaseKey?: boolean): Promise<void>;
-  /** Set opened_at / clicked_at on the learner's own row, once. */
-  markLog(userId: string, logId: string, field: 'opened' | 'clicked', at: Date): Promise<void>;
+  /** Set opened_at / clicked_at / dismissed_at on the learner's own row, once. */
+  markLog(userId: string, logId: string, field: LogMark, at: Date): Promise<void>;
+  /** The learner's newest in-app rows of this type. */
+  recentOffers(userId: string, type: string, limit: number): Promise<OfferRow[]>;
+  /** profiles.plan_tier, or null when unknown. */
+  planTier(userId: string): Promise<string | null>;
   lastPracticeAt(userId: string): Promise<Date | null>;
 
   // ── Scheduler ──
@@ -59,6 +94,12 @@ export interface NotificationStore {
   practiceSessions(userIds: string[], since: Date): Promise<Map<string, PracticeSession[]>>;
   /** profiles.daily_goal_minutes; learners without one are missing. */
   dailyGoals(userIds: string[]): Promise<Map<string, number>>;
+  /** profiles.native_language; learners without one are missing. */
+  nativeLanguages(userIds: string[]): Promise<Map<string, string>>;
+  /** Held rows whose send time has come, oldest first. */
+  dueDeferred(now: Date, limit: number): Promise<DeferredRow[]>;
+  /** Moves a held row to 'sending' (sent_at = now) if it is still held; true only for the run that won. */
+  claimDeferred(id: string, now: Date): Promise<boolean>;
 }
 
 export const NOTIFICATION_STORE = Symbol('NOTIFICATION_STORE');

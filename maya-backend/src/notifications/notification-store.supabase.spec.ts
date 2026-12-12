@@ -155,3 +155,116 @@ describe('SupabaseNotificationStore.upsertDevice', () => {
     expect(calls.find(([op]) => op === 'upsert')?.[1][0]).not.toHaveProperty('app_version');
   });
 });
+
+describe('SupabaseNotificationStore Phase 2 alignment', () => {
+  const now = new Date('2026-12-14T02:35:00Z');
+
+  it('recentLog counts push rows only (in-app offers never count toward push caps)', async () => {
+    const { db, calls } = fakeDb({ data: [], error: null });
+    await new SupabaseNotificationStore(db).recentLog('u1', new Date('2026-12-01T00:00:00Z'));
+    expect(calls).toContainEqual(['eq', ['channel', 'push']]);
+  });
+
+  it('insertLog writes channel, send_after, expires_at and payload when given', async () => {
+    const { db, calls } = fakeDb({ data: { id: 'log-1' }, error: null });
+    const payload = { cooldownHours: 20, message: { title: 't', body: 'b', link: '/dashboard' } };
+    await new SupabaseNotificationStore(db).insertLog({
+      userId: 'u1',
+      type: 'weekly_summary',
+      category: 'progress',
+      status: 'deferred',
+      deviceCount: 0,
+      holdout: false,
+      sentAt: now,
+      sendAfter: new Date('2026-12-14T02:30:00Z'),
+      expiresAt: new Date('2026-12-21T02:30:00Z'),
+      payload,
+    });
+    expect(calls.find(([op]) => op === 'insert')?.[1][0]).toMatchObject({
+      channel: 'push',
+      status: 'deferred',
+      send_after: '2026-12-14T02:30:00.000Z',
+      expires_at: '2026-12-21T02:30:00.000Z',
+      payload,
+    });
+  });
+
+  it('insertLog leaves the new columns out when not given (works before migration 038)', async () => {
+    const { db, calls } = fakeDb({ data: { id: 'log-1' }, error: null });
+    await new SupabaseNotificationStore(db).insertLog({
+      userId: 'u1', type: 'admin_test', category: 'transactional', status: 'sending', deviceCount: 0, holdout: false, sentAt: now,
+    });
+    const row = calls.find(([op]) => op === 'insert')?.[1][0];
+    expect(row).not.toHaveProperty('send_after');
+    expect(row).not.toHaveProperty('expires_at');
+    expect(row).not.toHaveProperty('payload');
+  });
+
+  it('insertLog writes the in_app channel', async () => {
+    const { db, calls } = fakeDb({ data: { id: 'log-1' }, error: null });
+    await new SupabaseNotificationStore(db).insertLog({
+      userId: 'u1', type: 'premium_offer', category: 'offers', channel: 'in_app', status: 'shown', deviceCount: 0, holdout: false, sentAt: now,
+    });
+    expect(calls.find(([op]) => op === 'insert')?.[1][0]).toMatchObject({ channel: 'in_app' });
+  });
+
+  it('claimDeferred only claims a row that is still deferred and stamps the send time', async () => {
+    const won = fakeDb({ data: [{ id: 'd1' }], error: null });
+    expect(await new SupabaseNotificationStore(won.db).claimDeferred('d1', now)).toBe(true);
+    expect(won.calls).toContainEqual(['update', [{ status: 'sending', sent_at: now.toISOString() }]]);
+    expect(won.calls).toContainEqual(['eq', ['status', 'deferred']]);
+    const lost = fakeDb({ data: [], error: null });
+    expect(await new SupabaseNotificationStore(lost.db).claimDeferred('d1', now)).toBe(false); // Review Focus 3
+  });
+
+  it('dueDeferred reads deferred rows due now, oldest first', async () => {
+    const { db, calls } = fakeDb({
+      data: [
+        {
+          id: 'd1', user_id: 'u1', type: 'weekly_summary', category: 'progress', dedupe_key: 'weekly_summary:2026-12-13',
+          expires_at: '2026-12-20T12:30:00Z', payload: { cooldownHours: 144, message: { title: 't', body: 'b', link: '/history' } },
+        },
+      ],
+      error: null,
+    });
+    const rows = await new SupabaseNotificationStore(db).dueDeferred(now, 200);
+    expect(calls).toContainEqual(['eq', ['status', 'deferred']]);
+    expect(calls).toContainEqual(['lte', ['send_after', now.toISOString()]]);
+    expect(calls).toContainEqual(['order', ['send_after', { ascending: true }]]);
+    expect(calls).toContainEqual(['limit', [200]]);
+    expect(rows[0]).toEqual({
+      id: 'd1', userId: 'u1', type: 'weekly_summary', category: 'progress', dedupeKey: 'weekly_summary:2026-12-13',
+      expiresAt: new Date('2026-12-20T12:30:00Z'), payload: { cooldownHours: 144, message: { title: 't', body: 'b', link: '/history' } },
+    });
+  });
+
+  it('markLog dismissed sets dismissed_at once', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseNotificationStore(db).markLog('u1', 'log-1', 'dismissed', now);
+    expect(calls).toContainEqual(['update', [{ dismissed_at: now.toISOString() }]]);
+    expect(calls).toContainEqual(['is', ['dismissed_at', null]]);
+  });
+
+  it('recentOffers reads in-app rows of the type, newest first', async () => {
+    const { db, calls } = fakeDb({
+      data: [{ sent_at: '2026-12-13T10:00:00Z', clicked_at: null, dismissed_at: '2026-12-13T10:01:00Z' }],
+      error: null,
+    });
+    const rows = await new SupabaseNotificationStore(db).recentOffers('u1', 'premium_offer', 3);
+    expect(calls).toContainEqual(['eq', ['channel', 'in_app']]);
+    expect(calls).toContainEqual(['eq', ['type', 'premium_offer']]);
+    expect(calls).toContainEqual(['limit', [3]]);
+    expect(rows).toEqual([{ sentAt: new Date('2026-12-13T10:00:00Z'), clickedAt: null, dismissedAt: new Date('2026-12-13T10:01:00Z') }]);
+  });
+
+  it('nativeLanguages and planTier read profiles', async () => {
+    const langs = fakeDb({ data: [{ id: 'u1', native_language: 'english' }, { id: 'u2', native_language: null }], error: null });
+    const m = await new SupabaseNotificationStore(langs.db).nativeLanguages(['u1', 'u2']);
+    expect(m.get('u1')).toBe('english');
+    expect(m.has('u2')).toBe(false);
+    const tier = fakeDb({ data: { plan_tier: 'premium' }, error: null });
+    expect(await new SupabaseNotificationStore(tier.db).planTier('u1')).toBe('premium');
+    const none = fakeDb({ data: null, error: null });
+    expect(await new SupabaseNotificationStore(none.db).planTier('u1')).toBeNull();
+  });
+});
