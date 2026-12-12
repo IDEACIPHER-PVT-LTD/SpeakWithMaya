@@ -197,6 +197,8 @@ export function getSriLankaMonthYear(dateInput: Date | string | number = new Dat
 
 /** Topic stored on intro sessions; the server's record of "this was an intro call". */
 export const INTRO_SESSION_TOPIC = 'Introductory Practice';
+/** Per-model cap for short Gemini calls a learner waits on mid-call (hints, translation). */
+export const QUICK_FLASH_CALL_TIMEOUT_MS = 12_000;
 /** Intro calls one account may start before onboarding completes (allows retrying a dropped one). */
 export const MAX_INTRO_CALLS = 3;
 /** Longest intro call the server accepts (seconds); the app asks for 180. */
@@ -219,17 +221,29 @@ export class SessionsService {
   /** Temporary per-model circuit breaker (ms epoch) when a Flash model hits 429/503/504, avoiding 30s×N cascades. */
   private readonly flashModelCooldownUntil = new Map<string, number>();
 
-  /** Calls Gemini REST generateContent with per-model 12s timeout and 2-minute failure cooldown circuit breaker. */
+  /**
+   * Calls Gemini generateContent across the Flash candidate models, with a 2-minute cooldown
+   * circuit breaker per failing model.
+   *
+   * `timeoutMs` caps each model attempt. Without it the shared client's 30 s timeout applies,
+   * which session analysis needs (healthy calls take up to ~10 s). Quick calls a learner waits
+   * on mid-call (hints, translation) pass QUICK_FLASH_CALL_TIMEOUT_MS so a hung model is
+   * dropped after 12 s instead of 30 s.
+   */
   private async generateWithFlashFallback(
     apiKey: string,
     operationLabel: string,
     contents: any,
     config?: any,
+    options?: { timeoutMs?: number },
   ): Promise<any> {
     const ai = this.genAiClient || new GoogleGenAI({ apiKey, apiVersion: GENAI_API_VERSION, httpOptions: { timeout: 12000 } });
     const now = Date.now();
     const ready = this.flashCandidateModels.filter((m) => (this.flashModelCooldownUntil.get(m) || 0) <= now);
     const orderedModels = ready.length > 0 ? ready : this.flashCandidateModels;
+    const callConfig = options?.timeoutMs
+      ? { ...(config || {}), httpOptions: { ...(config?.httpOptions || {}), timeout: options.timeoutMs } }
+      : config;
     let lastError: any = null;
 
     for (const model of orderedModels) {
@@ -237,7 +251,7 @@ export class SessionsService {
         const res = await ai.models.generateContent({
           model,
           contents,
-          ...(config ? { config } : {}),
+          ...(callConfig ? { config: callConfig } : {}),
         });
         if (res) {
           this.flashModelCooldownUntil.delete(model);
@@ -4811,6 +4825,8 @@ STRICT SCRIPT RULES:
           apiKey,
           'Gemini translation fallback',
           [{ role: 'user', parts: [{ text: prompt }] }],
+          undefined,
+          { timeoutMs: QUICK_FLASH_CALL_TIMEOUT_MS },
         ).catch((err: any) => {
           this.logger.warn(`Gemini translation fallback failed: ${err?.message}`);
           return null;
@@ -5017,6 +5033,7 @@ CRITICAL SCRIPT & LANGUAGE RULES for hintSinhala:
               },
               temperature: 0.3,
             },
+            { timeoutMs: QUICK_FLASH_CALL_TIMEOUT_MS },
           );
 
         let res: any = null;

@@ -436,6 +436,52 @@ class AuthService {
       return false;
     }
   }
+
+  /** The learner's own complaints with any admin reply, newest first. [] on error or signed out. */
+  async getMyComplaints(): Promise<MyComplaint[]> {
+    const token = OnboardingStore.getState().accessToken;
+    if (!token) return [];
+    try {
+      const res = await fetch(`${this.baseUrl}/v1/users/complaints`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return [];
+      const body = await res.json();
+      return Array.isArray(body?.complaints) ? body.complaints : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** The learner closed the reply popup, so it is not shown again. */
+  async markComplaintReplySeen(complaintId: string): Promise<boolean> {
+    const token = OnboardingStore.getState().accessToken;
+    if (!token) return false;
+    try {
+      const res = await fetch(`${this.baseUrl}/v1/users/complaints/${encodeURIComponent(complaintId)}/reply-seen`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export interface MyComplaint {
+  id: string;
+  message: string;
+  status: 'open' | 'resolved';
+  adminReply: string | null;
+  resolvedAt: string | null;
+  replySeenAt: string | null;
+  createdAt: string;
+}
+
+/** The newest resolved complaint with a reply the learner hasn't seen yet (for the reply popup). */
+export function pickUnseenComplaintReply(list: MyComplaint[]): MyComplaint | null {
+  return list.find((c) => c.status === 'resolved' && !!c.adminReply && !c.replySeenAt) ?? null;
 }
 
 export const authService = new AuthService();

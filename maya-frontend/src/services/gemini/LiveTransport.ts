@@ -64,6 +64,8 @@ export interface LiveTransportCallbacks {
   onInputTranscript?: (text: string) => void;
   onTurnComplete?: (data?: { userText?: string; modelText?: string }) => void;
   onSilentTurn?: () => void;
+  /** Server held the end of the learner's turn and they kept talking: the same turn continues. */
+  onTurnResumed?: () => void;
   onTurnTimeout?: () => void;
   onInterrupted?: () => void;
   onGrammarCorrection?: (correction: GrammarCorrectionPayload) => void;
