@@ -70,8 +70,9 @@ never against production.
    the Premium popup opens on the complete screen.
 
 ## Deploy order
-1. Run `035_enable_rls_remaining.sql` and `036_notification_dedupe.sql` in the Supabase SQL editor
-   (both safe to re-run).
+1. Run `035_enable_rls_remaining.sql`, `036_notification_dedupe.sql`,
+   `037_notification_device_app_version.sql` and `038_notification_defer_and_offer.sql` in the
+   Supabase SQL editor, in that order (all safe to re-run).
 2. Deploy the backend with `NOTIFICATIONS_SENDER=fcm` and the `FIREBASE_*` values. Set
    `NOTIFICATIONS_SCHEDULER=on` on **one** server only (the dedupe key makes a second one harmless,
    but one is enough). Keep it off on local backends.
