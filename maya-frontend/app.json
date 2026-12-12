@@ -13,9 +13,15 @@
       "bundleIdentifier": "com.speakwithmaya.app",
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Allow Maya AI to access your microphone for English speaking coaching."
+        "NSMicrophoneUsageDescription": "Allow Maya AI to access your microphone for English speaking coaching.",
+        "UIBackgroundModes": [
+          "remote-notification"
+        ]
       },
-      "googleServicesFile": "./GoogleService-Info.plist"
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "entitlements": {
+        "aps-environment": "development"
+      }
     },
     "android": {
       "package": "com.speakwithmaya.app",
