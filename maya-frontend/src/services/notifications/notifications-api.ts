@@ -66,6 +66,7 @@ export async function updatePreferences(
 export async function reportNotificationEvent(logId: string, event: 'opened' | 'clicked'): Promise<void> {
   try {
     await call('POST', '/v1/notifications/events', { logId, event });
+    if (__DEV__) console.log(`[Push] reported ${event} for ${logId}`);
   } catch (err) {
     if (__DEV__) console.warn('[Push] event report failed', err);
   }

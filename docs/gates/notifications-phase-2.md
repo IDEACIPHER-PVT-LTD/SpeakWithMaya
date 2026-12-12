@@ -78,6 +78,16 @@ never against production.
 3. In production, call `run-scheduler` with `{}` (dry run) first and check the list looks right.
 4. Deploy web (new service worker; it takes over at once).
 
+## Phone test (Pixel 8, Android dev build, local database)
+- Push shows with the app open, in the background, and swiped away.
+- Tap from the background opens the linked page and is recorded as opened.
+- Tap from a swiped-away app opens the app on the dashboard, not the linked page, and is not
+  recorded: Firebase reports no starting notification (`[Push] app started from a notification: no`).
+  Likely the dev build's start-up (dev launcher) drops it. **To check after deploy** with a release
+  APK (`./gradlew assembleRelease`) on production: close the app, tap a push linking to /history,
+  it should open History.
+- Device saved with platform android and app version 1.0.0 (migration 037).
+
 ## Known limits / not in Phase 2
 - English only (Sinhala is Phase 3). No getting-started messages for learners who never practised,
   and no win-back after 4+ days (Phase 3).

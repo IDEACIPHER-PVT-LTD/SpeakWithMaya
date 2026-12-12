@@ -122,7 +122,14 @@ export function addNotificationOpenListener(cb: (link: string, logId?: string) =
   let unsub: (() => void) | null = null;
   try {
     const m = getMessaging();
-    getInitialNotification(m).then(handle).catch(() => {});
+    getInitialNotification(m)
+      .then((message) => {
+        if (__DEV__) console.log('[Push] app started from a notification:', message ? JSON.stringify(message.data) : 'no');
+        handle(message);
+      })
+      .catch((err) => {
+        if (__DEV__) console.warn('[Push] getInitialNotification failed', err);
+      });
     unsub = onNotificationOpenedApp(m, handle);
   } catch (err) {
     if (__DEV__) console.warn('[Push] open listener failed', err);
