@@ -81,6 +81,11 @@ export class MemoryNotificationStore implements NotificationStore {
     );
     return times.length ? new Date(Math.max(...times.map((t) => t.getTime()))) : null;
   }
+  async releaseStaleSending(before: Date): Promise<number> {
+    const stale = this.log.filter((l) => l.status === 'sending' && l.sentAt < before);
+    for (const row of stale) await this.finishLog(row.id, 'failed', 0, true);
+    return stale.length;
+  }
   async listPushUserIds(): Promise<string[]> {
     return [...new Set([...this.devices.values()].map((d) => d.userId))];
   }

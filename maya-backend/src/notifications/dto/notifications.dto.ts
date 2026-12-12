@@ -28,10 +28,11 @@ export class UpdatePreferencesDto {
   @IsOptional() @IsBoolean() progress?: boolean;
   @IsOptional() @IsBoolean() offers?: boolean;
 
+  /** 8–20 only: 21:00–08:00 is quiet hours, when no reminder is sent. */
   @IsOptional()
   @IsInt()
-  @Min(0)
-  @Max(23)
+  @Min(8)
+  @Max(20)
   reminderHour?: number | null;
 
   /** Where the change was made, stored with offers consent (e.g. "settings", "soft_ask"). */

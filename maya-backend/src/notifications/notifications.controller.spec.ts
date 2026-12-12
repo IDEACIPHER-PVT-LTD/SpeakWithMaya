@@ -98,10 +98,13 @@ describe('Notifications DTO validation', () => {
     await expect(validate(RegisterDeviceDto, { token: 'x'.repeat(4097), platform: 'web' })).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('accepts a reminder hour of 0–23 or null, nothing else', async () => {
-    await expect(validate(UpdatePreferencesDto, { reminderHour: 19 })).resolves.toBeTruthy();
-    await expect(validate(UpdatePreferencesDto, { reminderHour: null })).resolves.toBeTruthy();
-    await expect(validate(UpdatePreferencesDto, { reminderHour: 24 })).rejects.toBeInstanceOf(BadRequestException);
+  it('accepts a reminder hour of 8–20 (outside quiet hours) or null, nothing else', async () => {
+    for (const ok of [8, 19, 20, null]) {
+      await expect(validate(UpdatePreferencesDto, { reminderHour: ok })).resolves.toBeTruthy();
+    }
+    for (const bad of [7, 21, 0, 23, 24]) {
+      await expect(validate(UpdatePreferencesDto, { reminderHour: bad })).rejects.toBeInstanceOf(BadRequestException);
+    }
   });
 
   it('accepts only opened or clicked events with a uuid', async () => {

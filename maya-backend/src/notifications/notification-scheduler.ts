@@ -20,6 +20,15 @@ export interface RunReport {
 /** Reminder hour (Colombo) for learners who never picked one; the app shows 6 PM too. */
 export const DEFAULT_REMINDER_HOUR = 18;
 export const WEEKLY_SUMMARY_HOUR = 18;
+/** Reminder hours allowed outside quiet hours (21:00–08:00); anything else uses the default. */
+const FIRST_REMINDER_HOUR = 8;
+const LAST_REMINDER_HOUR = 20;
+/** A 'sending' row older than this was left by a crash: it is marked failed and retried. */
+const STALE_SENDING_MS = 10 * 60_000;
+
+function reminderHourOf(saved: number | null | undefined): number {
+  return saved != null && saved >= FIRST_REMINDER_HOUR && saved <= LAST_REMINDER_HOUR ? saved : DEFAULT_REMINDER_HOUR;
+}
 const BATCH = 200;
 const HISTORY_DAYS = 14;
 
@@ -78,6 +87,14 @@ export class NotificationScheduler {
     const today = colomboDate(now);
     const { hour, sunday } = colomboClock(now);
     const weeklyHour = sunday && hour === WEEKLY_SUMMARY_HOUR;
+    if (!opts.dryRun) {
+      try {
+        const freed = await this.store.releaseStaleSending(new Date(now.getTime() - STALE_SENDING_MS));
+        if (freed) this.logger.warn(`Scheduler: ${freed} send(s) left as 'sending' marked failed; will retry`);
+      } catch (e) {
+        this.logger.warn(`Scheduler: could not release stale sends: ${(e as Error).message}`);
+      }
+    }
     const userIds = await this.store.listPushUserIds();
 
     for (let i = 0; i < userIds.length; i += BATCH) {
@@ -87,7 +104,7 @@ export class NotificationScheduler {
       const weeklyDue = new Set<string>();
       for (const u of batch) {
         const p = prefs.get(u);
-        if ((p?.reminders ?? true) && hour === (p?.reminderHour ?? DEFAULT_REMINDER_HOUR)) nudgeDue.add(u);
+        if ((p?.reminders ?? true) && hour === reminderHourOf(p?.reminderHour)) nudgeDue.add(u);
         if (weeklyHour && (p?.progress ?? true)) weeklyDue.add(u);
       }
       const due = batch.filter((u) => nudgeDue.has(u) || weeklyDue.has(u));

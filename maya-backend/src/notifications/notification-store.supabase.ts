@@ -176,6 +176,17 @@ export class SupabaseNotificationStore implements NotificationStore {
     return data?.start_time ? new Date(data.start_time) : null;
   }
 
+  async releaseStaleSending(before: Date): Promise<number> {
+    const { data, error } = await this.db
+      .from('notification_log')
+      .update({ status: 'failed', dedupe_key: null })
+      .eq('status', 'sending')
+      .lt('sent_at', before.toISOString())
+      .select('id');
+    this.check('releaseStaleSending', error);
+    return (data ?? []).length;
+  }
+
   async listPushUserIds(): Promise<string[]> {
     const ids = new Set<string>();
     for (let from = 0; ; from += PAGE) {

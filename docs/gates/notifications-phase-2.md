@@ -3,7 +3,7 @@
 Plan: `docs/plans/2026-12-12-notifications-phase-2.md` (from `docs/plans/notifications-retention-plan.md`
 §5 B1, B2, C1, D1, E1).
 Branch: `feat/notifications-foundations`. Date: 2026-12-12.
-**Status: WAITING FOR APPROVAL.** Tested on the local Supabase stack (`maya-backend/supabase/README.md`),
+**Status: APPROVED by the product owner on 2026-12-12.** Tested on the local Supabase stack (`maya-backend/supabase/README.md`),
 never against production.
 
 ## Done
@@ -36,10 +36,10 @@ never against production.
   (also on localhost), or opens a new tab if none is open.
 
 ## Verification
-- Backend `npx vitest run --maxWorkers=2`: 423 passed, 4 skipped (52 new notification tests).
+- Backend `npx vitest run --maxWorkers=2`: 428 passed, 4 skipped (57 new notification tests).
 - Backend `tsc --noEmit`: none in notifications; the 15 errors are in older `live/` and `sessions/`
   spec files this phase did not touch.
-- Frontend `tsc --noEmit` clean; `vitest run` 15 passed; lint error counts of the edited screens
+- Frontend `tsc --noEmit` clean; `vitest run` 18 passed; lint error counts of the edited screens
   unchanged; `expo export -p web` OK and the new service worker is in the build.
 - End to end on the local Supabase (fake push sender): dry run planned a "streak" nudge; the real run
   logged `skipped:quiet_hours` (it was 21:xx); a second run returned `duplicate`, refused by the real
@@ -51,6 +51,9 @@ never against production.
   backslash (`/\\host`, read by browsers as another site) are refused in the API, the app and the
   service worker, which also checks the origin again; session paging has a stable order; sends
   without a key work even before migration 036.
+- Follow-ups also fixed: reminder hour limited to 8–20 in the API (a saved hour in quiet hours
+  falls back to 6 PM); each real scheduler run marks 'sending' rows older than 10 minutes (left by a
+  crash) as failed and retries them; the queued Premium offer expires after 10 minutes.
 
 ## Manual test script (on the local database)
 1. `cd maya-backend && scripts/local-db.sh start`, then `npm run start:localdb`.
@@ -83,8 +86,6 @@ never against production.
 - On Sunday at 6 PM a learner can get the daily nudge and the weekly summary together (different
   categories, each within its own daily cap).
 - Phones still need a new development build to test pushes.
-- Deferred from review (minor): a reminder hour saved inside quiet hours (only possible through the
-  API; the app offers 8, 12, 6 PM, 8 PM) never sends; a crash between logging and sending leaves a
-  `sending` row; runs are sequential (fine at today's size); a queued Premium offer can show on a
-  later complete screen if the learner leaves the first one within 1.5 s; a background-push click
-  only navigates when the app is signed in (push bridge mounted).
+- Left on purpose: the scheduler handles learners one at a time (fine at today's numbers; add
+  limited parallel sending when a single hour has thousands due). A background-push click only
+  moves to the link when the app is signed in; signed out, the tab comes forward on sign-in.

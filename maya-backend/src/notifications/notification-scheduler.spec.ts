@@ -180,3 +180,48 @@ describe('NotificationScheduler safety', () => {
     expect(called).toBe(1);
   });
 });
+
+describe('NotificationScheduler review follow-ups', () => {
+  it('a reminder hour saved inside quiet hours falls back to 18:00', async () => {
+    const { learner, run } = setup();
+    await learner(A, ['2026-12-11'], 22);
+    expect((await run(SAT_1800)).sent).toBe(1);
+  });
+
+  it('frees a send left as "sending" by a crash, so this run retries it', async () => {
+    const { store, sender, learner, run } = setup();
+    await learner(A, ['2026-12-11']);
+    // A crash at 18:00 left the claimed row behind without sending.
+    await store.insertLog({
+      userId: A, type: 'daily_reminder', category: 'reminders', status: 'sending', deviceCount: 0, holdout: false,
+      sentAt: SAT_1800, dedupeKey: 'daily_reminder:2026-12-12',
+    });
+    const r = await run(SAT_1815);
+    expect(r.sent).toBe(1);
+    expect(sender.calls).toHaveLength(1);
+    expect(store.log[0].status).toBe('failed');
+  });
+
+  it('leaves a recent "sending" row alone (another server may be sending it now)', async () => {
+    const { store, sender, learner, run } = setup();
+    await learner(A, ['2026-12-11']);
+    await store.insertLog({
+      userId: A, type: 'daily_reminder', category: 'reminders', status: 'sending', deviceCount: 0, holdout: false,
+      sentAt: new Date(SAT_1815.getTime() - 60_000), dedupeKey: 'daily_reminder:2026-12-12',
+    });
+    const r = await run(SAT_1815);
+    expect(r.duplicate).toBe(1);
+    expect(sender.calls).toHaveLength(0);
+  });
+
+  it('a dry run does not touch stale rows', async () => {
+    const { store, learner, run } = setup();
+    await learner(A, ['2026-12-11']);
+    await store.insertLog({
+      userId: A, type: 'daily_reminder', category: 'reminders', status: 'sending', deviceCount: 0, holdout: false,
+      sentAt: SAT_1800, dedupeKey: 'daily_reminder:2026-12-12',
+    });
+    await run(SAT_1815, { dryRun: true });
+    expect(store.log[0].status).toBe('sending');
+  });
+});

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { billingApi, type MyPlan, type PlanAnnouncementKind } from '@/services/payment/billing-api';
 import type { MyComplaint } from '@/services/auth/auth-service';
+import { createQueuedOffer } from './queued-offer';
 
 /**
  * Which plan popup is open, plus the learner's plan summary from GET /v1/billing/me.
@@ -41,8 +42,11 @@ function set(patch: Partial<PremiumState>) {
 
 let inFlight: Promise<MyPlan | null> | null = null;
 
-/** Premium popup to show on the call-complete screen (set when a call ends because minutes ran out). */
-let queuedAfterCall: Extract<PlanSheet, { kind: 'premium' }>['reason'] | null = null;
+/**
+ * Premium popup to show on the call-complete screen (set when a call ends because minutes ran
+ * out). Forgotten after 10 minutes, so it can't pop up on a later call's screen.
+ */
+const queuedAfterCall = createQueuedOffer<'daily_limit'>(10 * 60_000);
 
 export const PremiumStore = {
   getState: () => state,
@@ -85,18 +89,17 @@ export const PremiumStore = {
 
   /** The call ended for this reason; offer Premium once the complete screen has settled. */
   queueAfterCall(reason: 'daily_limit') {
-    queuedAfterCall = reason;
+    queuedAfterCall.set(reason);
   },
 
   /** Opens the queued Premium popup, once. Does nothing if none is queued or a popup is open. */
   openQueuedAfterCall(source: string) {
-    const reason = queuedAfterCall;
-    queuedAfterCall = null;
+    const reason = queuedAfterCall.take();
     if (reason && !state.sheet) set({ sheet: { kind: 'premium', source, reason } });
   },
 
   clear() {
-    queuedAfterCall = null;
+    queuedAfterCall.clear();
     set({ myPlan: null, sheet: null, preview: false });
   },
 };

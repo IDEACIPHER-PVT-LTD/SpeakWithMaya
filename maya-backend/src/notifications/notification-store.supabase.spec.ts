@@ -130,3 +130,14 @@ describe('SupabaseNotificationStore review fixes', () => {
     expect(calls).toContainEqual(['order', ['id']]);
   });
 });
+
+describe('SupabaseNotificationStore.releaseStaleSending', () => {
+  it('marks old sending rows failed and frees their key', async () => {
+    const { db, calls } = fakeDb({ data: [{ id: 'a' }, { id: 'b' }], error: null });
+    const before = new Date('2026-12-12T12:35:00Z');
+    expect(await new SupabaseNotificationStore(db).releaseStaleSending(before)).toBe(2);
+    expect(calls).toContainEqual(['update', [{ status: 'failed', dedupe_key: null }]]);
+    expect(calls).toContainEqual(['eq', ['status', 'sending']]);
+    expect(calls).toContainEqual(['lt', ['sent_at', before.toISOString()]]);
+  });
+});

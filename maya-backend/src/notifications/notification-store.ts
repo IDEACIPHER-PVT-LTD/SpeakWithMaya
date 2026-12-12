@@ -48,7 +48,9 @@ export interface NotificationStore {
   markLog(userId: string, logId: string, field: 'opened' | 'clicked', at: Date): Promise<void>;
   lastPracticeAt(userId: string): Promise<Date | null>;
 
-  // ── Scheduler reads ──
+  // ── Scheduler ──
+  /** Marks 'sending' rows logged before `before` as failed and frees their dedupe key; returns how many. */
+  releaseStaleSending(before: Date): Promise<number>;
   /** Every learner with at least one push device, once each. */
   listPushUserIds(): Promise<string[]>;
   /** Saved preferences; learners with none saved are missing (caller applies defaults). */
