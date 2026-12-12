@@ -62,7 +62,21 @@
       ],
       "@react-native-firebase/analytics",
       "@react-native-firebase/crashlytics",
-      "@react-native-firebase/messaging"
+      [
+        "@react-native-firebase/messaging",
+        {
+          "android": {
+            "notificationIcon": "@drawable/notification_icon",
+            "notificationColor": "#235EEA"
+          }
+        }
+      ],
+      [
+        "./plugins/with-notification-icon.js",
+        {
+          "color": "#235EEA"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
