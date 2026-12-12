@@ -112,7 +112,15 @@ email of any kind; new notification types; Tamil.
   (fail quiet, never nag).
 - No other screen changes.
 
-### Wording (English as today; Sinhala in the user's chosen style: casual, playful, one emoji)
+### Maya's voice (applies to every notification, in every language, now and in Phase 3)
+
+Maya is a friendly English-speaking companion, not a reminder system. Every message sounds like a friend
+inviting you to chat: warm, casual, encouraging, never nagging or guilt-tripping, never system-like
+("Reminder:", "You have not…", "Complete your goal"). Short, spoken phrasing; a question or a "let's";
+one light emoji. Sinhala is spoken Sinhala with everyday English words kept. English mirrors the Sinhala
+in meaning and warmth rather than translating it word for word.
+
+### Wording
 
 Style set by the user's own example (the daily reminder): spoken Sinhala, English words kept, a light
 emoji. A native speaker checks all five before release.
@@ -125,7 +133,18 @@ emoji. A native speaker checks all five before release.
 | Weekly summary | මේ සතියේ ඔයා නියමයි! 🎉 | දවස් {days}ක්, විනාඩි {minutes}ක්! ඔයා මේ සතියේ හොඳට practice කළා. ලබන සතියෙත් මේ ගමන යමු! 💪 |
 | Weekly summary, no practice | මේ සතියේ අපි ආයෙත් පටන් ගමුද? ✨ | මේ සතියේ තාම chat එකක් දැම්මේ නැහැ නේද? කමක් නෑ! අද මායා එක්ක පොඩි කතාවකින් පටන් ගමු. ❤️ |
 
-These are the user's final texts (2026-12-13); use them exactly, filling only the placeholders.
+These are the user's final Sinhala texts (2026-12-13); use them exactly, filling only the placeholders.
+
+| Type | English title | English body |
+|---|---|---|
+| Daily reminder | Haven't chatted with Maya yet today? 👀 | How about a quick chat? Let's speak a little English together! 😊 |
+| Streak at risk | Your {streak}-day streak! 🔥 | {streak} days of practice in a row! Want to keep it going with a quick chat with Maya today? |
+| 3-day win-back | Maya was thinking of you 🥺 | It's been 3 days since we last chatted, hasn't it? Let's pick it up again with just 2 minutes today ❤️ |
+| Weekly summary | You did great this week! 🎉 | {days}, {minutes}! You practised really well this week. Let's keep it going next week! 💪 |
+| Weekly summary, no practice | Shall we start fresh this week? ✨ | No chats with Maya yet this week? That's okay! Let's start with a little chat today ❤️ |
+
+In English, `{days}` and `{minutes}` are filled with the unit and the right plural ("1 day", "4 days",
+"23 minutes").
 
 ## Testing
 
