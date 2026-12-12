@@ -1,0 +1,85 @@
+import { Body, Controller, Delete, Get, Headers, HttpCode, Post, Put, UnauthorizedException, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import type { ValidationPipeOptions } from '@nestjs/common';
+import { AuthService } from '../auth/auth.service.js';
+import { AdminGuard } from '../auth/guards/admin.guard.js';
+import { NotificationsService, type PreferencesPatch } from './notifications.service.js';
+import {
+  AdminTestPushDto,
+  KillSwitchDto,
+  NotificationEventDto,
+  RegisterDeviceDto,
+  UnregisterDeviceDto,
+  UpdatePreferencesDto,
+} from './dto/notifications.dto.js';
+
+export const NOTIFICATIONS_VALIDATION: ValidationPipeOptions = { whitelist: true, forbidNonWhitelisted: true, transform: true };
+
+@Controller('v1')
+@UsePipes(new ValidationPipe(NOTIFICATIONS_VALIDATION))
+export class NotificationsController {
+  constructor(
+    private readonly notifications: NotificationsService,
+    private readonly authService: AuthService,
+  ) {}
+
+  private userFrom(authHeader?: string): string {
+    if (!authHeader) throw new UnauthorizedException('Missing Authorization header');
+    return this.authService.validateAuthToken(authHeader);
+  }
+
+  @Post('notifications/devices')
+  @HttpCode(204)
+  async registerDevice(@Body() dto: RegisterDeviceDto, @Headers('authorization') auth?: string): Promise<void> {
+    await this.notifications.registerDevice(this.userFrom(auth), dto.platform, dto.token);
+  }
+
+  @Delete('notifications/devices')
+  @HttpCode(204)
+  async unregisterDevice(@Body() dto: UnregisterDeviceDto, @Headers('authorization') auth?: string): Promise<void> {
+    await this.notifications.unregisterDevice(this.userFrom(auth), dto.token);
+  }
+
+  @Get('notifications/preferences')
+  async getPreferences(@Headers('authorization') auth?: string) {
+    return this.notifications.getPreferences(this.userFrom(auth));
+  }
+
+  @Put('notifications/preferences')
+  async updatePreferences(@Body() dto: UpdatePreferencesDto, @Headers('authorization') auth?: string) {
+    const userId = this.userFrom(auth);
+    const patch: PreferencesPatch = {};
+    if (dto.reminders !== undefined) patch.reminders = dto.reminders;
+    if (dto.progress !== undefined) patch.progress = dto.progress;
+    if (dto.offers !== undefined) patch.offers = dto.offers;
+    if (dto.reminderHour !== undefined) patch.reminderHour = dto.reminderHour;
+    return this.notifications.updatePreferences(userId, patch, dto.source ?? 'settings');
+  }
+
+  @Post('notifications/events')
+  @HttpCode(204)
+  async event(@Body() dto: NotificationEventDto, @Headers('authorization') auth?: string): Promise<void> {
+    await this.notifications.markEvent(this.userFrom(auth), dto.logId, dto.event);
+  }
+
+  // ── Admin ────────────────────────────────────────────────────────────────────────────────
+
+  /** Sends a test push to one learner. Transactional, so caps and quiet hours don't block it. */
+  @Post('admin/notifications/test')
+  @UseGuards(AdminGuard)
+  async adminTestPush(@Body() dto: AdminTestPushDto) {
+    return this.notifications.sendToUser(dto.userId, {
+      type: 'admin_test',
+      category: 'transactional',
+      cooldownHours: 0,
+      message: { title: dto.title, body: dto.body, link: dto.link },
+    });
+  }
+
+  /** Pauses (on) or resumes (off) every non-transactional notification. */
+  @Put('admin/notifications/kill-switch')
+  @UseGuards(AdminGuard)
+  async adminKillSwitch(@Body() dto: KillSwitchDto) {
+    await this.notifications.setKillSwitch(dto.on, 'admin');
+    return { killSwitch: dto.on };
+  }
+}

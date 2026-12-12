@@ -1,0 +1,65 @@
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+
+/** App path only: "/x", never "//host" or "https://…", so a push can't send learners off-site. */
+const APP_PATH = /^\/(?!\/)\S*$/;
+
+export class RegisterDeviceDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(4096)
+  token!: string;
+
+  @IsIn(['web', 'android', 'ios'])
+  platform!: 'web' | 'android' | 'ios';
+}
+
+export class UnregisterDeviceDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(4096)
+  token!: string;
+}
+
+export class UpdatePreferencesDto {
+  @IsOptional() @IsBoolean() reminders?: boolean;
+  @IsOptional() @IsBoolean() progress?: boolean;
+  @IsOptional() @IsBoolean() offers?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  reminderHour?: number | null;
+
+  /** Where the change was made, stored with offers consent (e.g. "settings", "soft_ask"). */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z_]{1,40}$/)
+  source?: string;
+}
+
+export class NotificationEventDto {
+  @IsUUID()
+  logId!: string;
+
+  @IsIn(['opened', 'clicked'])
+  event!: 'opened' | 'clicked';
+}
+
+export class AdminTestPushDto {
+  @IsUUID()
+  userId!: string;
+
+  @IsString() @MinLength(1) @MaxLength(80) title!: string;
+  @IsString() @MinLength(1) @MaxLength(200) body!: string;
+
+  @IsString()
+  @MaxLength(200)
+  @Matches(APP_PATH)
+  link!: string;
+}
+
+export class KillSwitchDto {
+  @IsBoolean()
+  on!: boolean;
+}
