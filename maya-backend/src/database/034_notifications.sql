@@ -1,4 +1,4 @@
--- 033: Notifications foundations (push devices, preferences, send log, kill switch).
+-- 034: Notifications foundations (push devices, preferences, send log, kill switch).
 --
 -- * notification_devices: one row per push token (web, android, ios). A token belongs to one
 --   learner at a time: when another learner logs in on the same browser, the backend moves it.

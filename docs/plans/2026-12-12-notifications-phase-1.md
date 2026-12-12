@@ -67,7 +67,7 @@ Check against official docs, record, and **stop and report if anything contradic
 ### Task 2: Database migration
 
 **Files:**
-- Create: `maya-backend/src/database/033_notifications.sql` (safe to re-run; header comment in the same style as 032)
+- Create: `maya-backend/src/database/034_notifications.sql` (safe to re-run; header comment in the same style as 032)
 
 Tables (all with `ON DELETE CASCADE` from `public.profiles(id)`; RLS enabled; no policies, so only the service role can access them):
 - `notification_devices`:
@@ -93,7 +93,7 @@ Tables (all with `ON DELETE CASCADE` from `public.profiles(id)`; RLS enabled; no
 - `notification_settings`: one row, `id text pk = 'global'`, `kill_switch bool default false`, `updated_at`, `updated_by text`. Seed the row with `ON CONFLICT DO NOTHING`.
 
 - [ ] Write the file; the header lists the deploy order: "Run in the Supabase SQL editor before deploying the backend".
-- [ ] Commit: `git commit -m "feat(notifications): add 033 notifications tables"`
+- [ ] Commit: `git commit -m "feat(notifications): add 034 notifications tables"`
 
 ### Task 3: Policy (pure, fully tested)
 
@@ -285,7 +285,7 @@ Rules:
 
 - [ ] **Step 1:** The whole backend suite (`npx vitest run --maxWorkers=2`) and `npx tsc --noEmit` in both apps; record the counts.
 - [ ] **Step 2: Manual script** in the gate report, marked **not run** unless it was actually run:
-    1. run 033 on a **non-production** database
+    1. run 034 on a **non-production** database
     2. start the backend with `NOTIFICATIONS_SENDER=fcm`
     3. in a desktop Chrome dev build, run `__mayaPush.enablePush()` → `'granted'`, and see a row in `notification_devices`
     4. call the admin test endpoint → the notification appears, whether the tab is open, in the background or closed

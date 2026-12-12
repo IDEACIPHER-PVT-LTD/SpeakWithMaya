@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Category, LogEntry } from './notification-policy.js';
 import type { NewLogRow, NotificationStore, Platform, PrefsRow } from './notification-store.js';
 
-/** NotificationStore on the tables from migration 033 (service-role client). */
+/** NotificationStore on the tables from migration 034 (service-role client). */
 export class SupabaseNotificationStore implements NotificationStore {
   private readonly logger = new Logger('SupabaseNotificationStore');
 
