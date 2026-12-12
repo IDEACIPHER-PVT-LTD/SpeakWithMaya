@@ -24,6 +24,7 @@ import { playUnderstoodTapSound, playFinishReviewFanfare, playGoodJobSound } fro
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { authService } from '@/services/auth/auth-service';
 import { ReminderAsk } from '@/services/notifications/reminder-ask';
+import { PremiumStore } from '@/services/store/premium-store';
 import { primeAudioFromGesture } from '@/services/audio/web-audio-session';
 
 const GLOW_PARTICLES = [
@@ -210,6 +211,12 @@ export default function SessionCompleteScreen() {
   useEffect(() => {
     ReminderAsk.noteCallCompleted(typeof params.sessionId === 'string' ? params.sessionId : undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A call that ended because the daily minutes ran out offers Premium once the screen settles.
+  useEffect(() => {
+    const timer = setTimeout(() => PremiumStore.openQueuedAfterCall('call_complete'), 1500);
+    return () => clearTimeout(timer);
   }, []);
 
   const { isPhone } = useBreakpoint();

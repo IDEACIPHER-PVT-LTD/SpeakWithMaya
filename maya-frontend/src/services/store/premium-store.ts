@@ -41,6 +41,9 @@ function set(patch: Partial<PremiumState>) {
 
 let inFlight: Promise<MyPlan | null> | null = null;
 
+/** Premium popup to show on the call-complete screen (set when a call ends because minutes ran out). */
+let queuedAfterCall: Extract<PlanSheet, { kind: 'premium' }>['reason'] | null = null;
+
 export const PremiumStore = {
   getState: () => state,
   subscribe(listener: () => void) {
@@ -80,7 +83,20 @@ export const PremiumStore = {
     set({ sheet: null });
   },
 
+  /** The call ended for this reason; offer Premium once the complete screen has settled. */
+  queueAfterCall(reason: 'daily_limit') {
+    queuedAfterCall = reason;
+  },
+
+  /** Opens the queued Premium popup, once. Does nothing if none is queued or a popup is open. */
+  openQueuedAfterCall(source: string) {
+    const reason = queuedAfterCall;
+    queuedAfterCall = null;
+    if (reason && !state.sheet) set({ sheet: { kind: 'premium', source, reason } });
+  },
+
   clear() {
+    queuedAfterCall = null;
     set({ myPlan: null, sheet: null, preview: false });
   },
 };
