@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "144692874",
+    "project_id": "maya-ai-7d25a",
+    "storage_bucket": "maya-ai-7d25a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:144692874:android:88ba25b3f2b1a6de8aff73",
+        "android_client_info": {
+          "package_name": "com.speakwithmaya.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBTFzw3pRiQ1bEPrsbOddj3Hs3wMWHys3U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

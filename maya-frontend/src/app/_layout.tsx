@@ -41,8 +41,11 @@ import { OnboardingStore } from '@/services/store/onboarding-store';
 import { syncAppConfigAudioSettings } from '@/services/sound/sound-service';
 import { reportSmsLinkClick } from '@/utils/sms-click';
 import { installResilientFetch } from '@/utils/network-fetch';
+import { initFirebase } from '@/services/firebase/firebase';
 
 installResilientFetch();
+// Android/iOS: start Crashlytics early so it catches JavaScript crashes (no-op on web).
+initFirebase();
 if (Platform.OS === 'web' && typeof console !== 'undefined') {
   const originalWarn = console.warn;
   console.warn = (...args: any[]) => {
