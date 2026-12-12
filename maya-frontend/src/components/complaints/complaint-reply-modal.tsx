@@ -30,6 +30,7 @@ export function ComplaintReplyModal({
       onClose={onClose}
       art="fixedIt"
       contentAlign="top"
+      compact
       title="We fixed it"
       subtitle="Thanks for telling us. Here's our reply to your message."
     >

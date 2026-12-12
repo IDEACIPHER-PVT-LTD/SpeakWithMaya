@@ -221,6 +221,7 @@ export function PlanSplitLayout({
   art,
   panelExtra,
   contentAlign = 'center',
+  compact = false,
   children,
 }: {
   visible: boolean;
@@ -231,6 +232,8 @@ export function PlanSplitLayout({
   panelExtra?: React.ReactNode;
   /** Desktop: 'top' starts short content near the top of the white panel instead of centring it. */
   contentAlign?: 'center' | 'top';
+  /** Desktop: smaller window and Maya, height follows the content (for short popups). */
+  compact?: boolean;
   children: React.ReactNode;
 }) {
   const isPhone = usePlanPopupIsPhone();
@@ -253,19 +256,19 @@ export function PlanSplitLayout({
     );
   }
   return (
-    <PlanModalFrame visible={visible} onClose={onClose} maxWidth={860}>
-      <View style={styles.split}>
-        <BluePanel style={styles.left}>
+    <PlanModalFrame visible={visible} onClose={onClose} maxWidth={compact ? 760 : 860}>
+      <View style={[styles.split, compact && styles.splitCompact]}>
+        <BluePanel style={[styles.left, compact && styles.leftCompact]}>
           <View style={styles.leftText}>
             <Text style={styles.title}>{title}</Text>
             <Text style={styles.subtitle}>{subtitle}</Text>
             {panelExtra ? <View style={styles.changes}>{panelExtra}</View> : null}
           </View>
           <View style={styles.leftMaya}>
-            <MayaRise visible={visible} width={300} art={art} />
+            <MayaRise visible={visible} width={compact ? 230 : 300} art={art} />
           </View>
         </BluePanel>
-        <View style={[styles.right, contentAlign === 'top' && styles.rightTop]}>{children}</View>
+        <View style={[styles.right, contentAlign === 'top' && styles.rightTop, compact && styles.rightCompact]}>{children}</View>
       </View>
     </PlanModalFrame>
   );
@@ -446,7 +449,9 @@ const styles = StyleSheet.create({
 
   // Desktop / tablet: two panels
   split: { flexDirection: 'row', minHeight: 540 },
+  splitCompact: { minHeight: 0 },
   left: { width: 340, justifyContent: 'space-between' },
+  leftCompact: { width: 290 },
   leftText: { paddingHorizontal: 30, paddingTop: 34 },
   leftMaya: { alignItems: 'center', marginBottom: -26 },
   title: { ...fontStyle('outfit', 'bold'), fontSize: 30, lineHeight: 35, color: '#FFFFFF', letterSpacing: -0.4 },
@@ -476,6 +481,7 @@ const styles = StyleSheet.create({
   right: { flex: 1, paddingHorizontal: 32, paddingTop: 34, paddingBottom: 22, justifyContent: 'center' },
   /** Clears the close button and lines the first box up with the title on the blue panel. */
   rightTop: { justifyContent: 'flex-start', paddingTop: 76 },
+  rightCompact: { paddingTop: 60, paddingHorizontal: 28 },
 
   // Phone: header + body
   phoneHeader: { minHeight: 168, flexDirection: 'row', alignItems: 'flex-end' },
