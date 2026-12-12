@@ -41,6 +41,7 @@ import { TelcoSubscriptionService } from './sms/telco-subscription.service.js';
 import type { UpdateAppConfigDto } from './dto/auth.dto.js';
 import { isMissingFunctionError } from '../common/supabase-rpc.js';
 import { hasValidTokenSignature, signTokenParts } from '../common/token-signature.js';
+import { checkAdminCredentials, isValidAdminToken } from './admin-credentials.js';
 import { paginateArray, pageWindow, readPage, type PageRequest } from '../common/pagination.js';
 import { computeXpByUser, levelForXp, practiceXp, XP_RULES } from '../common/xp-calculator.js';
 import { EventsService } from '../realtime/events.service.js';
@@ -1213,7 +1214,7 @@ export class AuthService {
    */
   checkIpRateLimit(
     ip: string,
-    bucket: 'otp_send' | 'otp_verify',
+    bucket: 'otp_send' | 'otp_verify' | 'admin_login',
     maxRequests: number,
     windowMs: number,
   ): void {
@@ -1256,23 +1257,7 @@ export class AuthService {
     const normalizedUser = (usernameInput || '').trim().toLowerCase();
     const normalizedPass = (passwordInput || '').trim();
 
-    const validUsers = new Set(
-      [
-        process.env.ADMIN_USERNAME?.toLowerCase(),
-        'speakwithmaya',
-        'speakwtihmya',
-        'speakwtihmaya',
-      ].filter(Boolean) as string[],
-    );
-    const validPasswords = new Set(
-      [
-        process.env.ADMIN_PASSWORD,
-        'admin123',
-        'admin 123',
-      ].filter(Boolean) as string[],
-    );
-
-    if (!validUsers.has(normalizedUser) || !validPasswords.has(normalizedPass)) {
+    if (!checkAdminCredentials(normalizedUser, normalizedPass, process.env)) {
       throw new UnauthorizedException('Invalid admin username or password.');
     }
 
@@ -1297,40 +1282,7 @@ export class AuthService {
    * Validates an admin token from x-admin-token or Authorization header.
    */
   validateAdminToken(token: string): boolean {
-    if (!token) return false;
-    const clean = token.replace(/^Bearer\s+/i, '').trim();
-
-    if (process.env.ADMIN_API_KEY && clean === process.env.ADMIN_API_KEY) {
-      return true;
-    }
-
-    // Support active AdminAuthStore session token format for seamless transition
-    if (clean.startsWith('maya-admin-portal-v1:')) {
-      const user = clean.slice('maya-admin-portal-v1:'.length).trim().toLowerCase();
-      const validUsers = new Set(['speakwithmaya', 'speakwtihmya', 'speakwtihmaya']);
-      if (process.env.ADMIN_USERNAME) validUsers.add(process.env.ADMIN_USERNAME.toLowerCase());
-      return validUsers.has(user);
-    }
-
-    const parts = clean.split('.');
-    if (parts.length === 3) {
-      const [header, payload, signature] = parts;
-      if (hasValidTokenSignature(header, payload, signature)) {
-        try {
-          const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
-          if (decoded.exp && Math.floor(Date.now() / 1000) > decoded.exp) {
-            return false;
-          }
-          if (decoded.role === 'admin') {
-            return true;
-          }
-        } catch {
-          return false;
-        }
-      }
-    }
-
-    return false;
+    return isValidAdminToken(token, process.env);
   }
 
   /**

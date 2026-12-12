@@ -36,15 +36,14 @@ export default function AdminLoginScreen() {
     }
 
     setIsSubmitting(true);
-    setTimeout(() => {
-      const ok = AdminAuthStore.login(username, password);
+    AdminAuthStore.login(username, password).then((ok) => {
       setIsSubmitting(false);
       if (ok) {
         router.replace('/admin/users');
       } else {
         setErrorMsg('Invalid admin username or password.');
       }
-    }, 150);
+    });
   };
 
   return (

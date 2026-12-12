@@ -80,7 +80,9 @@ export class AuthController {
   }
 
   @Post('admin/login')
-  async loginAdmin(@Body() body: { username?: string; password?: string }) {
+  async loginAdmin(@Body() body: { username?: string; password?: string }, @Req() req: any) {
+    const clientIp = req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || 'unknown';
+    this.authService.checkIpRateLimit(clientIp, 'admin_login', 10, 15 * 60 * 1000);
     return this.authService.loginAdmin(body?.username || '', body?.password || '');
   }
 
