@@ -30,7 +30,7 @@ export class FcmPushSender implements PushSender {
     return results;
   }
 
-  /** Web taps open this URL; `push=<logId>` lets the page report the open (the web SDK handles the click). */
+  /** Fallback web click URL (our service worker handles clicks from data.link); `push=<logId>` reports the open. */
   private webLink(msg: PushMessage): string {
     const url = `${this.webOrigin}${msg.link}`;
     const logId = msg.data?.logId;
