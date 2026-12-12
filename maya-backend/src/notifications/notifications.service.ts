@@ -47,6 +47,8 @@ const MAX_TTL_SECONDS = 2_419_200;
 const OFFER_TYPE = 'premium_offer';
 const OFFER_DISMISSALS_TO_PAUSE = 3;
 const OFFER_PAUSE_MS = 14 * 24 * 3_600_000;
+/** Offers read back to find the current run of dismissals (rows are only logged while not paused). */
+const OFFER_HISTORY = 30;
 
 @Injectable()
 export class NotificationsService {
@@ -101,11 +103,26 @@ export class NotificationsService {
     const now = this.clock();
     const tier = await this.store.planTier(userId);
     if (tier !== null && tier !== 'starter') return { show: false };
-    const recent = await this.store.recentOffers(userId, OFFER_TYPE, OFFER_DISMISSALS_TO_PAUSE);
-    const paused =
-      recent.length === OFFER_DISMISSALS_TO_PAUSE &&
-      recent.every((o) => o.dismissedAt && !o.clickedAt) &&
-      now.getTime() - recent[0].dismissedAt!.getTime() < OFFER_PAUSE_MS;
+    // Replay the learner's recent offers oldest first: 3 dismissals in a row start a 14-day pause,
+    // and the count starts again after it (a click, or an offer left without an answer, resets it).
+    const recent = await this.store.recentOffers(userId, OFFER_TYPE, OFFER_HISTORY);
+    let run = 0;
+    let pausedUntil = 0;
+    for (const o of [...recent].reverse()) {
+      if (o.dismissedAt && !o.clickedAt) {
+        run++;
+        if (run === OFFER_DISMISSALS_TO_PAUSE) {
+          pausedUntil = o.dismissedAt.getTime() + OFFER_PAUSE_MS;
+          run = 0;
+        }
+      } else if (o.clickedAt) {
+        run = 0;
+        pausedUntil = 0; // a click ends any pause
+      } else {
+        run = 0;
+      }
+    }
+    const paused = now.getTime() < pausedUntil;
     if (paused) return { show: false };
     const logId = await this.store.insertLog({
       userId,

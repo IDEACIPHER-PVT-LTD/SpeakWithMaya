@@ -369,6 +369,24 @@ describe('NotificationsService.premiumOffer (Phase 2 alignment)', () => {
     expect((await later.svc.premiumOffer(U)).show).toBe(true);
   });
 
+  it('after a pause ends, it takes 3 new dismissals to pause again', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'starter');
+    // Paused by 3 dismissals 20-18 days ago; shown again 2 days ago and dismissed once.
+    offerRows(store, [{ daysAgo: 2, dismissed: true }, { daysAgo: 18, dismissed: true }, { daysAgo: 19, dismissed: true }, { daysAgo: 20, dismissed: true }]);
+    expect((await svc.premiumOffer(U)).show).toBe(true);
+  });
+
+  it('three new dismissals after a pause pause it again', async () => {
+    const { store, svc } = setup();
+    store.tiers.set(U, 'starter');
+    offerRows(store, [
+      { daysAgo: 1, dismissed: true }, { daysAgo: 2, dismissed: true }, { daysAgo: 3, dismissed: true },
+      { daysAgo: 18, dismissed: true }, { daysAgo: 19, dismissed: true }, { daysAgo: 20, dismissed: true },
+    ]);
+    expect(await svc.premiumOffer(U)).toEqual({ show: false });
+  });
+
   it('two dismissals do not pause it', async () => {
     const { store, svc } = setup();
     store.tiers.set(U, 'starter');
