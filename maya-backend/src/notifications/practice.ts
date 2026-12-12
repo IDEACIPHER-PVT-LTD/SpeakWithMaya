@@ -67,3 +67,35 @@ export function chooseDailyNudge(days: Set<string>, today: string): DailyNudge |
   if (since > 3) return null;
   return streakEndingYesterday(days, today) >= 2 ? 'streak_risk' : 'daily_reminder';
 }
+
+const colomboHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Colombo', hour: '2-digit', hourCycle: 'h23' });
+
+/** Reminders go out between these Colombo hours (inclusive); 18:00 when nothing else is known. */
+export const FIRST_REMINDER_HOUR = 8;
+export const LAST_REMINDER_HOUR = 20;
+export const DEFAULT_REMINDER_HOUR = 18;
+
+/** How many recent sessions decide the learner's usual practice hour. */
+const USUAL_HOUR_SESSIONS = 10;
+
+/**
+ * The Colombo hour the learner usually starts practising: the lower median start hour of their
+ * newest 10 sessions of at least a minute. Null when there are none.
+ */
+export function usualPracticeHour(sessions: PracticeSession[]): number | null {
+  const hours = sessions
+    .filter((s) => s.durationSeconds >= MIN_PRACTICE_SECONDS)
+    .sort((a, b) => b.startTime.getTime() - a.startTime.getTime())
+    .slice(0, USUAL_HOUR_SESSIONS)
+    .map((s) => Number(colomboHour.format(s.startTime)))
+    .sort((a, b) => a - b);
+  if (hours.length === 0) return null;
+  return hours[Math.floor((hours.length - 1) / 2)];
+}
+
+/** The hour to remind at: the learner's own pick wins; else their usual hour kept within 8–20; else 18. */
+export function reminderHourOf(picked: number | null | undefined, usual: number | null): number {
+  if (picked != null && picked >= FIRST_REMINDER_HOUR && picked <= LAST_REMINDER_HOUR) return picked;
+  if (usual != null) return Math.min(LAST_REMINDER_HOUR, Math.max(FIRST_REMINDER_HOUR, usual));
+  return DEFAULT_REMINDER_HOUR;
+}

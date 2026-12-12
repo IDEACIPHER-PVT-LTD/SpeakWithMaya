@@ -4,6 +4,8 @@ import {
   colomboDate,
   daysSinceLastPractice,
   practiceDays,
+  reminderHourOf,
+  usualPracticeHour,
   streakEndingYesterday,
   type PracticeSession,
 } from './practice.js';
@@ -61,4 +63,31 @@ describe('chooseDailyNudge', () => {
   it('2-day streak ending yesterday → streak_risk', () => expect(pick('2026-12-10', '2026-12-11')).toBe('streak_risk'));
   it('only yesterday → daily_reminder', () => expect(pick('2026-12-11')).toBe('daily_reminder'));
   it('only 2 days ago → daily_reminder', () => expect(pick('2026-12-10')).toBe('daily_reminder'));
+});
+
+describe('usual practice hour', () => {
+  const at = (iso: string, s = 120) => ({ startTime: new Date(iso), durationSeconds: s });
+  it('usual hour is the lower median of the last 10 sessions (Colombo)', () => {
+    expect(
+      usualPracticeHour([at('2026-12-01T19:10:00+05:30'), at('2026-12-02T20:30:00+05:30'), at('2026-12-03T07:00:00+05:30')]),
+    ).toBe(19);
+    expect(usualPracticeHour([at('2026-12-01T19:10:00+05:30'), at('2026-12-02T20:30:00+05:30')])).toBe(19);
+    expect(usualPracticeHour([])).toBeNull();
+    expect(usualPracticeHour([at('2026-12-01T19:00:00+05:30', 30)])).toBeNull(); // shorter than 60 s
+  });
+  it('only the newest 10 sessions count', () => {
+    const old = Array.from({ length: 10 }, (_, i) => at(`2026-11-0${(i % 9) + 1}T09:00:00+05:30`));
+    const recent = Array.from({ length: 10 }, (_, i) => at(`2026-12-${String(i + 10).padStart(2, '0')}T18:00:00+05:30`));
+    expect(usualPracticeHour([...old, ...recent])).toBe(18);
+    expect(usualPracticeHour([...recent, ...old])).toBe(18);
+  });
+  it('reminderHourOf: picked wins, usual is clamped, default 18', () => {
+    expect(reminderHourOf(12, 19)).toBe(12);
+    expect(reminderHourOf(null, 19)).toBe(19);
+    expect(reminderHourOf(null, 23)).toBe(20); // Review Focus 1
+    expect(reminderHourOf(null, 6)).toBe(8);
+    expect(reminderHourOf(22, null)).toBe(18); // invalid pick ignored
+    expect(reminderHourOf(undefined, null)).toBe(18);
+    expect(reminderHourOf(null, null)).toBe(18);
+  });
 });
