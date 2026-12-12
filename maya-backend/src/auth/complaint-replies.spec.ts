@@ -135,6 +135,10 @@ describe('COMPLAINT_REPLY_SMS', () => {
     expect(smsSegments(text)).toMatchObject({ segments: 1, unicode: false });
   });
 
+  it('links to the web app', () => {
+    expect(renderSmsTemplate(COMPLAINT_REPLY_SMS, { name: 'Nimali' })).toContain('https://app.speakwithmaya.com');
+  });
+
   it('falls back to "there" without a name', () => {
     expect(renderSmsTemplate(COMPLAINT_REPLY_SMS, { name: '' })).toMatch(/^Hi there, Maya here\./);
   });
