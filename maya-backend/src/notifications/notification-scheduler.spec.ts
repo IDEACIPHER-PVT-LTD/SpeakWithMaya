@@ -98,7 +98,7 @@ describe('NotificationScheduler daily nudge', () => {
     const { sender, learner, run } = setup();
     await learner(A, ['2026-12-10', '2026-12-11']);
     await run(SAT_2000);
-    expect(sender.calls[0].msg.title).toBe('ඔයාගේ දවස් 2 streak එක! 🔥');
+    expect(sender.calls[0].msg.title).toBe('ඔයාගේ දවස් 2ක streak එක නැති කරගන්න එපා! 🔥');
   });
 
   it('skips learners who practised today', async () => {
@@ -234,7 +234,7 @@ describe('NotificationScheduler Phase 2 alignment', () => {
     const r = await run(SAT_2000);
     expect(r.sent).toBe(1);
     expect(sender.calls).toHaveLength(1);
-    expect(sender.calls[0].msg.title).toBe('ඔයාගේ දවස් 2 streak එක! 🔥');
+    expect(sender.calls[0].msg.title).toBe('ඔයාගේ දවස් 2ක streak එක නැති කරගන්න එපා! 🔥');
   });
 
   it('learner with no pick gets the reminder at their usual hour', async () => {
@@ -278,7 +278,7 @@ describe('NotificationScheduler Phase 2 alignment', () => {
     await learner(A, ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
     store.languages.set(A, 'english');
     await run(SAT_2000);
-    expect(sender.calls[0].msg.title).toBe('Your 4-day streak! 🔥');
+    expect(sender.calls[0].msg.title).toBe("Don't lose your 4-day streak! 🔥");
     expect(sender.calls[0].msg.body.startsWith('4 days of practice in a row!')).toBe(true);
 
     const week = setup();

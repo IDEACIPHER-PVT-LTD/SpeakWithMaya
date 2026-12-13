@@ -29,13 +29,13 @@ export function nudgeMessage(type: NudgeType, ctx: { streak: number; daysAway: n
       case 'daily_reminder':
         return {
           title: 'අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀',
-          body: 'මායා එක්ක පොඩි chat එකක් දාමුද? විනාඩි කිහිපයක් English කතා කරමු! 😊',
+          body: 'මායා එක්ක පොඩි chat එකක් කරමුද? විනාඩි කිහිපයක් English කතා කරමු! 😊',
           link,
         };
       case 'streak_risk':
         return {
-          title: `ඔයාගේ දවස් ${streak} streak එක! 🔥`,
-          body: `දවස් ${streak}ක් දිගටම practice කළා! අදත් මායා එක්ක පොඩි chat එකක් දාලා streak එක දිගටම තියාගමුද?`,
+          title: `ඔයාගේ දවස් ${streak}ක streak එක නැති කරගන්න එපා! 🔥`,
+          body: `දවස් ${streak}ක් දිගටම practice කළා! අද පොඩි chat එකක් කරලා streak එක දිගටම තියාගමුද?`,
           link,
         };
       case 'winback_3d':
@@ -55,7 +55,7 @@ export function nudgeMessage(type: NudgeType, ctx: { streak: number; daysAway: n
       };
     case 'streak_risk':
       return {
-        title: `Your ${streak}-day streak! 🔥`,
+        title: `Don't lose your ${streak}-day streak! 🔥`,
         body: `${streak} days of practice in a row! Want to keep it going with a quick chat with Maya today?`,
         link,
       };

@@ -17,7 +17,7 @@ describe('nudgeMessage', () => {
   it('Sinhala daily reminder is the user text', () => {
     expect(nudgeMessage('daily_reminder', { streak: 0, daysAway: 1 }, 'si')).toMatchObject({
       title: 'අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀',
-      body: 'මායා එක්ක පොඩි chat එකක් දාමුද? විනාඩි කිහිපයක් English කතා කරමු! 😊',
+      body: 'මායා එක්ක පොඩි chat එකක් කරමුද? විනාඩි කිහිපයක් English කතා කරමු! 😊',
       link: '/dashboard',
     });
   });
@@ -31,11 +31,11 @@ describe('nudgeMessage', () => {
   });
 
   it('streak fills the number in both languages', () => {
-    expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'si').title).toBe('ඔයාගේ දවස් 5 streak එක! 🔥');
+    expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'si').title).toBe('ඔයාගේ දවස් 5ක streak එක නැති කරගන්න එපා! 🔥');
     expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'si').body).toBe(
-      'දවස් 5ක් දිගටම practice කළා! අදත් මායා එක්ක පොඩි chat එකක් දාලා streak එක දිගටම තියාගමුද?',
+      'දවස් 5ක් දිගටම practice කළා! අද පොඩි chat එකක් කරලා streak එක දිගටම තියාගමුද?',
     );
-    expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'en').title).toBe('Your 5-day streak! 🔥');
+    expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'en').title).toBe("Don't lose your 5-day streak! 🔥");
     expect(nudgeMessage('streak_risk', { streak: 5, daysAway: 1 }, 'en').body).toBe(
       '5 days of practice in a row! Want to keep it going with a quick chat with Maya today?',
     );
