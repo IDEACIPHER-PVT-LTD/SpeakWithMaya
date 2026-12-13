@@ -71,4 +71,20 @@ describe('EventsService', () => {
     expect(() => svc.notifyUser(null, 'stats.changed')).not.toThrow();
     expect(() => svc.notifyUser(undefined, 'stats.changed')).not.toThrow();
   });
+
+  it('isOnline is true while the learner has an open socket and false after unregister', () => {
+    const svc = new EventsService();
+    const s = fakeSocket();
+    expect(svc.isOnline('u1')).toBe(false);
+    svc.register(s, { userId: 'u1' });
+    expect(svc.isOnline('u1')).toBe(true);
+    svc.unregister(s, 'u1');
+    expect(svc.isOnline('u1')).toBe(false);
+  });
+
+  it('admin-only sockets do not count', () => {
+    const svc = new EventsService();
+    svc.register(fakeSocket(), { isAdmin: true });
+    expect(svc.isOnline('u1')).toBe(false);
+  });
 });
