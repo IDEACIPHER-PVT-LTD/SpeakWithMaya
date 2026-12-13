@@ -199,3 +199,14 @@ describe('NotificationTriggers admin messages', () => {
     expect(inboxStore.rows.map((r) => [r.type, r.surface, r.cta])).toEqual([['new_conversations', 'foryou', 'Try one now']]);
   });
 });
+
+describe('NotificationTriggers.offerViewed', () => {
+  it('logs one in-app offer view a day (never a push, never in the inbox)', async () => {
+    const { store, triggers, inboxStore } = setup();
+    await triggers.offerViewed(U);
+    await triggers.offerViewed(U);
+    expect(store.log.map((r) => [r.type, r.channel, r.category])).toEqual([['offer_viewed', 'in_app', 'offers']]);
+    expect(inboxStore.rows).toEqual([]);
+    expect((await store.offerViews([U], new Date(0))).get(U)).toEqual(NOW);
+  });
+});

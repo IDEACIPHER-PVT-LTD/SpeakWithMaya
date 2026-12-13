@@ -79,6 +79,15 @@ export async function checkPremiumOffer(): Promise<{ show: boolean; logId?: stri
   }
 }
 
+/** Tells the backend the learner saw the intro offer (for the follow-up 3 days later). Never throws. */
+export async function reportOfferViewed(): Promise<void> {
+  try {
+    await call('POST', '/v1/notifications/offer-viewed');
+  } catch (err) {
+    if (__DEV__) console.warn('[Offer] view report failed', err);
+  }
+}
+
 /** Reports a tap on a push, or a click/dismiss of an in-app message. Never throws: tracking must not break navigation. */
 export async function reportNotificationEvent(logId: string, event: 'opened' | 'clicked' | 'dismissed'): Promise<void> {
   try {

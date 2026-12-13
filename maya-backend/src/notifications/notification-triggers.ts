@@ -4,7 +4,7 @@ import { computeXpByUser, levelForXp } from '../common/xp-calculator.js';
 import { PlanCatalogService } from '../billing/plan-catalog.service.js';
 import type { CatalogueCtx, CatalogueType } from './catalogue.js';
 import { InboxService } from './inbox.service.js';
-import { NOTIFICATION_STORE, type NotificationStore } from './notification-store.js';
+import { NOTIFICATION_STORE, OFFER_VIEWED_TYPE, type NotificationStore } from './notification-store.js';
 import { NOTIFICATIONS_CLOCK, NotificationsService } from './notifications.service.js';
 import { colomboDate, practiceDays, streakEndingYesterday } from './practice.js';
 
@@ -160,6 +160,24 @@ export class NotificationTriggers {
     const users = await this.store.activeUserIds(since);
     for (const u of users) await this.safely(type, async () => void (await this.notifications.notifyCatalogue(u, type, ctx, { key })));
     return users.length;
+  }
+
+  /** The learner opened the intro offer: logged once a day, so the scheduler can follow up 3 days later. */
+  async offerViewed(userId: string): Promise<void> {
+    await this.safely('offerViewed', async () => {
+      const now = this.clock();
+      await this.store.insertLog({
+        userId,
+        type: OFFER_VIEWED_TYPE,
+        category: 'offers',
+        channel: 'in_app',
+        status: 'in_app',
+        deviceCount: 0,
+        holdout: false,
+        sentAt: now,
+        dedupeKey: `offer_viewed:${colomboDate(now)}`,
+      });
+    });
   }
 
   private async safely(what: string, run: () => Promise<void>): Promise<void> {

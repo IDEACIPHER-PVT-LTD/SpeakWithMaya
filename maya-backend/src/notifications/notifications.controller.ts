@@ -81,6 +81,13 @@ export class NotificationsController {
 
   // ── Inbox (in-app messages, last 30 days) ──────────────────────────────────────────────────
 
+  /** The learner saw the intro offer (the Premium popup with the first-time price). */
+  @Post('notifications/offer-viewed')
+  @HttpCode(204)
+  async offerViewed(@Headers('authorization') auth?: string): Promise<void> {
+    await this.triggers.offerViewed(this.userFrom(auth));
+  }
+
   @Get('notifications/inbox')
   async inbox(@Headers('authorization') auth?: string): Promise<InboxView> {
     return this.inboxService.list(this.userFrom(auth));

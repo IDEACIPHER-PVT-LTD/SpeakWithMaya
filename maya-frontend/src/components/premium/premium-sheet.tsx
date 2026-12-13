@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { reportOfferViewed } from '@/services/notifications/notifications-api';
 import {
   View,
   Text,
@@ -363,6 +364,10 @@ export function PremiumSheet({
   const premium = myPlan?.premium ?? DEFAULT_PREMIUM;
   const intro = Boolean(myPlan?.introOfferAvailable) && premium.introMonths > 0;
   const isPremium = Boolean(myPlan?.plan.isPremium);
+  // Seeing the first-time price without buying earns one reminder 3 days later (backend decides).
+  useEffect(() => {
+    if (intro && !isPremium && !preview) void reportOfferViewed();
+  }, [intro, isPremium, preview]);
   const headline = HEADLINES[reason || 'default'] || HEADLINES.default;
   const priceNow = intro ? premium.introPriceLkr : premium.priceLkr;
 

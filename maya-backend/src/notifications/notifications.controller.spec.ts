@@ -264,3 +264,16 @@ describe('NotificationsController admin messages', () => {
     expect(triggers.announce).toHaveBeenCalledWith({ title: 'New conversations', body: 'Two new ones.' });
   });
 });
+
+describe('NotificationsController offer viewed', () => {
+  it('needs a learner token', async () => {
+    const { controller } = setup();
+    await expect(controller.offerViewed(undefined)).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('records the view for the learner in the token', async () => {
+    const { controller, triggers } = setup();
+    await controller.offerViewed('Bearer good');
+    expect(triggers.offerViewed).toHaveBeenCalledWith('user-1');
+  });
+});
