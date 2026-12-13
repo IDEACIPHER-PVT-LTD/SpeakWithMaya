@@ -17,7 +17,7 @@ export interface WeekStats {
   to: string;
 }
 
-export type InAppType = 'daily_reminder' | 'streak_risk' | 'winback_3d' | 'weekly_report' | 'admin_test' | CatalogueType;
+export type InAppType = 'daily_reminder' | 'streak_risk' | 'winback_3d' | 'weekly_report' | 'admin_test' | 'admin_custom' | CatalogueType;
 
 export interface InAppContent {
   surface: Surface;
@@ -34,7 +34,7 @@ const PRIORITY = { urgent: 100, weekly: 30, bell: 0 } as const;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function inAppMessage(type: Exclude<InAppType, CatalogueType>, ctx: { streak: number; daysAway: number; week?: WeekStats }): InAppContent {
+export function inAppMessage(type: Exclude<InAppType, CatalogueType>, ctx: { streak: number; daysAway: number; week?: WeekStats; title?: string; body?: string; link?: string }): InAppContent {
   switch (type) {
     case 'daily_reminder':
     case 'streak_risk':
@@ -69,6 +69,17 @@ export function inAppMessage(type: Exclude<InAppType, CatalogueType>, ctx: { str
         payload: { ...week },
       };
     }
+    case 'admin_custom':
+      // A custom message from Admin › Notifications, shown exactly as typed.
+      return {
+        surface: 'foryou',
+        priority: 10,
+        title: ctx.title ?? '',
+        body: ctx.body ?? '',
+        cta: ctx.link ? 'Open' : null,
+        action: ctx.link ? { kind: 'route', target: ctx.link } : null,
+        payload: null,
+      };
     case 'admin_test':
       return { surface: 'toast', priority: PRIORITY.bell, title: 'Test notification', body: 'මේ test එකක්.', cta: null, action: null, payload: null };
   }

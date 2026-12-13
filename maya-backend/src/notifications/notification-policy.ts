@@ -48,6 +48,8 @@ const QUIET_END_HOUR = 8;
 const BACKOFF_SOFT = 5;
 const BACKOFF_HARD = 10;
 const WEEKLY_SUMMARY_TYPE = 'weekly_summary';
+/** Messages an admin sends on purpose: nobody is held back from them. */
+const NO_HOLDOUT_TYPES = new Set(['admin_custom']);
 
 const hourFormat = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' });
 const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -131,7 +133,7 @@ export function decide(input: PolicyInput): Decision {
   }
 
   // Last, so a holdout row means "would have been sent": the comparison group stays fair.
-  if (inHoldout(input.userId, type)) return skip('holdout', true);
+  if (!NO_HOLDOUT_TYPES.has(type) && inHoldout(input.userId, type)) return skip('holdout', true);
 
   return { send: true, holdout: false };
 }

@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { applyTextOverride, fillTemplate, textCatalogue, textKeyFor, unknownPlaceholders, type TextOverride } from './notification-texts.js';
+
+const NOW = new Date('2026-12-13T10:00:00Z');
+const info = (key: string) => textCatalogue(NOW).find((t) => t.key === key)!;
+
+describe('textCatalogue', () => {
+  it('lists every automatic message except the two the admin types each time', () => {
+    const keys = textCatalogue(NOW).map((t) => t.key);
+    expect(keys).toHaveLength(25);
+    expect(keys).not.toContain('new_conversations');
+    expect(keys).not.toContain('maintenance');
+    expect(keys).toEqual(expect.arrayContaining(['daily_reminder', 'streak_risk', 'winback_3d', 'weekly_summary', 'weekly_summary_empty', 'payment_failed']));
+  });
+
+  it('shows the code text with placeholders where the numbers go', () => {
+    const streak = info('streak_risk');
+    expect(streak.defaults.si.title).toBe('ඔයාගේ දවස් {streak}ක streak එක නැති කරගන්න එපා! 🔥');
+    expect(streak.defaults.en?.title).toBe("Don't lose your {streak}-day streak! 🔥");
+    expect(streak.placeholders).toEqual(['streak']);
+    const level = info('level_complete');
+    expect(level.defaults.si.body).toBe('නියම වැඩක්! දැන් Level {nextLevel} open, {nextLevelTitle} ගැන කතා කරමු.');
+    expect(level.placeholders).toEqual(['level', 'nextLevel', 'nextLevelTitle']);
+    expect(info('weekly_summary').defaults.en?.body).toContain('{days} days, {minutes} minutes!');
+    expect(info('intro_ending').placeholders).toEqual(['date', 'price']);
+  });
+
+  it('gives English only to messages that already have an English push', () => {
+    expect(info('daily_reminder').langs).toEqual(['si', 'en']);
+    expect(info('first_call_done').langs).toEqual(['si']);
+    expect(info('first_call_done').defaults.en).toBeUndefined();
+  });
+
+  it('never lets billing messages be turned off', () => {
+    expect(info('payment_failed').canTurnOff).toBe(false);
+    expect(info('intro_ending').canTurnOff).toBe(false);
+    expect(info('week_away').canTurnOff).toBe(true);
+    expect(info('upgrade_intro').canTurnOff).toBe(true);
+  });
+});
+
+describe('fillTemplate and unknownPlaceholders', () => {
+  it('fills known placeholders and leaves missing ones empty', () => {
+    expect(fillTemplate('දවස් {streak}ක {x} {date}', { streak: 7, date: undefined })).toBe('දවස් 7ක {x} ');
+  });
+
+  it('names placeholders that the message cannot fill', () => {
+    expect(unknownPlaceholders('Hi {streak} {price} {streak}', ['streak'])).toEqual(['price']);
+    expect(unknownPlaceholders('No braces here', [])).toEqual([]);
+  });
+});
+
+describe('textKeyFor', () => {
+  it('maps in-app types to their text key, splitting the weekly report by whether there was practice', () => {
+    expect(textKeyFor('streak_milestone', {})).toBe('streak_milestone');
+    expect(textKeyFor('weekly_report', { week: { days: 2, minutes: 12, xp: 0, practisedDays: [], from: '', to: '' } })).toBe('weekly_summary');
+    expect(textKeyFor('weekly_report', { week: { days: 0, minutes: 0, xp: 0, practisedDays: [], from: '', to: '' } })).toBe('weekly_summary_empty');
+    expect(textKeyFor('maintenance', {})).toBeNull();
+    expect(textKeyFor('admin_test', {})).toBeNull();
+  });
+});
+
+describe('applyTextOverride', () => {
+  const content = { title: 'old', body: 'old body' };
+  const push = { title: 'old', body: 'old body', link: '/dashboard' };
+  const ov = (o: Partial<TextOverride>): TextOverride => ({ key: 'streak_risk', enabled: true, si: null, en: null, updatedAt: null, ...o });
+
+  it('replaces the Sinhala in-app text and the push in the learner language, with numbers filled', () => {
+    const r = applyTextOverride('streak_risk', ov({ si: { title: '{streak} si', body: 'b si' }, en: { title: '{streak} en', body: 'b en' } }), { streak: 4 }, content, push, 'en');
+    expect(r.content).toEqual({ title: '4 si', body: 'b si' });
+    expect(r.push).toEqual({ title: '4 en', body: 'b en', link: '/dashboard' });
+  });
+
+  it('keeps the code English when only Sinhala was edited', () => {
+    const r = applyTextOverride('streak_risk', ov({ si: { title: 'si', body: 'si' } }), { streak: 4 }, content, push, 'en');
+    expect(r.push).toEqual(push);
+  });
+
+  it('leaves the English weekly card alone and only changes the push', () => {
+    const r = applyTextOverride('weekly_summary', ov({ key: 'weekly_summary', si: { title: 'week {days}', body: '{minutes}' } }), { days: 3, minutes: 40 }, content, push, 'si');
+    expect(r.content).toEqual(content);
+    expect(r.push?.title).toBe('week 3');
+  });
+});

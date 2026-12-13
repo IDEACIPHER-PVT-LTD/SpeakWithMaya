@@ -12,6 +12,7 @@ import {
   languageOf,
   nudgeMessage,
   weeklySummaryMessage,
+  type Lang,
 } from './messages.js';
 import { NOTIFICATION_STORE, type NotificationStore } from './notification-store.js';
 import { NotificationsService, type OutgoingNotification } from './notifications.service.js';
@@ -238,7 +239,7 @@ export class NotificationScheduler {
             },
           });
         }
-        for (const o of outgoing) await this.deliver(u, o.type, o.ctx, o.n, report, dryRun);
+        for (const o of outgoing) await this.deliver(u, o.type, o.ctx, o.n, report, dryRun, lang);
         for (const r of rows) await this.deliverCatalogue(u, r, report, dryRun);
         if (this.email && !dryRun) {
           await this.queueEmails(u, {
@@ -317,6 +318,7 @@ export class NotificationScheduler {
     n: OutgoingNotification,
     report: RunReport,
     dryRun: boolean,
+    lang: Lang,
   ): Promise<void> {
     report.due++;
     if (dryRun) {
@@ -324,7 +326,7 @@ export class NotificationScheduler {
       return;
     }
     try {
-      const { push: status } = await this.notifications.notify(userId, { type, ctx, push: n });
+      const { push: status } = await this.notifications.notify(userId, { type, ctx, push: n, lang });
       countStatus(report, status);
     } catch (e) {
       report.failed++;

@@ -5,7 +5,9 @@ import { PUSH_SENDER, type PushMessage, type PushSender } from './senders/push-s
 import { EventsService } from '../realtime/events.service.js';
 import { InboxService } from './inbox.service.js';
 import { inAppMessage, type InAppType, type WeekStats } from './in-app-messages.js';
-import { expiryFor } from './messages.js';
+import { expiryFor, type Lang } from './messages.js';
+import { NotificationTextsService } from './notification-texts.service.js';
+import { applyTextOverride, textKeyFor, textVars } from './notification-texts.js';
 import { catalogueEntry, isCatalogueType, type CatalogueCtx, type CatalogueType } from './catalogue.js';
 import type { Surface } from './inbox-store.js';
 
@@ -28,7 +30,9 @@ export interface OutgoingNotification {
 
 export interface NotifyInput {
   type: InAppType;
-  ctx: { streak?: number; daysAway?: number; week?: WeekStats } & CatalogueCtx;
+  ctx: { streak?: number; daysAway?: number; week?: WeekStats; link?: string } & CatalogueCtx;
+  /** The language the push was written in (reminders and the weekly report); catalogue pushes are Sinhala. */
+  lang?: Lang;
   /** The push sent when the learner is not in the app (null: in-app only). */
   push: OutgoingNotification | null;
   /** Dedupe key for an in-app-only message (with a push, the push's key is used). */
@@ -44,6 +48,7 @@ const IN_APP_CATEGORY: Record<Exclude<InAppType, CatalogueType>, Category> = {
   winback_3d: 'reminders',
   weekly_report: 'progress',
   admin_test: 'transactional',
+  admin_custom: 'progress',
 };
 
 export interface DeferredRunReport {
@@ -86,6 +91,8 @@ export class NotificationsService {
     private readonly inbox: InboxService,
     private readonly events: EventsService,
     @Optional() @Inject(NOTIFICATIONS_CLOCK) private readonly clock: () => Date = () => new Date(),
+    /** Admin-edited texts (Admin › Notifications); without it the code text is always used. */
+    @Optional() private readonly texts?: NotificationTextsService,
   ) {}
 
   async registerDevice(userId: string, platform: Platform, token: string, appVersion?: string): Promise<void> {
@@ -138,6 +145,15 @@ export class NotificationsService {
       : inAppMessage(input.type as Exclude<InAppType, CatalogueType>, { streak: 0, daysAway: 0, ...input.ctx });
     if (input.surface) content.surface = input.surface;
     const category = input.push?.category ?? entry?.category ?? IN_APP_CATEGORY[input.type as Exclude<InAppType, CatalogueType>];
+    const textKey = this.texts ? textKeyFor(input.type, input.ctx) : null;
+    const edited = textKey ? await this.texts!.get(textKey) : null;
+    if (edited && textKey) {
+      if (!edited.enabled && category !== 'transactional') return { inboxId: null, push: 'skipped:turned_off' };
+      const r = applyTextOverride(textKey, edited, textVars(textKey, input.ctx), content, input.push?.message ?? null, input.lang ?? 'si');
+      content.title = r.content.title;
+      content.body = r.content.body;
+      if (input.push && r.push) input = { ...input, push: { ...input.push, message: r.push } };
+    }
     // The kill switch stops every non-transactional message, in-app as well as push.
     const killed = category !== 'transactional' && (await this.store.getKillSwitch());
     let logId: string | null = null;
@@ -242,6 +258,10 @@ export class NotificationsService {
       sentAt: now,
     });
     return logId ? { show: true, logId } : { show: false };
+  }
+
+  async killSwitchOn(): Promise<boolean> {
+    return this.store.getKillSwitch();
   }
 
   async setKillSwitch(on: boolean, by: string): Promise<void> {

@@ -1,0 +1,180 @@
+import { CATALOGUE_TYPES, catalogueEntry, type CatalogueCtx, type CatalogueType } from './catalogue.js';
+import type { Category } from './notification-policy.js';
+import type { WeekStats } from './in-app-messages.js';
+import { nudgeMessage, weeklySummaryMessage, type Lang } from './messages.js';
+import type { PushMessage } from './senders/push-sender.js';
+
+/**
+ * Admin-edited text for the automatic notifications (Admin › Notifications). The code text is the
+ * default; an override replaces the title and body (Sinhala, plus English where the push has an
+ * English version) and can turn a message off. Numbers still come only from the learner's data,
+ * through placeholders such as {streak}. Email text is not edited here.
+ */
+
+export interface Text {
+  title: string;
+  body: string;
+}
+
+export interface TextOverride {
+  key: string;
+  enabled: boolean;
+  si: Text | null;
+  en: Text | null;
+  updatedAt: string | null;
+}
+
+export interface TextInfo {
+  key: string;
+  label: string;
+  when: string;
+  category: Category;
+  /** Billing and account messages always go out. */
+  canTurnOff: boolean;
+  langs: Lang[];
+  defaults: { si: Text; en?: Text };
+  placeholders: string[];
+}
+
+const ADMIN_TYPED: CatalogueType[] = ['new_conversations', 'maintenance'];
+const NUDGES = ['daily_reminder', 'streak_risk', 'winback_3d'] as const;
+const WEEKLY = ['weekly_summary', 'weekly_summary_empty'] as const;
+
+export const TEXT_KEYS: string[] = [...CATALOGUE_TYPES.filter((t) => !ADMIN_TYPED.includes(t)), ...NUDGES, ...WEEKLY];
+
+/** Admin-facing names, in English. */
+const ABOUT: Record<string, { label: string; when: string }> = {
+  first_call_done: { label: 'First chat done', when: 'After the learner’s first chat.' },
+  daily_goal_done: { label: 'Daily goal reached', when: 'When today’s minutes reach the learner’s goal.' },
+  streak_milestone: { label: 'Streak milestone', when: 'At 3, 7, 14, 30, 50 and 100 days in a row.' },
+  xp_level_up: { label: 'XP level up', when: 'When a chat takes the learner to a new XP level.' },
+  level_complete: { label: 'Roadmap level complete', when: 'When a roadmap level is passed for the first time.' },
+  level2_preview: { label: 'Level 2 is locked', when: 'Starter learners, after passing Level 1.' },
+  hints_low: { label: 'Hints running low', when: 'When 5 or fewer hints are left (once a week).' },
+  out_of_hints: { label: 'Out of hints', when: 'Starter learners who ask for a hint with none left (once a day).' },
+  welcome_premium: { label: 'Welcome to Premium', when: 'After a first Premium payment.' },
+  payment_failed: { label: 'Payment failed', when: 'When a Premium charge fails.' },
+  back_on_starter: { label: 'Back on Starter', when: 'When Premium ends.' },
+  premium_ending: { label: 'Premium ending', when: '2 days before a cancelled Premium ends.' },
+  intro_ending: { label: 'Intro price ending', when: '5 days before the first full-price charge.' },
+  first_call_nudge: { label: 'Start your first chat', when: 'Signed up but no chat yet.' },
+  day2_nudge: { label: 'Day 2 nudge', when: 'The day after the first chat, with no chat yet today.' },
+  day3_nudge: { label: 'Day 3 nudge', when: 'Two days after the first chat, with no chat yet today.' },
+  minutes_back: { label: 'Talk time is back', when: 'Starter learners who used all their minutes yesterday.' },
+  week_away: { label: 'A week away', when: '7 days after the last chat.' },
+  upgrade_minutes: { label: 'Upgrade: daily minutes', when: 'Starter learners who often hit the daily limit (only with offers allowed).' },
+  upgrade_intro: { label: 'Upgrade: intro price', when: '3 days after viewing the intro offer without buying (only with offers allowed).' },
+  daily_reminder: { label: 'Daily reminder', when: 'At the learner’s reminder hour, when they haven’t chatted today.' },
+  streak_risk: { label: 'Streak at risk', when: 'Evening, when a streak would end today.' },
+  winback_3d: { label: 'Come back (3 days away)', when: '3 days after the last chat.' },
+  weekly_summary: { label: 'Weekly report', when: 'Sunday, after a week with practice.' },
+  weekly_summary_empty: { label: 'Weekly report: no practice', when: 'Sunday, after a week with no chats.' },
+};
+
+// Values that stand in for each placeholder when the default text is built, then are swapped back.
+const NUM = { level: 9102, nextLevel: 9103, minutes: 9106, days: 9109 } as const;
+const STR = ['streak', 'nextLevelTitle', 'hintsLeft', 'goalMinutes', 'minutes', 'hintsPerMonth', 'price', 'introPrice', 'date', 'daysAway'] as const;
+const PLACEHOLDER_ORDER = ['streak', 'level', 'nextLevel', 'nextLevelTitle', 'hintsLeft', 'goalMinutes', 'minutes', 'hintsPerMonth', 'date', 'price', 'introPrice', 'daysAway', 'days'];
+
+const ph = (name: string) => `{${name}}`;
+
+function unSentinel(t: Text): Text {
+  const swap = (s: string) =>
+    Object.entries(NUM).reduce((acc, [name, n]) => acc.split(String(n)).join(ph(name)), s);
+  return { title: swap(t.title), body: swap(t.body) };
+}
+
+const used = (texts: Text[]) => PLACEHOLDER_ORDER.filter((p) => texts.some((t) => t.title.includes(ph(p)) || t.body.includes(ph(p))));
+
+function defaultsFor(key: string, now: Date): { si: Text; en?: Text; category: Category } {
+  if ((NUDGES as readonly string[]).includes(key)) {
+    const ctx = { streak: ph('streak'), daysAway: ph('daysAway') } as unknown as { streak: number; daysAway: number };
+    const m = (lang: Lang) => nudgeMessage(key as (typeof NUDGES)[number], ctx, lang);
+    return { si: pick(m('si')), en: pick(m('en')), category: 'reminders' };
+  }
+  if ((WEEKLY as readonly string[]).includes(key)) {
+    const week = key === 'weekly_summary' ? { minutes: NUM.minutes, days: NUM.days } : { minutes: 0, days: 0 };
+    return { si: unSentinel(pick(weeklySummaryMessage(week, 'si'))), en: unSentinel(pick(weeklySummaryMessage(week, 'en'))), category: 'progress' };
+  }
+  const ctx: Record<string, unknown> = { level: NUM.level };
+  for (const s of STR) ctx[s] ??= ph(s);
+  const e = catalogueEntry(key as CatalogueType, ctx as CatalogueCtx, now);
+  return { si: unSentinel({ title: e.inApp.title, body: e.inApp.body }), category: e.category };
+}
+
+const pick = (m: PushMessage): Text => ({ title: m.title, body: m.body });
+
+export function textCatalogue(now: Date): TextInfo[] {
+  return TEXT_KEYS.map((key) => {
+    const d = defaultsFor(key, now);
+    const defaults = d.en ? { si: d.si, en: d.en } : { si: d.si };
+    return {
+      key,
+      label: ABOUT[key]?.label ?? key,
+      when: ABOUT[key]?.when ?? '',
+      category: d.category,
+      canTurnOff: d.category !== 'transactional',
+      langs: d.en ? ['si', 'en'] : ['si'],
+      defaults,
+      placeholders: used(d.en ? [d.si, d.en] : [d.si]),
+    };
+  });
+}
+
+/** Replaces {name} with its value; names without a value become empty. */
+export function fillTemplate(t: string, vars: Record<string, string | number | undefined>): string {
+  return t.replace(/\{(\w+)\}/g, (all, name: string) => (name in vars ? String(vars[name] ?? '') : all));
+}
+
+/** Placeholders in `t` that the message can't fill, once each. */
+export function unknownPlaceholders(t: string, allowed: string[]): string[] {
+  const names = [...t.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+  return [...new Set(names.filter((n) => !allowed.includes(n)))];
+}
+
+type Ctx = CatalogueCtx & { streak?: number; daysAway?: number; week?: WeekStats };
+
+/** The text key an in-app type is edited under, or null when its text is not editable. */
+export function textKeyFor(type: string, ctx: Ctx): string | null {
+  if (type === 'weekly_report') return (ctx.week?.minutes ?? 0) > 0 ? 'weekly_summary' : 'weekly_summary_empty';
+  return TEXT_KEYS.includes(type) && !(WEEKLY as readonly string[]).includes(type) ? type : null;
+}
+
+/** The values placeholders are filled with, from the message context. */
+export function textVars(key: string, ctx: Ctx): Record<string, string | number | undefined> {
+  if ((WEEKLY as readonly string[]).includes(key)) {
+    return { days: ctx.week?.days ?? 0, minutes: Math.floor(ctx.week?.minutes ?? 0) };
+  }
+  return {
+    streak: ctx.streak,
+    level: ctx.level,
+    nextLevel: ctx.level !== undefined ? ctx.level + 1 : undefined,
+    nextLevelTitle: ctx.nextLevelTitle,
+    hintsLeft: ctx.hintsLeft,
+    goalMinutes: ctx.goalMinutes,
+    minutes: ctx.minutes,
+    hintsPerMonth: ctx.hintsPerMonth,
+    date: ctx.date,
+    price: ctx.price,
+    introPrice: ctx.introPrice,
+    daysAway: ctx.daysAway,
+  };
+}
+
+/**
+ * The texts after an override: Sinhala for the in-app item (except the English weekly card), and
+ * the push in the learner's language, falling back to the code text where that language was not edited.
+ */
+export function applyTextOverride(
+  key: string,
+  ov: TextOverride,
+  vars: Record<string, string | number | undefined>,
+  content: Text,
+  push: PushMessage | null,
+  lang: Lang,
+): { content: Text; push: PushMessage | null } {
+  const fill = (t: Text): Text => ({ title: fillTemplate(t.title, vars), body: fillTemplate(t.body, vars) });
+  const inApp = ov.si && !(WEEKLY as readonly string[]).includes(key) ? fill(ov.si) : content;
+  const pushText = ov[lang];
+  return { content: inApp, push: push && pushText ? { ...push, ...fill(pushText) } : push };
+}
