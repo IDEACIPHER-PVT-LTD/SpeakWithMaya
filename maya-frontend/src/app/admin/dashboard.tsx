@@ -301,7 +301,8 @@ function DonutBreakdown({
     <View style={s.donutWrap}>
       <View style={{ width: size, height: size }}>
         <Svg width={size} height={size}>
-          <G rotation={-90} origin={`${size / 2}, ${size / 2}`}>
+          {/* Slices start at 12 o'clock via the dash offset (no rotation: on web it renders an invalid transform-origin). */}
+          <G>
             <Circle cx={size / 2} cy={size / 2} r={r} stroke={C.soft} strokeWidth={stroke} fill="none" />
             {items.map((it) => {
               const len = (it.count / total) * circ;
@@ -314,7 +315,7 @@ function DonutBreakdown({
                   stroke={it.color}
                   strokeWidth={active === it.key ? stroke + 6 : stroke}
                   strokeDasharray={`${Math.max(len - 2, 0)} ${circ - Math.max(len - 2, 0)}`}
-                  strokeDashoffset={-offset}
+                  strokeDashoffset={circ / 4 - offset}
                   fill="none"
                   opacity={active && active !== it.key ? 0.3 : 1}
                   onPress={() => setActive(active === it.key ? null : it.key)}
