@@ -99,11 +99,19 @@ export function NotificationsSettingsModal({ visible }: { visible: boolean }) {
   };
 
   return (
-    <PlanModalFrame visible={visible} onClose={close} maxWidth={520}>
+    <PlanModalFrame
+      visible={visible}
+      onClose={close}
+      maxWidth={520}
+      header={
+        <View style={styles.header}>
+          <Text style={styles.title} accessibilityRole="header">
+            Notifications
+          </Text>
+        </View>
+      }
+    >
       <View style={styles.body}>
-        <Text style={styles.title} accessibilityRole="header">
-          Notifications
-        </Text>
 
         {device === 'on' && (
           <View style={[styles.banner, styles.bannerOn]}>
@@ -263,8 +271,9 @@ export function NotificationsSettingsModal({ visible }: { visible: boolean }) {
 }
 
 const styles = StyleSheet.create({
-  body: { paddingHorizontal: 18, paddingTop: 26, paddingBottom: 22, gap: 12, backgroundColor: '#F8FAFC' },
-  title: { ...fontStyle('outfit', 'bold'), fontSize: 22, color: '#0C1B33', marginBottom: 2, paddingRight: 40 },
+  header: { paddingHorizontal: 18, paddingTop: 26, paddingBottom: 12, backgroundColor: '#F8FAFC' },
+  body: { paddingHorizontal: 18, paddingTop: 2, paddingBottom: 22, gap: 12, backgroundColor: '#F8FAFC' },
+  title: { ...fontStyle('outfit', 'bold'), fontSize: 22, color: '#0C1B33', paddingRight: 40 },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 18, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 14 },
   bannerOn: { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', paddingVertical: 12 },
   bannerOnText: { ...fontStyle('inter', 'regular'), fontSize: 13.5, color: '#065F46', flex: 1 },
