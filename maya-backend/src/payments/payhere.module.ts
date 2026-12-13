@@ -6,10 +6,11 @@ import { SubscriptionReconciliationService } from './subscription-reconciliation
 import { AuthModule } from '../auth/auth.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { EmailModule } from '../email/email.module.js';
+import { InvoicesController } from '../email/invoices.controller.js';
 
 @Module({
   imports: [AuthModule, NotificationsModule, EmailModule],
-  controllers: [PayHereController, BillingController],
+  controllers: [PayHereController, BillingController, InvoicesController],
   providers: [PayHereService, SubscriptionReconciliationService],
   exports: [PayHereService, SubscriptionReconciliationService],
 })
