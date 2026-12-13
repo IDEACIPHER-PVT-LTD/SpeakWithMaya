@@ -97,5 +97,5 @@ The final review was a self-review by the author, not a fresh reviewer.
 
 - **No real Resend send:** that waits for your domain and key.
 - **Not tested in real mail apps:** the email layout hasn't been checked in Gmail or Outlook.
-- **No download link in the app yet:** the endpoint exists, but no screen shows a download button.
+- **Invoice download in the app:** added later (Account › Invoices, see the Part C2 report).
 - **Part C2 (next):** welcome/confirm email, unsubscribe links, weekly report email, a-week-away and something-new emails, the marketing cap, bounces.

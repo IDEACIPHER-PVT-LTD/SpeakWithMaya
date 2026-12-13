@@ -95,9 +95,16 @@
 - Visual check: the welcome, weekly report and a-week-away emails, rendered with macOS Quick Look, match their boards.
 - Real database (2026-12-13): migrations 040 and 041 applied to the local database, twice (re-running is safe). The real email store ran against it with a throwaway learner (removed afterwards). All checks passed: outbox queue, retry and duplicate keys; the marketing count; confirm, bounce and reset; matching an address in any case without wildcards; unsubscribe and resubscribe; welcome facts; invoice insert, duplicate refusal and read-back; the receipt-sweep and subscription queries.
 
+## Added after the gate (2026-12-13)
+
+- **Emails stay in English** (your decision).
+- **Account › Invoices:** a list of every card payment (what was paid for, date, invoice number, amount) with a PDF button. The button opens a signed link that works for 1 hour, so it opens the same way on web and phones. API: `GET /v1/billing/invoices`; the PDF route also accepts that link.
+- **Account › Notifications › Email:** "Weekly report" and "Reminder emails" switches. They use the same records as the unsubscribe links, so both stay in step. API: `GET/PUT /v1/notifications/email-preferences`.
+- No design board: the layouts follow the existing Notifications sheet (your OK to skip a board).
+- Checks: backend 792 passed; frontend 73 passed; tsc clean on both; no new lint errors. **Not looked at in a running app yet.**
+
 ## Not done yet
 
 - **No real Resend send or webhook delivery:** that waits for your domain, key and webhook.
 - **Not tested in real mail apps:** Gmail and Outlook not checked, including how they show one-click unsubscribe.
-- **No email settings screen in the app:** "Manage emails" links to Account. Turning email categories on and off in the app is still to come.
 - **Sinhala versions** of the email text.
