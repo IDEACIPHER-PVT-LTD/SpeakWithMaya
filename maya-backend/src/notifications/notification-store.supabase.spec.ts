@@ -268,3 +268,24 @@ describe('SupabaseNotificationStore Phase 2 alignment', () => {
     expect(await new SupabaseNotificationStore(none.db).planTier('u1')).toBeNull();
   });
 });
+
+describe('SupabaseNotificationStore Phase 3 reads', () => {
+  const since = new Date('2026-12-07T00:00:00+05:30');
+
+  it('activeUserIds reads learners with a 60 s session since the start, once each', async () => {
+    const { db, calls } = fakeDb({ data: [{ user_id: 'a' }, { user_id: 'a' }, { user_id: 'b' }], error: null });
+    expect(await new SupabaseNotificationStore(db).activeUserIds(since)).toEqual(['a', 'b']);
+    expect(calls).toContainEqual(['gte', ['start_time', since.toISOString()]]);
+    expect(calls).toContainEqual(['gte', ['duration_seconds', 60]]);
+  });
+
+  it('xpRows reads the leaderboard columns, sessions and events only since the start', async () => {
+    const { db, calls } = fakeDb({ data: [], error: null });
+    await new SupabaseNotificationStore(db).xpRows(['a'], since);
+    expect(calls).toContainEqual(['from', ['user_roadmap_progress']]);
+    expect(calls).toContainEqual(['select', ['user_id, duration_seconds, created_at, roadmap_level_id']]);
+    expect(calls).toContainEqual(['select', ['user_id, amount, created_at']]);
+    expect(calls.filter(([op, a]) => op === 'gte' && a[0] === 'created_at')).toHaveLength(2);
+    expect(calls).toContainEqual(['in', ['user_id', ['a']]]);
+  });
+});

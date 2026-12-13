@@ -1,6 +1,14 @@
 import type { Category, LogEntry } from './notification-policy.js';
 import type { PracticeSession } from './practice.js';
 import type { PushMessage } from './senders/push-sender.js';
+import type { XpEventRow, XpProgressRow, XpSessionRow } from '../common/xp-calculator.js';
+
+/** The rows the shared XP calculator needs (same columns the leaderboard reads). */
+export interface XpRows {
+  progressRows: XpProgressRow[];
+  sessionRows: XpSessionRow[];
+  xpEventRows: XpEventRow[];
+}
 
 export type Platform = 'web' | 'android' | 'ios';
 
@@ -88,6 +96,10 @@ export interface NotificationStore {
   releaseStaleSending(before: Date): Promise<number>;
   /** Every learner with at least one push device, once each. */
   listPushUserIds(): Promise<string[]>;
+  /** Learners with a session of at least 60 s started at or after `since`, once each (in-app reaches them without a device). */
+  activeUserIds(since: Date): Promise<string[]>;
+  /** XP rows of these learners: every roadmap progress row (a level counts once), sessions and XP events since `since`. */
+  xpRows(userIds: string[], since: Date): Promise<XpRows>;
   /** Saved preferences; learners with none saved are missing (caller applies defaults). */
   getPrefsMany(userIds: string[]): Promise<Map<string, PrefsRow>>;
   /** Sessions of at least 60 s started at or after `since`; learners with none are missing. */

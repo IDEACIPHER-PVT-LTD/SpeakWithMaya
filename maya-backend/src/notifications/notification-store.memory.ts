@@ -8,6 +8,7 @@ import type {
   OfferRow,
   Platform,
   PrefsRow,
+  XpRows,
 } from './notification-store.js';
 import type { PracticeSession } from './practice.js';
 
@@ -29,6 +30,7 @@ export class MemoryNotificationStore implements NotificationStore {
   languages = new Map<string, string>();
   tiers = new Map<string, string>();
   killSwitch = false;
+  xp: XpRows = { progressRows: [], sessionRows: [], xpEventRows: [] };
   private dedupe = new Set<string>();
 
   async upsertDevice(userId: string, platform: Platform, token: string, _now?: Date, appVersion?: string): Promise<void> {
@@ -136,6 +138,18 @@ export class MemoryNotificationStore implements NotificationStore {
   }
   async listPushUserIds(): Promise<string[]> {
     return [...new Set([...this.devices.values()].map((d) => d.userId))];
+  }
+  async activeUserIds(since: Date): Promise<string[]> {
+    return [...this.sessions].filter(([, list]) => list.some((s) => s.startTime >= since && s.durationSeconds >= 60)).map(([u]) => u);
+  }
+  async xpRows(userIds: string[], since: Date): Promise<XpRows> {
+    const mine = (r: { user_id?: string }) => !!r.user_id && userIds.includes(r.user_id);
+    const recent = (r: { created_at?: string | null }) => !!r.created_at && new Date(r.created_at) >= since;
+    return {
+      progressRows: this.xp.progressRows.filter(mine),
+      sessionRows: this.xp.sessionRows.filter((r) => mine(r) && recent(r)),
+      xpEventRows: this.xp.xpEventRows.filter((r) => mine(r) && recent(r)),
+    };
   }
   async getPrefsMany(userIds: string[]): Promise<Map<string, PrefsRow>> {
     return new Map(userIds.filter((u) => this.prefs.has(u)).map((u) => [u, { ...this.prefs.get(u)! }]));

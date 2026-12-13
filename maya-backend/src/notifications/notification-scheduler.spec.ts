@@ -42,15 +42,16 @@ const session = (date: string) => ({ startTime: new Date(`${date}T12:30:00Z`), d
 /** 5-minute session at hh:mm Colombo. */
 const sessionAt = (date: string, hhmm: string, seconds = 300) => ({ startTime: new Date(`${date}T${hhmm}:00+05:30`), durationSeconds: seconds });
 
-function setup(opts: { schedulerFlag?: string } = {}) {
+function setup(opts: { schedulerFlag?: string; online?: boolean } = {}) {
   const store = new MemoryNotificationStore();
   const sender = new RecordingSender();
   let now = SAT_1800;
-  const events = { isOnline: () => false, notifyUser: () => {} };
-  const inbox = new InboxService(new MemoryInboxStore(), events as any, () => now);
+  const events = { isOnline: () => !!opts.online, notifyUser: () => {} };
+  const inboxStore = new MemoryInboxStore();
+  const inbox = new InboxService(inboxStore, events as any, () => now);
   const svc = new NotificationsService(store, sender, inbox, events as any, () => now);
   const config = { get: (k: string) => (k === 'NOTIFICATIONS_SCHEDULER' ? opts.schedulerFlag : undefined) };
-  const scheduler = new NotificationScheduler(store, svc, config as any);
+  const scheduler = new NotificationScheduler(store, svc, config as any, inbox);
   const learner = async (id: string, dates: string[], reminderHour: number | null = null) => {
     await store.upsertDevice(id, 'web', `tok-${id}`);
     store.sessions.set(id, dates.map(session));
@@ -62,7 +63,7 @@ function setup(opts: { schedulerFlag?: string } = {}) {
     now = at;
     return scheduler.runDue(at, o);
   };
-  return { store, sender, scheduler, learner, run };
+  return { store, sender, scheduler, learner, run, inboxStore };
 }
 
 describe('NotificationScheduler daily nudge', () => {
@@ -174,11 +175,11 @@ describe('NotificationScheduler safety', () => {
   it('the cron does nothing unless NOTIFICATIONS_SCHEDULER=on', async () => {
     const off = setup();
     let called = 0;
-    off.scheduler.runDue = async () => (called++, { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, planned: [] });
+    off.scheduler.runDue = async () => (called++, { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [] });
     await off.scheduler.tick();
     expect(called).toBe(0);
     const on = setup({ schedulerFlag: 'on' });
-    on.scheduler.runDue = async () => (called++, { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, planned: [] });
+    on.scheduler.runDue = async () => (called++, { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [] });
     await on.scheduler.tick();
     expect(called).toBe(1);
   });
@@ -341,5 +342,73 @@ describe('NotificationScheduler Phase 2 alignment', () => {
     const r = await run(SAT_2200);
     expect(r.due).toBe(0);
     expect(sender.calls).toHaveLength(0);
+  });
+});
+
+describe('NotificationScheduler in-app (Phase 3 Part A)', () => {
+  it('daily nudge goes through notify and lands in the bell', async () => {
+    const { learner, run, inboxStore } = setup();
+    await learner(A, ['2026-12-11'], 18);
+    await run(SAT_1800);
+    expect(inboxStore.rows).toHaveLength(1);
+    expect(inboxStore.rows[0]).toMatchObject({ userId: A, type: 'daily_reminder', surface: 'bell' });
+  });
+
+  it('an online learner gets the item but no push', async () => {
+    const { sender, learner, run, inboxStore } = setup({ online: true });
+    await learner(A, ['2026-12-11'], 18);
+    const r = await run(SAT_1800);
+    expect(sender.calls).toHaveLength(0);
+    expect(r.inApp).toBe(1);
+    expect(r.sent).toBe(0);
+    expect(inboxStore.rows).toHaveLength(1);
+  });
+
+  it("weekly report creates a For-you item with the week's numbers", async () => {
+    const { sender, learner, run, inboxStore } = setup();
+    await learner(A, ['2026-12-08', '2026-12-10', '2026-12-13']);
+    await run(SUN_1800);
+    const item = inboxStore.rows.find((r) => r.type === 'weekly_report');
+    expect(item?.surface).toBe('foryou');
+    expect(item?.payload).toMatchObject({
+      days: 3,
+      minutes: 15,
+      practisedDays: ['2026-12-08', '2026-12-10', '2026-12-13'],
+      from: '2026-12-07',
+      to: '2026-12-13',
+    });
+    expect(sender.calls.some((c) => c.msg.title.includes('🎉'))).toBe(true);
+  });
+
+  it('weekly XP uses the shared XP rules', async () => {
+    const { store, learner, run, inboxStore } = setup();
+    await learner(A, ['2026-12-10']);
+    store.xp.sessionRows.push({ user_id: A, duration_seconds: 600, roadmap_level_id: null, created_at: '2026-12-10T12:30:00Z' });
+    store.xp.xpEventRows.push({ user_id: A, amount: 20, created_at: '2026-12-11T10:00:00Z' });
+    store.xp.xpEventRows.push({ user_id: A, amount: 50, created_at: '2026-12-05T10:00:00Z' }); // 8 days before
+    store.xp.progressRows.push({ user_id: A, roadmap_level_id: 'lvl-1', status: 'completed', xp_earned: 100, completed_at: '2026-12-09T10:00:00Z' });
+    await run(SUN_1800);
+    const item = inboxStore.rows.find((r) => r.type === 'weekly_report');
+    expect(item?.payload).toMatchObject({ xp: 10 * 5 + 20 + 100 });
+  });
+
+  it('a learner with no push device but recent practice still gets the weekly item', async () => {
+    const { store, run, inboxStore, sender } = setup();
+    store.sessions.set(B, [session('2026-12-10')]);
+    await run(SUN_1800);
+    expect(inboxStore.rows.find((r) => r.userId === B && r.type === 'weekly_report')).toBeDefined();
+    expect(sender.calls).toHaveLength(0);
+  });
+
+  it('the run purges items older than 30 days', async () => {
+    const { run, inboxStore } = setup();
+    await inboxStore.insert({
+      userId: A, type: 'daily_reminder', category: 'reminders', surface: 'bell', priority: 0, title: 't', body: 'b',
+      cta: null, action: null, groupKey: 'g', logId: null, payload: null,
+      createdAt: new Date(SAT_1800.getTime() - 31 * 86_400_000), expiresAt: null,
+    });
+    const r = await run(SAT_1800);
+    expect(r.purged).toBe(1);
+    expect(inboxStore.rows).toHaveLength(0);
   });
 });

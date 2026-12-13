@@ -9,6 +9,7 @@ import type {
   OfferRow,
   Platform,
   PrefsRow,
+  XpRows,
 } from './notification-store.js';
 import type { PracticeSession } from './practice.js';
 
@@ -219,6 +220,71 @@ export class SupabaseNotificationStore implements NotificationStore {
       if ((data ?? []).length < PAGE) break;
     }
     return [...ids];
+  }
+
+  async activeUserIds(since: Date): Promise<string[]> {
+    const ids = new Set<string>();
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await this.db
+        .from('sessions')
+        .select('user_id')
+        .gte('start_time', since.toISOString())
+        .gte('duration_seconds', 60)
+        .order('id')
+        .range(from, from + PAGE - 1);
+      this.check('activeUserIds', error);
+      (data ?? []).forEach((r: any) => r.user_id && ids.add(r.user_id as string));
+      if ((data ?? []).length < PAGE) break;
+    }
+    return [...ids];
+  }
+
+  async xpRows(userIds: string[], since: Date): Promise<XpRows> {
+    const out: XpRows = { progressRows: [], sessionRows: [], xpEventRows: [] };
+    const all = async (op: string, query: (from: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>) => {
+      const rows: any[] = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await query(from);
+        this.check(op, error);
+        rows.push(...((data as any[]) ?? []));
+        if (((data as any[]) ?? []).length < PAGE) break;
+      }
+      return rows;
+    };
+    for (const ids of chunks(userIds, ID_CHUNK)) {
+      const [progress, sessions, events] = await Promise.all([
+        all('xpRows', (from) =>
+          this.db
+            .from('user_roadmap_progress')
+            .select('id, user_id, roadmap_level_id, level_number, status, is_passed, xp_earned, completed_at, created_at')
+            .in('user_id', ids)
+            .order('id')
+            .range(from, from + PAGE - 1),
+        ),
+        all('xpRows', (from) =>
+          this.db
+            .from('sessions')
+            .select('user_id, duration_seconds, created_at, roadmap_level_id')
+            .in('user_id', ids)
+            .gte('created_at', since.toISOString())
+            .order('id')
+            .range(from, from + PAGE - 1),
+        ),
+        all('xpRows', (from) =>
+          this.db
+            .from('xp_events')
+            .select('user_id, amount, created_at')
+            .in('user_id', ids)
+            .gte('created_at', since.toISOString())
+            .order('id')
+            .range(from, from + PAGE - 1),
+        ),
+      ]);
+      out.progressRows.push(...progress);
+      out.sessionRows.push(...sessions);
+      out.xpEventRows.push(...events);
+    }
+    return out;
   }
 
   async getPrefsMany(userIds: string[]): Promise<Map<string, PrefsRow>> {
