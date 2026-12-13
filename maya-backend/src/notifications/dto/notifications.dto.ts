@@ -48,6 +48,12 @@ export class UpdatePreferencesDto {
   source?: string;
 }
 
+/** Email kinds a learner can turn off (Account › Notifications). Billing email can't be turned off. */
+export class UpdateEmailPreferencesDto {
+  @IsOptional() @IsBoolean() weeklyReport?: boolean;
+  @IsOptional() @IsBoolean() reminders?: boolean;
+}
+
 export class NotificationEventDto {
   @IsUUID()
   logId!: string;

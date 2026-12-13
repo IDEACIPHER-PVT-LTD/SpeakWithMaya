@@ -12,8 +12,11 @@ import {
   type PushPermission,
 } from '@/services/notifications/push';
 import {
+  getEmailPreferences,
   getPreferences,
+  updateEmailPreferences,
   updatePreferences,
+  type EmailPreferences,
   type NotificationPreferences,
 } from '@/services/notifications/notifications-api';
 import { ReminderAsk } from '@/services/notifications/reminder-ask';
@@ -33,6 +36,7 @@ type PrefPatch = Partial<Omit<NotificationPreferences, 'offersConsentAt'>>;
 /** Account › Notifications: this device's permission plus the three message types and the reminder time. */
 export function NotificationsSettingsModal({ visible }: { visible: boolean }) {
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
+  const [emailPrefs, setEmailPrefs] = useState<EmailPreferences | null>(null);
   const [device, setDevice] = useState<Device | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [turningOn, setTurningOn] = useState(false);
@@ -45,6 +49,10 @@ export function NotificationsSettingsModal({ visible }: { visible: boolean }) {
         setLoadFailed(false);
       })
       .catch(() => setLoadFailed(true));
+    // Email switches are extra: if they fail to load, the section is simply hidden.
+    getEmailPreferences()
+      .then(setEmailPrefs)
+      .catch(() => setEmailPrefs(null));
   }, []);
 
   useEffect(() => {
@@ -66,6 +74,18 @@ export function NotificationsSettingsModal({ visible }: { visible: boolean }) {
       setPrefs(await updatePreferences(patch, 'settings'));
     } catch {
       setPrefs(before);
+      mayaAlert.toast('Could not save that change. Please try again.', 'error');
+    }
+  };
+
+  const changeEmail = async (patch: Partial<EmailPreferences>) => {
+    if (!emailPrefs) return;
+    const before = emailPrefs;
+    setEmailPrefs({ ...emailPrefs, ...patch });
+    try {
+      setEmailPrefs(await updateEmailPreferences(patch));
+    } catch {
+      setEmailPrefs(before);
       mayaAlert.toast('Could not save that change. Please try again.', 'error');
     }
   };
@@ -204,8 +224,36 @@ export function NotificationsSettingsModal({ visible }: { visible: boolean }) {
               <MayaSwitch label="Offers and discounts" value={prefs.offers} onChange={(v) => change({ offers: v })} />
             </View>
 
+            {emailPrefs && (
+              <>
+                <Text style={styles.sectionLabel} accessibilityRole="header">
+                  Email
+                </Text>
+                <View style={[styles.rowCard, styles.rowInner]}>
+                  <View style={[styles.iconBox, { backgroundColor: '#E6F9F0' }]}>
+                    <Feather name="mail" size={19} color="#10B981" />
+                  </View>
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowTitle}>Weekly report</Text>
+                    <Text style={styles.rowSubtitle}>Your days, minutes and XP for the week, every Sunday.</Text>
+                  </View>
+                  <MayaSwitch label="Weekly report email" value={emailPrefs.weeklyReport} onChange={(v) => changeEmail({ weeklyReport: v })} />
+                </View>
+                <View style={[styles.rowCard, styles.rowInner]}>
+                  <View style={[styles.iconBox, { backgroundColor: '#EFF6FF' }]}>
+                    <Feather name="mail" size={19} color="#0D4EFD" />
+                  </View>
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowTitle}>Reminder emails</Text>
+                    <Text style={styles.rowSubtitle}>A short note when you have been away for a while.</Text>
+                  </View>
+                  <MayaSwitch label="Reminder emails" value={emailPrefs.reminders} onChange={(v) => changeEmail({ reminders: v })} />
+                </View>
+              </>
+            )}
+
             <Text style={styles.footnote}>
-              Maya never sends notifications between 9 PM and 8 AM. Payment and account messages always come through.
+              Maya never sends notifications or emails between 9 PM and 8 AM. Payment and account messages, including receipts, always come through.
             </Text>
           </>
         )}
@@ -257,5 +305,6 @@ const styles = StyleSheet.create({
   rowSubtitle: { ...fontStyle('inter', 'regular'), fontSize: 12.5, lineHeight: 17, color: '#64748B', marginTop: 3 },
   timeArea: { paddingLeft: 74, paddingRight: 16, paddingBottom: 16 },
   timeLabel: { ...fontStyle('inter', 'semiBold'), fontSize: 12.5, color: '#475569', marginBottom: 8 },
+  sectionLabel: { ...fontStyle('outfit', 'bold'), fontSize: 15, color: '#0C1B33', marginTop: 8, marginHorizontal: 4 },
   footnote: { ...fontStyle('inter', 'regular'), fontSize: 12, lineHeight: 17, color: '#64748B', marginHorizontal: 4, marginTop: 2 },
 });

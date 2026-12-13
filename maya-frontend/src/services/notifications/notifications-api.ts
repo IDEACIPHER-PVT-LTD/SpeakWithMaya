@@ -97,3 +97,19 @@ export async function reportNotificationEvent(logId: string, event: 'opened' | '
     if (__DEV__) console.warn('[Push] event report failed', err);
   }
 }
+
+/** GET/PUT /v1/notifications/email-preferences: which emails come (true = on). Billing email always comes. */
+export interface EmailPreferences {
+  weeklyReport: boolean;
+  reminders: boolean;
+}
+
+export async function getEmailPreferences(): Promise<EmailPreferences> {
+  const res = await call('GET', '/v1/notifications/email-preferences');
+  return (await res.json()) as EmailPreferences;
+}
+
+export async function updateEmailPreferences(patch: Partial<EmailPreferences>): Promise<EmailPreferences> {
+  const res = await call('PUT', '/v1/notifications/email-preferences', patch);
+  return (await res.json()) as EmailPreferences;
+}

@@ -43,6 +43,7 @@ import {
 } from '@/utils/analytics';
 import { openPremiumSheet, openHintPacksSheet, usePremiumState } from '@/services/store/premium-store';
 import { formatLkr } from '@/services/payment/billing-api';
+import { InvoicesModal } from '@/components/billing/invoices-modal';
 
 const PLAN_CROWN_IMAGE = require('@/assets/images/plan-crown.png');
 
@@ -133,6 +134,7 @@ function AccountScreen() {
   const [isEditProfileModalOpen, setIsEditProfileModalOpen] = useState(false);
   const [isLanguageModalOpen, setIsLanguageModalOpen] = useState(false);
   const [isComplaintModalOpen, setIsComplaintModalOpen] = useState(false);
+  const [isInvoicesOpen, setIsInvoicesOpen] = useState(false);
   const [complaintText, setComplaintText] = useState('');
   const [isSubmittingComplaint, setIsSubmittingComplaint] = useState(false);
   const [editName, setEditName] = useState(displayName);
@@ -869,6 +871,7 @@ function AccountScreen() {
                     onLeaderboardPress={() => router.push('/leaderboard' as any)}
                     onComplaintPress={() => setIsComplaintModalOpen(true)}
                     onNotificationsPress={() => ReminderAsk.openSettings()}
+                    onInvoicesPress={() => setIsInvoicesOpen(true)}
                   />
                 </View>
 
@@ -917,6 +920,7 @@ function AccountScreen() {
                   onLeaderboardPress={() => router.push('/leaderboard' as any)}
                   onComplaintPress={() => setIsComplaintModalOpen(true)}
                   onNotificationsPress={() => ReminderAsk.openSettings()}
+                    onInvoicesPress={() => setIsInvoicesOpen(true)}
                 />
 
                 <CustomerSupportCard onEmailPress={handleSupportEmail} />
@@ -1362,6 +1366,8 @@ function AccountScreen() {
             </View>
           </View>
         </Modal>
+
+        <InvoicesModal visible={isInvoicesOpen} onClose={() => setIsInvoicesOpen(false)} />
 
         {/* SUBMIT COMPLAINT MODAL */}
         <Modal
@@ -1852,12 +1858,14 @@ function AccountActionCards({
   onLeaderboardPress,
   onComplaintPress,
   onNotificationsPress,
+  onInvoicesPress,
 }: {
   language?: string;
   onLanguagePress: () => void;
   onLeaderboardPress: () => void;
   onComplaintPress: () => void;
   onNotificationsPress: () => void;
+  onInvoicesPress: () => void;
 }) {
   return (
     <View style={styles.actionCardsStack}>
@@ -1898,6 +1906,27 @@ function AccountActionCards({
           <Text style={styles.prefTitleText}>Notifications</Text>
           <Text style={styles.prefSubtitleText} numberOfLines={2}>
             Choose your practice reminders and other messages.
+          </Text>
+        </View>
+        <View style={styles.prefRightCol}>
+          <Feather name="chevron-right" size={18} color="#64748B" />
+        </View>
+      </Pressable>
+
+      {/* Invoices: every card payment with its PDF */}
+      <Pressable
+        style={({ pressed }) => [styles.actionItemCard, pressed && styles.cardPressed]}
+        onPress={onInvoicesPress}
+        accessibilityRole="button"
+        accessibilityLabel="Invoices"
+      >
+        <View style={[styles.actionIconBox, { backgroundColor: '#EFF6FF' }]}>
+          <Feather name="file-text" size={20} color="#0D4EFD" />
+        </View>
+        <View style={styles.prefTextCol}>
+          <Text style={styles.prefTitleText}>Invoices</Text>
+          <Text style={styles.prefSubtitleText} numberOfLines={2}>
+            Download the invoice for any payment.
           </Text>
         </View>
         <View style={styles.prefRightCol}>

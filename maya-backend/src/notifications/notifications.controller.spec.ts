@@ -5,6 +5,8 @@ import { InboxIdParam } from './dto/inbox.dto.js';
 import { NotFoundException } from '@nestjs/common';
 import { AdminAnnounceDto, AdminMaintenanceNoticeDto, AdminTestPushDto, NotificationEventDto, RegisterDeviceDto, RunSchedulerDto, UpdatePreferencesDto } from './dto/notifications.dto.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
+import { MemoryEmailStore } from '../email/email-store.memory.js';
+import { UpdateEmailPreferencesDto } from './dto/notifications.dto.js';
 
 const LOG_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -29,8 +31,9 @@ function setup() {
   const auth = { validateAuthToken: vi.fn((h: string) => (h === 'Bearer good' ? 'user-1' : (() => { throw new UnauthorizedException(); })())) };
   const scheduler = { runDue: vi.fn().mockResolvedValue({ due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, planned: [] }) };
   const triggers = { maintenanceNotice: vi.fn().mockResolvedValue(3), announce: vi.fn().mockResolvedValue(5), offerViewed: vi.fn().mockResolvedValue(undefined) };
-  const controller = new NotificationsController(service as any, auth as any, scheduler as any, inbox as any, triggers as any);
-  return { service, auth, controller, scheduler, inbox, triggers };
+  const emailStore = new MemoryEmailStore();
+  const controller = new NotificationsController(service as any, auth as any, scheduler as any, inbox as any, triggers as any, emailStore);
+  return { service, auth, controller, scheduler, inbox, triggers, emailStore };
 }
 
 const pipe = new ValidationPipe(NOTIFICATIONS_VALIDATION);
@@ -275,5 +278,30 @@ describe('NotificationsController offer viewed', () => {
     const { controller, triggers } = setup();
     await controller.offerViewed('Bearer good');
     expect(triggers.offerViewed).toHaveBeenCalledWith('user-1');
+  });
+});
+
+describe('email preferences', () => {
+  it('reads both email kinds as on until the learner unsubscribes', async () => {
+    const { controller, emailStore } = setup();
+    expect(await controller.getEmailPreferences('Bearer good')).toEqual({ weeklyReport: true, reminders: true });
+    await emailStore.unsubscribe('user-1', 'progress');
+    expect(await controller.getEmailPreferences('Bearer good')).toEqual({ weeklyReport: false, reminders: true });
+  });
+
+  it('turns each kind off and back on, and answers with the new state', async () => {
+    const { controller, emailStore } = setup();
+    expect(await controller.updateEmailPreferences({ reminders: false }, 'Bearer good')).toEqual({ weeklyReport: true, reminders: false });
+    expect(await emailStore.isUnsubscribed('user-1', 'reminders')).toBe(true);
+    expect(await controller.updateEmailPreferences({ reminders: true, weeklyReport: false }, 'Bearer good')).toEqual({ weeklyReport: false, reminders: true });
+    expect(await emailStore.isUnsubscribed('user-1', 'reminders')).toBe(false);
+  });
+
+  it('needs a signed-in learner and rejects unknown fields', async () => {
+    const { controller } = setup();
+    await expect(controller.getEmailPreferences(undefined)).rejects.toBeInstanceOf(UnauthorizedException);
+    const pipe = new ValidationPipe(NOTIFICATIONS_VALIDATION);
+    await expect(pipe.transform({ offers: true }, { type: 'body', metatype: UpdateEmailPreferencesDto })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(pipe.transform({ reminders: 'yes' }, { type: 'body', metatype: UpdateEmailPreferencesDto })).rejects.toBeInstanceOf(BadRequestException);
   });
 });

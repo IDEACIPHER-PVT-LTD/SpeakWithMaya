@@ -117,6 +117,8 @@ export interface EmailStore {
   isUnsubscribed(userId: string, category: EmailCategory): Promise<boolean>;
   /** Idempotent. */
   unsubscribe(userId: string, category: EmailCategory): Promise<void>;
+  /** The learner's invoices, newest first. */
+  invoicesFor(userId: string, limit: number): Promise<InvoiceRow[]>;
   /** Undoes an unsubscribe ("Subscribe again" on the unsubscribe page). */
   resubscribe(userId: string, category: EmailCategory): Promise<void>;
   /** Marketing emails sent to the learner at or after `since`. */

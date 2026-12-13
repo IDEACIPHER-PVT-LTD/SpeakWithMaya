@@ -108,6 +108,10 @@ export class MemoryEmailStore implements EmailStore {
     return [...this.recipients].filter(([, r]) => r.email?.trim().toLowerCase() === want).map(([id]) => id);
   }
 
+  async invoicesFor(userId: string, limit: number): Promise<InvoiceRow[]> {
+    return this.invoices.filter((i) => i.userId === userId).sort((a, b) => b.paidAt.getTime() - a.paidAt.getTime()).slice(0, limit);
+  }
+
   async resubscribe(userId: string, category: EmailCategory): Promise<void> {
     this.unsubscribes.delete(`${userId}:${category}`);
   }

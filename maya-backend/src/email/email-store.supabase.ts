@@ -10,6 +10,24 @@ const hashOf = (email: string) => createHash('sha256').update(email.trim().toLow
 
 const UNIQUE_VIOLATION = '23505';
 
+function invoiceFromRow(r: any): InvoiceRow {
+  return {
+    userId: r.user_id,
+    invoiceNo: r.invoice_no,
+    orderId: r.order_id,
+    items: r.items ?? [],
+    amount: Number(r.amount),
+    currency: 'LKR',
+    paidAt: new Date(r.paid_at),
+    cardBrand: r.card_brand,
+    cardLast4: r.card_last4,
+    payherePaymentId: r.payhere_payment_id,
+    periodStart: r.period_start,
+    periodEnd: r.period_end,
+    nextPayment: r.next_payment,
+  };
+}
+
 function fail(what: string, error: { message: string }): never {
   throw new Error(`${what}: ${error.message}`);
 }
@@ -90,23 +108,13 @@ export class SupabaseEmailStore implements EmailStore {
   async invoice(invoiceNo: string): Promise<InvoiceRow | null> {
     const { data, error } = await this.db.from('invoices').select('*').eq('invoice_no', invoiceNo).maybeSingle();
     if (error) fail('invoices read', error);
-    if (!data) return null;
-    const r: any = data;
-    return {
-      userId: r.user_id,
-      invoiceNo: r.invoice_no,
-      orderId: r.order_id,
-      items: r.items ?? [],
-      amount: Number(r.amount),
-      currency: 'LKR',
-      paidAt: new Date(r.paid_at),
-      cardBrand: r.card_brand,
-      cardLast4: r.card_last4,
-      payherePaymentId: r.payhere_payment_id,
-      periodStart: r.period_start,
-      periodEnd: r.period_end,
-      nextPayment: r.next_payment,
-    };
+    return data ? invoiceFromRow(data) : null;
+  }
+
+  async invoicesFor(userId: string, limit: number): Promise<InvoiceRow[]> {
+    const { data, error } = await this.db.from('invoices').select('*').eq('user_id', userId).order('paid_at', { ascending: false }).limit(limit);
+    if (error) fail('invoices list', error);
+    return (data ?? []).map(invoiceFromRow);
   }
 
   async recipient(userId: string): Promise<Recipient> {

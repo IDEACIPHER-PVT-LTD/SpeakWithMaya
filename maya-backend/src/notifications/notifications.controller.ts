@@ -1,7 +1,8 @@
-import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, NotFoundException, Param, Post, Put, UnauthorizedException, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, Inject, NotFoundException, Param, Post, Put, UnauthorizedException, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import type { ValidationPipeOptions } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
+import { EMAIL_STORE, type EmailStore } from '../email/email-store.js';
 import { NotificationsService, type PreferencesPatch } from './notifications.service.js';
 import { NotificationScheduler } from './notification-scheduler.js';
 import { expiryFor } from './messages.js';
@@ -17,6 +18,7 @@ import {
   RegisterDeviceDto,
   RunSchedulerDto,
   UnregisterDeviceDto,
+  UpdateEmailPreferencesDto,
   UpdatePreferencesDto,
 } from './dto/notifications.dto.js';
 
@@ -31,6 +33,7 @@ export class NotificationsController {
     private readonly scheduler: NotificationScheduler,
     private readonly inboxService: InboxService,
     private readonly triggers: NotificationTriggers,
+    @Inject(EMAIL_STORE) private readonly emailStore: EmailStore,
   ) {}
 
   private userFrom(authHeader?: string): string {
@@ -64,6 +67,28 @@ export class NotificationsController {
     if (dto.offers !== undefined) patch.offers = dto.offers;
     if (dto.reminderHour !== undefined) patch.reminderHour = dto.reminderHour;
     return this.notifications.updatePreferences(userId, patch, dto.source ?? 'settings');
+  }
+
+  /** Which emails the learner gets: true = subscribed. The same rows the unsubscribe links write. */
+  @Get('notifications/email-preferences')
+  async getEmailPreferences(@Headers('authorization') auth?: string): Promise<{ weeklyReport: boolean; reminders: boolean }> {
+    return this.emailPrefs(this.userFrom(auth));
+  }
+
+  @Put('notifications/email-preferences')
+  async updateEmailPreferences(@Body() dto: UpdateEmailPreferencesDto, @Headers('authorization') auth?: string) {
+    const userId = this.userFrom(auth);
+    const changes: [boolean | undefined, 'progress' | 'reminders'][] = [[dto.weeklyReport, 'progress'], [dto.reminders, 'reminders']];
+    for (const [on, category] of changes) {
+      if (on === true) await this.emailStore.resubscribe(userId, category);
+      if (on === false) await this.emailStore.unsubscribe(userId, category);
+    }
+    return this.emailPrefs(userId);
+  }
+
+  private async emailPrefs(userId: string): Promise<{ weeklyReport: boolean; reminders: boolean }> {
+    const [progressOff, remindersOff] = await Promise.all([this.emailStore.isUnsubscribed(userId, 'progress'), this.emailStore.isUnsubscribed(userId, 'reminders')]);
+    return { weeklyReport: !progressOff, reminders: !remindersOff };
   }
 
   @Post('notifications/events')

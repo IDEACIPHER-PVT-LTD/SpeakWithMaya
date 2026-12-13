@@ -5,12 +5,15 @@ import type { EmailCategory } from './email-store.js';
  * Stateless links in email: base64url(JSON payload) + "." + base64url(HMAC-SHA256(payload)).
  * `confirm` carries the hash of the address it was made for, so changing the address voids it.
  * `unsub` never expires (unsubscribe links must keep working).
+ * `invoice` opens one invoice PDF (`i` = invoice number) for an hour, so the app can open it in a browser.
  */
 export interface LinkPayload {
   u: string;
-  p: 'confirm' | 'unsub';
+  p: 'confirm' | 'unsub' | 'invoice';
   c?: EmailCategory;
   h?: string;
+  /** Invoice number (`invoice` links). */
+  i?: string;
   /** Expiry, seconds since epoch. */
   exp?: number;
 }
@@ -35,7 +38,7 @@ export function verifyToken(secret: string, token: string, now: Date = new Date(
   } catch {
     return null;
   }
-  if (!p || typeof p.u !== 'string' || (p.p !== 'confirm' && p.p !== 'unsub')) return null;
+  if (!p || typeof p.u !== 'string' || !['confirm', 'unsub', 'invoice'].includes(p.p)) return null;
   if (p.exp !== undefined && (typeof p.exp !== 'number' || p.exp * 1000 < now.getTime())) return null;
   return p as LinkPayload;
 }

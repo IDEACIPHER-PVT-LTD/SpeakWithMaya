@@ -196,4 +196,13 @@ describe('SupabaseEmailStore address state', () => {
     await new SupabaseEmailStore(db).resubscribe('u1', 'progress');
     expect(calls).toEqual([['from', ['email_unsubscribes']], ['delete', []], ['eq', ['user_id', 'u1']], ['eq', ['category', 'progress']]]);
   });
+
+  it('invoicesFor lists the learner’s invoices newest first', async () => {
+    const { db, calls } = fakeDb({ data: [{ user_id: 'u1', invoice_no: 'A', order_id: 'A', items: [], amount: '750.00', paid_at: now.toISOString() }], error: null });
+    const list = await new SupabaseEmailStore(db).invoicesFor('u1', 50);
+    expect(list).toMatchObject([{ invoiceNo: 'A', amount: 750, paidAt: now }]);
+    expect(calls).toContainEqual(['eq', ['user_id', 'u1']]);
+    expect(calls).toContainEqual(['order', ['paid_at', { ascending: false }]]);
+    expect(calls).toContainEqual(['limit', [50]]);
+  });
 });
