@@ -9,7 +9,10 @@ import type {
   Platform,
   PrefsRow,
   XpRows,
+  LearnerProfileFacts,
+  SubscriptionFactsRow,
 } from './notification-store.js';
+import { OFFER_VIEWED_TYPE } from './notification-store.js';
 import type { PracticeSession } from './practice.js';
 
 interface MemoryLogRow extends NewLogRow {
@@ -30,6 +33,8 @@ export class MemoryNotificationStore implements NotificationStore {
   languages = new Map<string, string>();
   tiers = new Map<string, string>();
   killSwitch = false;
+  profiles = new Map<string, LearnerProfileFacts>();
+  subscriptions = new Map<string, SubscriptionFactsRow>();
   xp: XpRows = { progressRows: [], sessionRows: [], xpEventRows: [] };
   private dedupe = new Set<string>();
 
@@ -164,5 +169,20 @@ export class MemoryNotificationStore implements NotificationStore {
   }
   async dailyGoals(userIds: string[]): Promise<Map<string, number>> {
     return new Map(userIds.filter((u) => this.goals.has(u)).map((u) => [u, this.goals.get(u)!]));
+  }
+  async learnerFacts(userIds: string[]): Promise<Map<string, LearnerProfileFacts>> {
+    return new Map(userIds.filter((u) => this.profiles.has(u)).map((u) => [u, this.profiles.get(u)!]));
+  }
+  async subscriptionFacts(userIds: string[]): Promise<Map<string, SubscriptionFactsRow>> {
+    return new Map(userIds.filter((u) => this.subscriptions.has(u)).map((u) => [u, this.subscriptions.get(u)!]));
+  }
+  async offerViews(userIds: string[], since: Date): Promise<Map<string, Date>> {
+    const out = new Map<string, Date>();
+    for (const r of this.log) {
+      if (r.type !== OFFER_VIEWED_TYPE || !userIds.includes(r.userId) || r.sentAt < since) continue;
+      const prev = out.get(r.userId);
+      if (!prev || r.sentAt > prev) out.set(r.userId, r.sentAt);
+    }
+    return out;
   }
 }

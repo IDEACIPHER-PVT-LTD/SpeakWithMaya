@@ -412,3 +412,40 @@ describe('NotificationScheduler in-app (Phase 3 Part A)', () => {
     expect(inboxStore.rows).toHaveLength(0);
   });
 });
+
+describe('NotificationScheduler Part B rows', () => {
+  const free = (t: string) => {
+    for (let i = 0; ; i++) if (!inHoldout(`pb-${i}`, t) && !inHoldout(`pb-${i}`, 'daily_reminder')) return `pb-${i}`;
+  };
+  const A = free('day2_nudge');
+  const B = free('premium_ending');
+  it('day 2 replaces the daily reminder for a learner who started yesterday', async () => {
+    const { store, sender, learner, run, inboxStore } = setup();
+    await learner(A, ['2026-12-11'], 18);
+    store.profiles.set(A, { signupAt: new Date('2026-12-11T09:00:00+05:30'), tier: 'starter', planStatus: 'active', periodEnd: null });
+    const r = await run(SAT_1800);
+    expect(r.sent).toBe(1);
+    expect(sender.calls[0].msg.title).toBe('අද ඔයාගේ දෙවෙනි දවස! ✨');
+    expect(inboxStore.rows.map((x) => x.type)).toEqual(['day2_nudge']);
+  });
+
+  it('Premium ending goes out at 10:00 even with reminders off', async () => {
+    const { store, sender, run } = setup();
+    await store.upsertDevice(B, 'web', 'tok-b');
+    await store.savePrefs(B, { reminders: false, progress: false, offers: false, reminderHour: null, offersConsentAt: null, offersConsentSource: null });
+    store.sessions.set(B, [session('2026-12-10')]);
+    store.profiles.set(B, { signupAt: new Date('2026-10-01T00:00:00Z'), tier: 'premium', planStatus: 'canceled', periodEnd: new Date('2026-12-14T09:00:00+05:30') });
+    const r = await run(new Date('2026-12-12T10:00:00+05:30'));
+    expect(r.sent).toBe(1);
+    expect(sender.calls[0].msg.title).toBe('ඔයාගේ Premium දවස් 2කින් ඉවරයි');
+  });
+
+  it('dry run lists the Part B rows without sending', async () => {
+    const { store, sender, learner, run } = setup();
+    await learner(A, ['2026-12-11'], 18);
+    store.profiles.set(A, { signupAt: new Date('2026-12-11T09:00:00+05:30'), tier: 'starter', planStatus: 'active', periodEnd: null });
+    const r = await run(SAT_1800, { dryRun: true });
+    expect(r.planned).toEqual([{ userId: A, type: 'day2_nudge' }]);
+    expect(sender.calls).toHaveLength(0);
+  });
+});

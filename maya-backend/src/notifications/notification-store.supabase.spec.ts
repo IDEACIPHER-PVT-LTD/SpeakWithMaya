@@ -289,3 +289,29 @@ describe('SupabaseNotificationStore Phase 3 reads', () => {
     expect(calls).toContainEqual(['in', ['user_id', ['a']]]);
   });
 });
+
+describe('SupabaseNotificationStore Part B facts', () => {
+  it('learnerFacts maps profiles', async () => {
+    const { db } = fakeDb({ data: [{ id: 'u1', created_at: '2026-12-01T00:00:00Z', plan_tier: 'premium', plan_status: 'canceled', minutes_reset_at: '2026-12-15T00:00:00Z' }], error: null });
+    const m = await new SupabaseNotificationStore(db).learnerFacts(['u1']);
+    expect(m.get('u1')).toEqual({ signupAt: new Date('2026-12-01T00:00:00Z'), tier: 'premium', planStatus: 'canceled', periodEnd: new Date('2026-12-15T00:00:00Z') });
+  });
+
+  it('subscriptionFacts keeps the newest subscription per learner', async () => {
+    const { db } = fakeDb({
+      data: [
+        { user_id: 'u1', status: 'ACTIVE', intro_cycles_remaining: 0, installments_paid: 1, next_billing_date: '2026-12-18', created_at: '2026-11-18T00:00:00Z' },
+        { user_id: 'u1', status: 'CANCELLED', intro_cycles_remaining: 1, installments_paid: 0, next_billing_date: null, created_at: '2026-10-01T00:00:00Z' },
+      ],
+      error: null,
+    });
+    const m = await new SupabaseNotificationStore(db).subscriptionFacts(['u1']);
+    expect(m.get('u1')).toEqual({ status: 'ACTIVE', introCyclesRemaining: 0, installmentsPaid: 1, nextBillingDate: '2026-12-18' });
+  });
+
+  it('offerViews keeps the newest view per learner', async () => {
+    const { db } = fakeDb({ data: [{ user_id: 'u1', sent_at: '2026-12-10T10:00:00Z' }, { user_id: 'u1', sent_at: '2026-12-08T10:00:00Z' }], error: null });
+    const m = await new SupabaseNotificationStore(db).offerViews(['u1'], new Date('2026-12-01T00:00:00Z'));
+    expect(m.get('u1')).toEqual(new Date('2026-12-10T10:00:00Z'));
+  });
+});

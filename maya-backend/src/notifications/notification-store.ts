@@ -12,6 +12,25 @@ export interface XpRows {
 
 export type Platform = 'web' | 'android' | 'ios';
 
+/** Profile facts the Part B schedule needs. */
+export interface LearnerProfileFacts {
+  signupAt: Date | null;
+  tier: string | null;
+  planStatus: string | null;
+  /** profiles.minutes_reset_at: end of the current paid period for Premium. */
+  periodEnd: Date | null;
+}
+
+export interface SubscriptionFactsRow {
+  status: string;
+  introCyclesRemaining: number;
+  installmentsPaid: number;
+  nextBillingDate: string | null;
+}
+
+/** Log type written when a learner opens the intro offer (POST /v1/notifications/offer-viewed). */
+export const OFFER_VIEWED_TYPE = 'offer_viewed';
+
 export interface PrefsRow {
   reminders: boolean;
   progress: boolean;
@@ -108,6 +127,12 @@ export interface NotificationStore {
   dailyGoals(userIds: string[]): Promise<Map<string, number>>;
   /** profiles.native_language; learners without one are missing. */
   nativeLanguages(userIds: string[]): Promise<Map<string, string>>;
+  /** Sign-up time, plan and paid-period end from profiles; learners without a profile are missing. */
+  learnerFacts(userIds: string[]): Promise<Map<string, LearnerProfileFacts>>;
+  /** The newest card subscription of each learner. */
+  subscriptionFacts(userIds: string[]): Promise<Map<string, SubscriptionFactsRow>>;
+  /** The newest intro-offer view (in-app log row) since `since`, per learner. */
+  offerViews(userIds: string[], since: Date): Promise<Map<string, Date>>;
   /** Held rows whose send time has come, oldest first. */
   dueDeferred(now: Date, limit: number): Promise<DeferredRow[]>;
   /** Moves a held row to 'sending' (sent_at = now) if it is still held; true only for the run that won. */

@@ -1,4 +1,7 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { PlanCatalogService } from '../billing/plan-catalog.service.js';
+import { dueCatalogueRows, type DueRow } from './catalogue-schedule.js';
+import type { PremiumConfig } from '../billing/plan-rules.js';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import {
@@ -89,6 +92,8 @@ export class NotificationScheduler {
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService,
     private readonly inbox: InboxService,
+    /** Prices and intro months for billing and upgrade texts (plan catalogue). */
+    @Optional() private readonly plans?: PlanCatalogService,
   ) {}
 
   @Cron('0 */15 * * * *')
@@ -108,6 +113,7 @@ export class NotificationScheduler {
 
   async runDue(now: Date, opts: { dryRun?: boolean } = {}): Promise<RunReport> {
     const report: RunReport = { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [] };
+    this.premiumCfg = null;
     const today = colomboDate(now);
     const { hour, sunday } = colomboClock(now);
     if (!opts.dryRun) {
@@ -156,11 +162,14 @@ export class NotificationScheduler {
       const batch = userIds.slice(i, i + BATCH);
       // Whether a nudge is due depends on the learner's sessions (usual hour, streak), so the
       // whole batch is loaded; three queries per 200 learners.
-      const [prefs, sessions, languages, xpRows] = await Promise.all([
+      const [prefs, sessions, languages, xpRows, profiles, subs, offerViews] = await Promise.all([
         this.store.getPrefsMany(batch),
         this.store.practiceSessions(batch, since),
         this.store.nativeLanguages(batch),
         weeklyHour ? this.store.xpRows(batch, weekStart) : null,
+        this.store.learnerFacts(batch),
+        this.store.subscriptionFacts(batch),
+        this.store.offerViews(batch, since),
       ]);
       // The week's XP, by the same rules as the leaderboard and the level badge.
       const weekXp = xpRows ? computeXpByUser(xpRows, weekStart.getTime()).period : new Map<string, number>();
@@ -170,7 +179,26 @@ export class NotificationScheduler {
         const list = sessions.get(u) ?? [];
         const lang = languageOf(languages.get(u));
         const outgoing: { n: OutgoingNotification; type: InAppType; ctx: { streak: number; daysAway: number; week?: WeekStats } }[] = [];
-        if (p?.reminders ?? true) {
+        const prof = profiles.get(u);
+        const rows: DueRow[] = dueCatalogueRows(
+          {
+            now,
+            reminderHour: reminderHourOf(p?.reminderHour, usualPracticeHour(list)),
+            sessions: list,
+            signupAt: prof?.signupAt ?? null,
+            tier: prof?.tier ?? null,
+            planStatus: prof?.planStatus ?? null,
+            periodEnd: prof?.periodEnd ?? null,
+            sub: subs.get(u) ?? null,
+            remindersOn: p?.reminders ?? true,
+            offersOn: p?.offers ?? false,
+            offerViewedAt: offerViews.get(u) ?? null,
+          },
+          { introMonths: (await this.premiumConfig())?.introMonths },
+        );
+        // A getting-started nudge takes the place of the day's reminder (one reminder a day).
+        const startNudge = rows.some((r) => r.type === 'day2_nudge' || r.type === 'day3_nudge');
+        if ((p?.reminders ?? true) && !startNudge) {
           const days = practiceDays(list);
           const type = chooseDailyNudge(days, today);
           const dueHour = type === 'streak_risk' ? STREAK_RISK_HOUR : reminderHourOf(p?.reminderHour, usualPracticeHour(list));
@@ -206,7 +234,37 @@ export class NotificationScheduler {
           });
         }
         for (const o of outgoing) await this.deliver(u, o.type, o.ctx, o.n, report, dryRun);
+        for (const r of rows) await this.deliverCatalogue(u, r, report, dryRun);
       }
+    }
+  }
+
+  private premiumCfg: Promise<PremiumConfig | null> | null = null;
+  /** The plan catalogue, read once per run (null without one: price texts are then not sent). */
+  private premiumConfig(): Promise<PremiumConfig | null> {
+    if (!this.premiumCfg) this.premiumCfg = this.plans ? this.plans.getPremiumConfig().catch(() => null) : Promise.resolve(null);
+    return this.premiumCfg;
+  }
+
+  private async deliverCatalogue(userId: string, row: DueRow, report: RunReport, dryRun: boolean): Promise<void> {
+    const cfg = await this.premiumConfig();
+    const ctx = { ...row.ctx };
+    if (row.type === 'intro_ending' || row.type === 'upgrade_intro') {
+      if (!cfg) return; // never send a price we could not read
+      ctx.price = formatLkr(cfg.priceLkr);
+      ctx.introPrice = formatLkr(cfg.introPriceLkr);
+    }
+    report.due++;
+    if (dryRun) {
+      report.planned.push({ userId, type: row.type });
+      return;
+    }
+    try {
+      const { push: status } = await this.notifications.notifyCatalogue(userId, row.type, ctx, { key: row.key });
+      countStatus(report, status);
+    } catch (e) {
+      report.failed++;
+      this.logger.warn(`Scheduler: ${row.type} for ${userId} failed: ${(e as Error).message}`);
     }
   }
 
@@ -225,11 +283,7 @@ export class NotificationScheduler {
     }
     try {
       const { push: status } = await this.notifications.notify(userId, { type, ctx, push: n });
-      if (status === 'sent') report.sent++;
-      else if (status === 'in_app') report.inApp++;
-      else if (status === 'duplicate') report.duplicate++;
-      else if (status.startsWith('skipped:') || status === 'deferred') report.skipped++;
-      else report.failed++;
+      countStatus(report, status);
     } catch (e) {
       report.failed++;
       this.logger.warn(`Scheduler: ${n.type} for ${userId} failed: ${(e as Error).message}`);
@@ -238,6 +292,16 @@ export class NotificationScheduler {
 }
 
 /** Minutes, practice days and the practised dates over the 7 Colombo days ending today. */
+function countStatus(report: RunReport, status: string): void {
+  if (status === 'sent') report.sent++;
+  else if (status === 'in_app') report.inApp++;
+  else if (status === 'duplicate') report.duplicate++;
+  else if (status.startsWith('skipped:') || status === 'deferred' || status === 'none') report.skipped++;
+  else report.failed++;
+}
+
+const formatLkr = (n: number) => `LKR ${n.toLocaleString('en-US')}`;
+
 function lastSevenDays(sessions: PracticeSession[], today: string): Omit<WeekStats, 'xp'> {
   const first = addDays(today, -6);
   const inWeek = sessions.filter((s) => {

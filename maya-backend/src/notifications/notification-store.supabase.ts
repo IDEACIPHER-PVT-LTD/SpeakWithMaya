@@ -10,7 +10,10 @@ import type {
   Platform,
   PrefsRow,
   XpRows,
+  LearnerProfileFacts,
+  SubscriptionFactsRow,
 } from './notification-store.js';
+import { OFFER_VIEWED_TYPE } from './notification-store.js';
 import type { PracticeSession } from './practice.js';
 
 const PAGE = 1000; // PostgREST's default row limit
@@ -333,6 +336,57 @@ export class SupabaseNotificationStore implements NotificationStore {
       for (const r of (data ?? []) as any[]) {
         if (typeof r.daily_goal_minutes === 'number') out.set(r.id, r.daily_goal_minutes);
       }
+    }
+    return out;
+  }
+
+  async learnerFacts(userIds: string[]): Promise<Map<string, LearnerProfileFacts>> {
+    const out = new Map<string, LearnerProfileFacts>();
+    const date = (v: unknown) => (typeof v === 'string' && v ? new Date(v) : null);
+    for (const ids of chunks(userIds, ID_CHUNK)) {
+      const { data, error } = await this.db.from('profiles').select('id, created_at, plan_tier, plan_status, minutes_reset_at').in('id', ids);
+      this.check('learnerFacts', error);
+      for (const r of (data ?? []) as any[]) {
+        out.set(r.id, { signupAt: date(r.created_at), tier: r.plan_tier ?? null, planStatus: r.plan_status ?? null, periodEnd: date(r.minutes_reset_at) });
+      }
+    }
+    return out;
+  }
+
+  async subscriptionFacts(userIds: string[]): Promise<Map<string, SubscriptionFactsRow>> {
+    const out = new Map<string, SubscriptionFactsRow>();
+    for (const ids of chunks(userIds, ID_CHUNK)) {
+      const { data, error } = await this.db
+        .from('subscriptions')
+        .select('user_id, status, intro_cycles_remaining, installments_paid, next_billing_date, created_at')
+        .in('user_id', ids)
+        .order('created_at', { ascending: false });
+      this.check('subscriptionFacts', error);
+      for (const r of (data ?? []) as any[]) {
+        if (out.has(r.user_id)) continue; // newest first
+        out.set(r.user_id, {
+          status: String(r.status ?? ''),
+          introCyclesRemaining: Number(r.intro_cycles_remaining) || 0,
+          installmentsPaid: Number(r.installments_paid) || 0,
+          nextBillingDate: r.next_billing_date ?? null,
+        });
+      }
+    }
+    return out;
+  }
+
+  async offerViews(userIds: string[], since: Date): Promise<Map<string, Date>> {
+    const out = new Map<string, Date>();
+    for (const ids of chunks(userIds, ID_CHUNK)) {
+      const { data, error } = await this.db
+        .from('notification_log')
+        .select('user_id, sent_at')
+        .eq('type', OFFER_VIEWED_TYPE)
+        .in('user_id', ids)
+        .gte('sent_at', since.toISOString())
+        .order('sent_at', { ascending: false });
+      this.check('offerViews', error);
+      for (const r of (data ?? []) as any[]) if (!out.has(r.user_id)) out.set(r.user_id, new Date(r.sent_at));
     }
     return out;
   }
