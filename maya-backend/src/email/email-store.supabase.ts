@@ -1,0 +1,162 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { EmailKind, EmailStore, InvoiceRow, NewOutboxRow, OrderFacts, OutboxRow, Recipient, SubFacts } from './email-store.js';
+
+const UNIQUE_VIOLATION = '23505';
+
+function fail(what: string, error: { message: string }): never {
+  throw new Error(`${what}: ${error.message}`);
+}
+
+/** EmailStore on Supabase tables email_outbox and invoices (migration 040). */
+export class SupabaseEmailStore implements EmailStore {
+  constructor(private readonly db: SupabaseClient) {}
+
+  async enqueue(row: NewOutboxRow): Promise<boolean> {
+    const { error } = await this.db
+      .from('email_outbox')
+      .insert({ user_id: row.userId, kind: row.kind, idem_key: row.idemKey, payload: row.payload });
+    if (!error) return true;
+    if (error.code === UNIQUE_VIOLATION) return false;
+    fail('email_outbox insert', error);
+  }
+
+  async due(now: Date, limit: number): Promise<OutboxRow[]> {
+    const { data, error } = await this.db
+      .from('email_outbox')
+      .select('id, user_id, kind, idem_key, payload, status, attempts, next_attempt_at')
+      .eq('status', 'queued')
+      .lte('next_attempt_at', now.toISOString())
+      .order('next_attempt_at', { ascending: true })
+      .limit(limit);
+    if (error) fail('email_outbox due', error);
+    return (data ?? []).map((r: any) => ({
+      id: r.id,
+      userId: r.user_id,
+      kind: r.kind as EmailKind,
+      idemKey: r.idem_key,
+      payload: r.payload ?? {},
+      status: r.status,
+      attempts: r.attempts ?? 0,
+      nextAttemptAt: new Date(r.next_attempt_at),
+    }));
+  }
+
+  private async update(id: string, patch: Record<string, unknown>): Promise<void> {
+    const { error } = await this.db.from('email_outbox').update(patch).eq('id', id);
+    if (error) fail('email_outbox update', error);
+  }
+
+  markSent(id: string, providerId: string, now: Date): Promise<void> {
+    return this.update(id, { status: 'sent', provider_id: providerId, sent_at: now.toISOString(), last_error: null });
+  }
+
+  markRetry(id: string, attempts: number, nextAttemptAt: Date, error: string): Promise<void> {
+    return this.update(id, { attempts, next_attempt_at: nextAttemptAt.toISOString(), last_error: error.slice(0, 500) });
+  }
+
+  markFinal(id: string, status: 'failed' | 'skipped', attempts: number, error: string): Promise<void> {
+    return this.update(id, { status, attempts, last_error: error.slice(0, 500) });
+  }
+
+  async insertInvoice(inv: InvoiceRow): Promise<boolean> {
+    const { error } = await this.db.from('invoices').insert({
+      user_id: inv.userId,
+      invoice_no: inv.invoiceNo,
+      order_id: inv.orderId,
+      items: inv.items,
+      amount: inv.amount,
+      currency: inv.currency,
+      paid_at: inv.paidAt.toISOString(),
+      card_brand: inv.cardBrand,
+      card_last4: inv.cardLast4,
+      payhere_payment_id: inv.payherePaymentId,
+      period_start: inv.periodStart,
+      period_end: inv.periodEnd,
+      next_payment: inv.nextPayment,
+    });
+    if (!error) return true;
+    if (error.code === UNIQUE_VIOLATION) return false;
+    fail('invoices insert', error);
+  }
+
+  async invoice(invoiceNo: string): Promise<InvoiceRow | null> {
+    const { data, error } = await this.db.from('invoices').select('*').eq('invoice_no', invoiceNo).maybeSingle();
+    if (error) fail('invoices read', error);
+    if (!data) return null;
+    const r: any = data;
+    return {
+      userId: r.user_id,
+      invoiceNo: r.invoice_no,
+      orderId: r.order_id,
+      items: r.items ?? [],
+      amount: Number(r.amount),
+      currency: 'LKR',
+      paidAt: new Date(r.paid_at),
+      cardBrand: r.card_brand,
+      cardLast4: r.card_last4,
+      payherePaymentId: r.payhere_payment_id,
+      periodStart: r.period_start,
+      periodEnd: r.period_end,
+      nextPayment: r.next_payment,
+    };
+  }
+
+  async recipient(userId: string): Promise<Recipient> {
+    const { data, error } = await this.db
+      .from('profiles')
+      .select('email, display_name, phone_number')
+      .eq('id', userId)
+      .maybeSingle();
+    if (error) fail('profiles read', error);
+    const r: any = data ?? {};
+    return { email: r.email?.trim() || null, name: r.display_name?.trim() || null, phone: r.phone_number || null };
+  }
+
+  async uninvoicedOrders(since: Date, limit: number): Promise<OrderFacts[]> {
+    const { data, error } = await this.db
+      .from('orders')
+      .select(
+        'user_id, gateway_payment_id, order_type, payment_gateway, status, amount_lkr, hints_credited, minutes_credited, subscription_id, created_at, payhere_payment_id, raw_payload',
+      )
+      .eq('status', 'completed')
+      .ilike('payment_gateway', 'payhere%')
+      .gte('created_at', since.toISOString())
+      .order('created_at', { ascending: true })
+      .limit(limit);
+    if (error) fail('orders read', error);
+    const rows = (data ?? []).filter((r: any) => r.gateway_payment_id);
+    if (!rows.length) return [];
+
+    const ids = rows.map((r: any) => r.gateway_payment_id as string);
+    const { data: done, error: invErr } = await this.db.from('invoices').select('order_id').in('order_id', ids);
+    if (invErr) fail('invoices read', invErr);
+    const invoiced = new Set((done ?? []).map((d: any) => d.order_id));
+
+    return rows
+      .filter((r: any) => !invoiced.has(r.gateway_payment_id))
+      .map((r: any) => ({
+        userId: r.user_id,
+        orderId: r.gateway_payment_id,
+        orderType: r.order_type ?? '',
+        gateway: r.payment_gateway ?? '',
+        status: r.status,
+        amountLkr: Number(r.amount_lkr) || 0,
+        hintsCredited: Number(r.hints_credited) || 0,
+        minutesCredited: Number(r.minutes_credited) || 0,
+        subscriptionId: r.subscription_id ?? null,
+        createdAt: new Date(r.created_at),
+        payherePaymentId: r.payhere_payment_id ?? null,
+        rawPayload: r.raw_payload ?? {},
+      }));
+  }
+
+  async subscriptionFacts(subscriptionId: string | null, userId: string): Promise<SubFacts | null> {
+    let q = this.db.from('subscriptions').select('next_billing_date, card_masked, payment_method');
+    q = subscriptionId ? q.eq('id', subscriptionId) : q.eq('user_id', userId).order('created_at', { ascending: false }).limit(1);
+    const { data, error } = await q.maybeSingle();
+    if (error) fail('subscriptions read', error);
+    if (!data) return null;
+    const r: any = data;
+    return { nextBillingDate: r.next_billing_date ?? null, cardMasked: r.card_masked ?? null, method: r.payment_method ?? null };
+  }
+}

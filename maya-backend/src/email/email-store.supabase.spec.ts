@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { SupabaseEmailStore } from './email-store.supabase.js';
+
+type Result = { data: unknown; error: { code?: string; message: string } | null };
+
+/** Records every query-builder call; each awaited query resolves with the next result in `results`. */
+function fakeDb(...results: Result[]) {
+  const calls: [string, unknown[]][] = [];
+  let next = 0;
+  const builder: any = new Proxy(
+    {},
+    {
+      get(_t, prop: string) {
+        if (prop === 'then') return (resolve: (v: unknown) => void) => resolve(results[Math.min(next++, results.length - 1)]);
+        return (...args: unknown[]) => {
+          calls.push([prop, args]);
+          return builder;
+        };
+      },
+    },
+  );
+  return { db: { from: (table: string) => (calls.push(['from', [table]]), builder) } as any, calls };
+}
+
+const now = new Date('2026-12-13T10:00:00Z');
+
+describe('SupabaseEmailStore', () => {
+  it('enqueue inserts a queued row', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    expect(await new SupabaseEmailStore(db).enqueue({ userId: 'u1', kind: 'receipt', idemKey: 'receipt/A', payload: { invoiceNo: 'A' } })).toBe(true);
+    expect(calls).toContainEqual(['from', ['email_outbox']]);
+    expect(calls).toContainEqual(['insert', [{ user_id: 'u1', kind: 'receipt', idem_key: 'receipt/A', payload: { invoiceNo: 'A' } }]]);
+  });
+
+  it('enqueue returns false on a duplicate key', async () => {
+    const { db } = fakeDb({ data: null, error: { code: '23505', message: 'duplicate' } });
+    expect(await new SupabaseEmailStore(db).enqueue({ userId: 'u1', kind: 'receipt', idemKey: 'k', payload: {} })).toBe(false);
+  });
+
+  it('enqueue throws on other errors', async () => {
+    const { db } = fakeDb({ data: null, error: { code: '42P01', message: 'missing table' } });
+    await expect(new SupabaseEmailStore(db).enqueue({ userId: 'u1', kind: 'receipt', idemKey: 'k', payload: {} })).rejects.toThrow('missing table');
+  });
+
+  it('due filters queued rows that are due, oldest first, and maps them', async () => {
+    const { db, calls } = fakeDb({
+      data: [{ id: 'o1', user_id: 'u1', kind: 'receipt', idem_key: 'k', payload: { a: 1 }, status: 'queued', attempts: 2, next_attempt_at: now.toISOString() }],
+      error: null,
+    });
+    const rows = await new SupabaseEmailStore(db).due(now, 25);
+    expect(calls).toContainEqual(['eq', ['status', 'queued']]);
+    expect(calls).toContainEqual(['lte', ['next_attempt_at', now.toISOString()]]);
+    expect(calls).toContainEqual(['order', ['next_attempt_at', { ascending: true }]]);
+    expect(calls).toContainEqual(['limit', [25]]);
+    expect(rows).toEqual([{ id: 'o1', userId: 'u1', kind: 'receipt', idemKey: 'k', payload: { a: 1 }, status: 'queued', attempts: 2, nextAttemptAt: now }]);
+  });
+
+  it('markSent records the provider id', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseEmailStore(db).markSent('o1', 'em_1', now);
+    expect(calls).toContainEqual(['update', [{ status: 'sent', provider_id: 'em_1', sent_at: now.toISOString(), last_error: null }]]);
+    expect(calls).toContainEqual(['eq', ['id', 'o1']]);
+  });
+
+  it('insertInvoice writes snake_case and returns false on a duplicate order', async () => {
+    const { db, calls } = fakeDb({ data: null, error: { code: '23505', message: 'dup' } });
+    const ok = await new SupabaseEmailStore(db).insertInvoice({
+      userId: 'u1',
+      invoiceNo: 'A',
+      orderId: 'A',
+      items: [],
+      amount: 1990,
+      currency: 'LKR',
+      paidAt: now,
+      cardBrand: 'Visa',
+      cardLast4: '4242',
+      payherePaymentId: 'p',
+      periodStart: '2026-12-13',
+      periodEnd: '2027-01-12',
+      nextPayment: '2027-01-13',
+    });
+    expect(ok).toBe(false);
+    expect(calls).toContainEqual(['from', ['invoices']]);
+    const insert = calls.find(([m]) => m === 'insert')![1][0] as Record<string, unknown>;
+    expect(insert).toMatchObject({ user_id: 'u1', invoice_no: 'A', order_id: 'A', paid_at: now.toISOString(), period_end: '2027-01-12', card_last4: '4242' });
+  });
+
+  it('uninvoicedOrders reads completed PayHere orders since the cutoff and drops invoiced ones', async () => {
+    const { db, calls } = fakeDb(
+      {
+        data: [
+          { user_id: 'u1', gateway_payment_id: 'A', order_type: 'hint_topup', payment_gateway: 'payhere', status: 'completed', amount_lkr: '590.00', hints_credited: 20, minutes_credited: 0, subscription_id: null, created_at: now.toISOString(), payhere_payment_id: 'p', raw_payload: { method: 'VISA' } },
+          { user_id: 'u1', gateway_payment_id: 'B', order_type: 'hint_topup', payment_gateway: 'payhere', status: 'completed', amount_lkr: 590, hints_credited: 20, minutes_credited: 0, subscription_id: null, created_at: now.toISOString(), payhere_payment_id: 'p', raw_payload: null },
+        ],
+        error: null,
+      },
+      { data: [{ order_id: 'B' }], error: null },
+    );
+    const orders = await new SupabaseEmailStore(db).uninvoicedOrders(now, 50);
+    expect(calls).toContainEqual(['eq', ['status', 'completed']]);
+    expect(calls).toContainEqual(['ilike', ['payment_gateway', 'payhere%']]);
+    expect(calls).toContainEqual(['gte', ['created_at', now.toISOString()]]);
+    expect(calls).toContainEqual(['in', ['order_id', ['A', 'B']]]);
+    expect(orders).toEqual([
+      { userId: 'u1', orderId: 'A', orderType: 'hint_topup', gateway: 'payhere', status: 'completed', amountLkr: 590, hintsCredited: 20, minutesCredited: 0, subscriptionId: null, createdAt: now, payherePaymentId: 'p', rawPayload: { method: 'VISA' } },
+    ]);
+  });
+
+  it('recipient reads the profile', async () => {
+    const { db, calls } = fakeDb({ data: { email: 'a@b.c', display_name: 'Tharindu', phone_number: '+9477' }, error: null });
+    expect(await new SupabaseEmailStore(db).recipient('u1')).toEqual({ email: 'a@b.c', name: 'Tharindu', phone: '+9477' });
+    expect(calls).toContainEqual(['from', ['profiles']]);
+  });
+});
