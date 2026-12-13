@@ -28,3 +28,9 @@ export function weekRangeLabel(from: string, to: string): string {
   const b = parts(to);
   return a.m === b.m ? `${a.d} to ${b.d} ${b.m}` : `${a.d} ${a.m} to ${b.d} ${b.m}`;
 }
+
+/** "You practised **4 days**" with the days in blue (canvas WeekSheet); the plain title for a week with none. */
+export function weekTitle(days: number): { lead: string; highlight: string } {
+  if (days <= 0) return { lead: 'Your week with Maya', highlight: '' };
+  return { lead: 'You practised ', highlight: days === 1 ? '1 day' : `${days} days` };
+}

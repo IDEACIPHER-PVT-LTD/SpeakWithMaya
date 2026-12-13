@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { weekDots, weekRangeLabel } from './week-dots';
+import { weekDots, weekRangeLabel, weekTitle } from './week-dots';
 
 describe('weekDots', () => {
   it("marks the practised days Monday to Sunday of the week ending on 'to'", () => {
@@ -22,4 +22,10 @@ describe('weekDots', () => {
 describe('weekRangeLabel', () => {
   it('one month', () => expect(weekRangeLabel('2026-12-07', '2026-12-13')).toBe('7 to 13 Dec'));
   it('across months', () => expect(weekRangeLabel('2026-11-30', '2026-12-06')).toBe('30 Nov to 6 Dec'));
+});
+
+describe('weekTitle', () => {
+  it('highlights the days practised', () => expect(weekTitle(4)).toEqual({ lead: 'You practised ', highlight: '4 days' }));
+  it('one day is singular', () => expect(weekTitle(1)).toEqual({ lead: 'You practised ', highlight: '1 day' }));
+  it('no days falls back to the plain title', () => expect(weekTitle(0)).toEqual({ lead: 'Your week with Maya', highlight: '' }));
 });

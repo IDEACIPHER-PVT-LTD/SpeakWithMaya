@@ -1,12 +1,12 @@
 import React from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { PracticeIntent, YourWeekStore, useYourWeek } from '@/services/notifications/inbox-store';
 import { useActiveConversation } from '@/services/store/active-conversation-store';
-import { weekDots, weekRangeLabel } from './week-dots';
+import { weekDots, weekRangeLabel, weekTitle } from './week-dots';
 import { practiceLabel } from './practice-label';
 
 const THUMB = require('@/assets/images/mayathumb.png');
@@ -20,10 +20,10 @@ interface WeekPayload {
   to?: string;
 }
 
-function Tile({ value, label }: { value: string; label: string }) {
+function Tile({ value, label, accent }: { value: string; label: string; accent?: boolean }) {
   return (
     <View style={styles.tile}>
-      <Text style={styles.tileValue}>{value}</Text>
+      <Text style={[styles.tileValue, accent && styles.tileValueAccent]}>{value}</Text>
       <Text style={styles.tileLabel}>{label}</Text>
     </View>
   );
@@ -47,22 +47,20 @@ export function YourWeekHost() {
   };
   const dots = w.to ? weekDots(w.practisedDays ?? [], w.to) : [];
   const xp = w.xp ?? 0;
+  const title = weekTitle(w.days ?? 0);
 
   const content = (
     <>
       <View style={[styles.head, isDesktop && styles.headDesktop]}>
-        <Image source={THUMB} style={styles.picture} resizeMode="contain" />
-        <View style={styles.headText}>
-          <Text style={styles.title} accessibilityRole="header">
-            Your week with Maya
-          </Text>
-          {w.from && w.to ? <Text style={styles.range}>{weekRangeLabel(w.from, w.to)}</Text> : null}
+        <View style={styles.pictureWrap}>
+          <View style={styles.glow} />
+          <Image source={THUMB} style={styles.picture} resizeMode="contain" />
         </View>
-      </View>
-      <View style={styles.tiles}>
-        <Tile value={String(w.days ?? 0)} label="days practised" />
-        <Tile value={String(w.minutes ?? 0)} label="minutes" />
-        {xp > 0 && <Tile value={`+${xp}`} label="XP" />}
+        <Text style={styles.title} accessibilityRole="header">
+          {title.lead}
+          {title.highlight ? <Text style={styles.titleHighlight}>{title.highlight}</Text> : null}
+        </Text>
+        {w.from && w.to ? <Text style={styles.range}>Your week with Maya, {weekRangeLabel(w.from, w.to)}</Text> : null}
       </View>
       {dots.length > 0 && (
         <View style={styles.dots}>
@@ -74,6 +72,10 @@ export function YourWeekHost() {
           ))}
         </View>
       )}
+      <View style={styles.tiles}>
+        <Tile value={String(w.minutes ?? 0)} label="minutes with Maya" />
+        {xp > 0 && <Tile value={`+${xp}`} label="XP earned" accent />}
+      </View>
       <Pressable onPress={practise} accessibilityRole="button" style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
         <Text style={styles.buttonText}>{practiceLabel(conv)}</Text>
       </Pressable>
@@ -135,16 +137,27 @@ const styles = StyleSheet.create({
   panelContent: { padding: 28, gap: 14 },
   close: { position: 'absolute', top: 22, right: 22, zIndex: 2, width: 34, height: 34, borderRadius: 17, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
   handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: '#E2E8F0' },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  headDesktop: { marginTop: 8, paddingRight: 40 },
-  picture: { width: 64, height: 64 },
-  headText: { flex: 1 },
-  title: { ...fontStyle('outfit', 'bold'), fontSize: 22, color: '#0C1B33' },
-  range: { ...fontStyle('inter', 'regular'), fontSize: 13, color: '#64748b' },
-  tiles: { flexDirection: 'row', gap: 8 },
-  tile: { flex: 1, padding: 12, borderRadius: 16, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#e2e8f0' },
-  tileValue: { ...fontStyle('inter', 'extraBold'), fontSize: 22, color: '#0f172a' },
-  tileLabel: { ...fontStyle('inter', 'regular'), fontSize: 11.5, color: '#64748b' },
+  head: { alignItems: 'center', gap: 4 },
+  headDesktop: { marginTop: 8 },
+  pictureWrap: { width: 170, height: 130, alignItems: 'center', justifyContent: 'center', marginBottom: -6 },
+  glow: {
+    position: 'absolute',
+    bottom: 10,
+    width: 170,
+    height: 90,
+    borderRadius: 85,
+    backgroundColor: 'rgba(59, 130, 246, 0.16)',
+    filter: Platform.OS === 'web' ? 'blur(22px)' : undefined,
+  },
+  picture: { width: 170, height: 130 },
+  title: { ...fontStyle('outfit', 'bold'), fontSize: 24, lineHeight: 32, color: '#0C1B33', textAlign: 'center' },
+  titleHighlight: { color: '#2563EB' },
+  range: { ...fontStyle('inter', 'semiBold'), fontSize: 14, lineHeight: 21, color: '#64748B', textAlign: 'center' },
+  tiles: { flexDirection: 'row', gap: 10 },
+  tile: { flex: 1, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#e2e8f0' },
+  tileValue: { ...fontStyle('outfit', 'bold'), fontSize: 22, lineHeight: 28, color: '#0C1B33' },
+  tileValueAccent: { color: '#2563EB' },
+  tileLabel: { ...fontStyle('inter', 'medium'), fontSize: 12.5, color: '#64748B' },
   dots: { flexDirection: 'row', justifyContent: 'space-between', padding: 14, borderRadius: 16, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' },
   dotCol: { alignItems: 'center', gap: 5 },
   dot: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#F1F5F9', borderWidth: 1.5, borderColor: '#E2E8F0', alignItems: 'center', justifyContent: 'center' },
