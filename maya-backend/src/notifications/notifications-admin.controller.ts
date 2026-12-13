@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Put, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Put, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
 import { AdminSendsService, type SendHistoryItem } from './admin-sends.service.js';
@@ -6,7 +6,9 @@ import type { Audience } from './notification-admin-store.js';
 import { NotificationTextsService } from './notification-texts.service.js';
 import { NotificationsService } from './notifications.service.js';
 import { NOTIFICATIONS_VALIDATION } from './notifications.controller.js';
-import { AdminAudienceDto, AdminAudiencePreviewDto, AdminCustomSendDto, TextKeyParam, UpdateNotificationTextDto } from './dto/admin-notifications.dto.js';
+import { AdminAudienceDto, AdminAudiencePreviewDto, AdminCustomSendDto, SetLanguageModeDto, TextKeyParam, UpdateNotificationTextDto, type CustomTextDto } from './dto/admin-notifications.dto.js';
+import type { LanguageMode } from './notification-language.js';
+import type { Text } from './notification-texts.js';
 
 const BY = 'admin';
 
@@ -23,8 +25,16 @@ export class NotificationsAdminController {
   ) {}
 
   @Get('overview')
-  async overview(): Promise<{ killSwitch: boolean }> {
-    return { killSwitch: await this.notifications.killSwitchOn() };
+  async overview(): Promise<{ killSwitch: boolean; languageMode: LanguageMode }> {
+    const [killSwitch, languageMode] = await Promise.all([this.notifications.killSwitchOn(), this.notifications.languageMode()]);
+    return { killSwitch, languageMode };
+  }
+
+  /** Which language learners get messages in: Sinhala, English, or by country. */
+  @Put('language')
+  async setLanguage(@Body() dto: SetLanguageModeDto): Promise<{ languageMode: LanguageMode }> {
+    await this.notifications.setLanguageMode(dto.mode, BY);
+    return { languageMode: dto.mode };
   }
 
   /** Every automatic message: its code text, placeholders and the admin's version (if any). */
@@ -56,7 +66,7 @@ export class NotificationsAdminController {
   @HttpCode(200)
   async send(@Body() dto: AdminCustomSendDto): Promise<{ id: string; learners: number }> {
     const audience = await this.audience(dto.audience);
-    return this.sends.send({ title: dto.title.trim(), body: dto.body.trim(), link: dto.link || null, kind: dto.kind, audience }, BY);
+    return this.sends.send({ si: written(dto.si, 'Sinhala'), en: written(dto.en, 'English'), link: dto.link || null, kind: dto.kind, audience }, BY);
   }
 
   @Get('custom')
@@ -74,4 +84,13 @@ export class NotificationsAdminController {
     if (a.kind === 'all') return { kind: 'all', plan };
     return { kind: a.kind, days: a.days!, plan };
   }
+}
+
+/** The trimmed text of one language, null when left blank; half-written text is refused. */
+function written(t: CustomTextDto | null | undefined, name: string): Text | null {
+  const title = t?.title.trim() ?? '';
+  const body = t?.body.trim() ?? '';
+  if (!title && !body) return null;
+  if (!title || !body) throw new BadRequestException(`Write both a title and a message in ${name}, or leave both empty.`);
+  return { title, body };
 }

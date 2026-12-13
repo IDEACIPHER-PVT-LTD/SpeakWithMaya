@@ -9,7 +9,6 @@ import {
   NUDGE_COOLDOWN_HOURS,
   WEEKLY_COOLDOWN_HOURS,
   expiryFor,
-  languageOf,
   nudgeMessage,
   weeklySummaryMessage,
   type Lang,
@@ -173,7 +172,7 @@ export class NotificationScheduler {
       const [prefs, sessions, languages, xpRows, profiles, subs, offerViews] = await Promise.all([
         this.store.getPrefsMany(batch),
         this.store.practiceSessions(batch, since),
-        this.store.nativeLanguages(batch),
+        this.notifications.languagesFor(batch),
         weeklyHour ? this.store.xpRows(batch, weekStart) : null,
         this.store.learnerFacts(batch),
         this.store.subscriptionFacts(batch),
@@ -185,7 +184,7 @@ export class NotificationScheduler {
       for (const u of batch) {
         const p = prefs.get(u);
         const list = sessions.get(u) ?? [];
-        const lang = languageOf(languages.get(u));
+        const lang = languages.get(u) ?? 'si';
         const outgoing: { n: OutgoingNotification; type: InAppType; ctx: { streak: number; daysAway: number; week?: WeekStats } }[] = [];
         const prof = profiles.get(u);
         const rows: DueRow[] = dueCatalogueRows(

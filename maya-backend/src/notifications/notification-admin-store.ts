@@ -1,4 +1,4 @@
-import type { TextOverride } from './notification-texts.js';
+import type { Text, TextOverride } from './notification-texts.js';
 
 /** Who a custom message goes to. Plans: 'premium' is every paid tier. */
 export type PlanFilter = 'all' | 'starter' | 'premium';
@@ -12,8 +12,9 @@ export type SendKind = 'news' | 'offer';
 
 export interface AdminSendRow {
   id: string;
-  title: string;
-  body: string;
+  /** The Sinhala and English text; at least one is set. Each learner gets theirs, or the other one. */
+  si: Text | null;
+  en: Text | null;
   link: string | null;
   kind: SendKind;
   audience: Audience;

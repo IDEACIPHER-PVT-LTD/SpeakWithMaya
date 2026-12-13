@@ -269,11 +269,13 @@ describe('NotificationScheduler Phase 2 alignment', () => {
     expect((await run(SAT_2000)).sent).toBe(1);
   });
 
-  it('sends in Sinhala by default and English for native_language english', async () => {
+  it('sends in Sinhala by default, and by country English to non-Sri Lankan numbers', async () => {
     const { sender, store, learner, run } = setup();
     await learner(A, ['2026-12-11']);
     await learner(B, ['2026-12-11']);
-    store.languages.set(B, 'english');
+    store.phones.set(A, '+94771234567');
+    store.phones.set(B, '+447700900123');
+    store.languageMode = 'country';
     await run(SAT_1800);
     const byToken = new Map(sender.calls.map((c) => [c.tokens[0], c.msg.title]));
     expect(byToken.get(`tok-${A}`)).toBe('අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀');
@@ -283,14 +285,16 @@ describe('NotificationScheduler Phase 2 alignment', () => {
   it("numbers come from the learner's sessions", async () => {
     const { sender, store, learner, run } = setup();
     await learner(A, ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
-    store.languages.set(A, 'english');
+    store.phones.set(A, '+447700900123');
+    store.languageMode = 'country';
     await run(SAT_2000);
     expect(sender.calls[0].msg.title).toBe("Don't lose your 4-day streak! 🔥");
     expect(sender.calls[0].msg.body.startsWith('4 days of practice in a row!')).toBe(true);
 
     const week = setup();
     await week.learner(B, []);
-    week.store.languages.set(B, 'english');
+    week.store.phones.set(B, '+447700900123');
+    week.store.languageMode = 'country';
     // 7 min 30 s + 4 min 10 s + 1 min 5 s = 12 min 45 s → 12 minutes, on 2 days.
     week.store.sessions.set(B, [
       sessionAt('2026-12-08', '18:00', 450),
@@ -304,7 +308,8 @@ describe('NotificationScheduler Phase 2 alignment', () => {
   it('win-back gives the real days away', async () => {
     const { sender, store, learner, run } = setup();
     await learner(A, ['2026-12-09']);
-    store.languages.set(A, 'english');
+    store.phones.set(A, '+447700900123');
+    store.languageMode = 'country';
     await run(SAT_1800);
     expect(sender.calls[0].msg.body).toContain("It's been 3 days since");
   });

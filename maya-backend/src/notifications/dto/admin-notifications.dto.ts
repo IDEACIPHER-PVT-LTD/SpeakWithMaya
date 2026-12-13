@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { LANGUAGE_MODES, type LanguageMode } from '../notification-language.js';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 /** App path only (same rule as the test push): "/x", never another site. */
 const APP_PATH = /^\/(?![/\\])[^\s\\]*$/;
@@ -58,9 +59,27 @@ export class AdminAudiencePreviewDto {
   audience!: AdminAudienceDto;
 }
 
+/** One language of a custom message; both blank means not written in that language. */
+export class CustomTextDto {
+  @IsString() @MaxLength(80) title!: string;
+  @IsString() @MaxLength(200) body!: string;
+}
+
+export class SetLanguageModeDto {
+  @IsIn(LANGUAGE_MODES)
+  mode!: LanguageMode;
+}
+
 export class AdminCustomSendDto extends AdminAudiencePreviewDto {
-  @IsString() @MinLength(1) @MaxLength(80) title!: string;
-  @IsString() @MinLength(1) @MaxLength(200) body!: string;
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CustomTextDto)
+  si?: CustomTextDto | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CustomTextDto)
+  en?: CustomTextDto | null;
 
   @IsOptional()
   @IsString()

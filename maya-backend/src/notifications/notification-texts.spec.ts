@@ -25,10 +25,16 @@ describe('textCatalogue', () => {
     expect(info('intro_ending').placeholders).toEqual(['date', 'price']);
   });
 
-  it('gives English only to messages that already have an English push', () => {
-    expect(info('daily_reminder').langs).toEqual(['si', 'en']);
-    expect(info('first_call_done').langs).toEqual(['si']);
-    expect(info('first_call_done').defaults.en).toBeUndefined();
+  it('every message has Sinhala and English, with English counts that bring their own word', () => {
+    for (const t of textCatalogue(NOW)) {
+      expect(t.langs, t.key).toEqual(['si', 'en']);
+      expect(t.defaults.en?.title, t.key).toBeTruthy();
+    }
+    expect(info('first_call_done').defaults.en).toEqual({ title: 'Your first chat is done! 🎉', body: 'See how it went in your feedback.' });
+    expect(info('level_complete').defaults.en?.body).toBe("Great work! Level {nextLevel} is open, so let's talk about {nextLevelTitle}.");
+    expect(info('minutes_back').defaults.en?.body).toBe('You have {minutesText} again today. Shall we pick up where you left off?');
+    expect(info('streak_milestone').defaults.en?.title).toBe('{streak}-day streak! 🔥');
+    expect(info('streak_milestone').placeholders).toEqual(['streak', 'streakText']);
   });
 
   it('never lets billing messages be turned off', () => {
@@ -65,15 +71,20 @@ describe('applyTextOverride', () => {
   const push = { title: 'old', body: 'old body', link: '/dashboard' };
   const ov = (o: Partial<TextOverride>): TextOverride => ({ key: 'streak_risk', enabled: true, si: null, en: null, updatedAt: null, ...o });
 
-  it('replaces the Sinhala in-app text and the push in the learner language, with numbers filled', () => {
-    const r = applyTextOverride('streak_risk', ov({ si: { title: '{streak} si', body: 'b si' }, en: { title: '{streak} en', body: 'b en' } }), { streak: 4 }, content, push, 'en');
-    expect(r.content).toEqual({ title: '4 si', body: 'b si' });
-    expect(r.push).toEqual({ title: '4 en', body: 'b en', link: '/dashboard' });
+  it('replaces the in-app text and the push in the learner language, with numbers filled', () => {
+    const both = ov({ si: { title: '{streak} si', body: 'b si' }, en: { title: '{streak} en', body: 'b en' } });
+    const en = applyTextOverride('streak_risk', both, { streak: 4 }, content, push, 'en');
+    expect(en.content).toEqual({ title: '4 en', body: 'b en' });
+    expect(en.push).toEqual({ title: '4 en', body: 'b en', link: '/dashboard' });
+    const si = applyTextOverride('streak_risk', both, { streak: 4 }, content, push, 'si');
+    expect(si.content).toEqual({ title: '4 si', body: 'b si' });
+    expect(si.push?.title).toBe('4 si');
   });
 
-  it('keeps the code English when only Sinhala was edited', () => {
+  it('keeps the code text of a language that was not edited', () => {
     const r = applyTextOverride('streak_risk', ov({ si: { title: 'si', body: 'si' } }), { streak: 4 }, content, push, 'en');
     expect(r.push).toEqual(push);
+    expect(r.content).toEqual(content);
   });
 
   it('leaves the English weekly card alone and only changes the push', () => {

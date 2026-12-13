@@ -62,9 +62,9 @@ describe('NotificationTextsService', () => {
     await expect(texts.save('winback_3d', { enabled: true, si: { title: 'Hi', body: 'දවස් {daysAway}ක් days' }, en: null }, 'a')).resolves.not.toBeNull();
   });
 
-  it('refuses English for a message without an English push, and unknown keys', async () => {
+  it('takes English for any message, and refuses unknown keys', async () => {
     const { texts } = setup();
-    await expect(texts.save('first_call_done', { enabled: true, si: null, en: { title: 'a', body: 'b' } }, 'a')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(texts.save('first_call_done', { enabled: true, si: null, en: { title: 'Done!', body: 'Nice' } }, 'a')).resolves.toMatchObject({ en: { title: 'Done!' } });
     await expect(texts.save('nope', { enabled: true, si: null, en: null }, 'a')).rejects.toBeInstanceOf(NotFoundException);
   });
 
@@ -112,7 +112,7 @@ describe('NotificationsService with edited texts', () => {
     expect(inboxStore.rows).toHaveLength(0);
   });
 
-  it('a reminder push goes out in the learner language; the in-app item stays Sinhala', async () => {
+  it('a reminder goes out in the learner language, push and in-app item alike', async () => {
     const u = learner('streak_risk');
     const { texts, svc, store, sender, inboxStore } = setup();
     await store.upsertDevice(u, 'web', 'tok-1');
@@ -125,7 +125,7 @@ describe('NotificationsService with edited texts', () => {
       push: { type: 'streak_risk', category: 'reminders', cooldownHours: 0, message: nudgeMessage('streak_risk', ctx, 'en'), dedupeKey: 'k3', expiresAt: expiryFor('streak_risk', NOON) },
     });
     expect(sender.calls[0].title).toBe('en 5');
-    expect(inboxStore.rows[0].title).toBe('si 5');
+    expect(inboxStore.rows[0].title).toBe('en 5');
   });
 
   it('without edits the code text is sent unchanged', async () => {
@@ -134,5 +134,58 @@ describe('NotificationsService with edited texts', () => {
     await store.upsertDevice(u, 'web', 'tok-1');
     await svc.notifyCatalogue(u, 'week_away', {}, { key: 'k4' });
     expect(sender.calls[0].title).toBe('සතියක් ගෙවිලා ගියා නේද? 🌱');
+  });
+});
+
+describe('NotificationsService message language', () => {
+  const SL = '+94771234567';
+  const UK = '+447700900123';
+
+  it('is Sinhala for everyone until the admin changes it', async () => {
+    const u = learner('week_away');
+    const { svc, store, sender, inboxStore } = setup();
+    store.phones.set(u, UK);
+    await store.upsertDevice(u, 'web', 'tok-1');
+    expect(await svc.languageMode()).toBe('si');
+    await svc.notifyCatalogue(u, 'week_away', {}, { key: 'k1' });
+    expect(sender.calls[0].title).toBe('සතියක් ගෙවිලා ගියා නේද? 🌱');
+    expect(inboxStore.rows[0].title).toBe('සතියක් ගෙවිලා ගියා නේද? 🌱');
+  });
+
+  it('English for everyone: push and in-app item in English, Sri Lankans too', async () => {
+    const u = learner('week_away');
+    const { svc, store, sender, inboxStore } = setup();
+    store.phones.set(u, SL);
+    await store.upsertDevice(u, 'web', 'tok-1');
+    await svc.setLanguageMode('en', 'admin');
+    await svc.notifyCatalogue(u, 'week_away', {}, { key: 'k1' });
+    expect(sender.calls[0].title).toBe("It's been a week, hasn't it? 🌱");
+    expect(inboxStore.rows[0].title).toBe("It's been a week, hasn't it? 🌱");
+  });
+
+  it('by country: Sri Lankan numbers get Sinhala, others and learners without a number get English', async () => {
+    const { svc, store } = setup();
+    store.phones.set('sl', SL);
+    store.phones.set('uk', UK);
+    await svc.setLanguageMode('country', 'admin');
+    const langs = await svc.languagesFor(['sl', 'uk', 'none']);
+    expect(Object.fromEntries(langs)).toEqual({ sl: 'si', uk: 'en', none: 'en' });
+  });
+
+  it('an edited English text is used for English learners', async () => {
+    const u = learner('week_away');
+    const { svc, store, texts, sender, inboxStore } = setup();
+    store.phones.set(u, UK);
+    await store.upsertDevice(u, 'web', 'tok-1');
+    await svc.setLanguageMode('country', 'admin');
+    await texts.save('week_away', { enabled: true, si: null, en: { title: 'Miss you!', body: 'Come back' } }, 'a');
+    await svc.notifyCatalogue(u, 'week_away', {}, { key: 'k1' });
+    expect(sender.calls[0]).toMatchObject({ title: 'Miss you!', body: 'Come back' });
+    expect(inboxStore.rows[0]).toMatchObject({ title: 'Miss you!', body: 'Come back' });
+  });
+
+  it('refuses a mode it does not know', async () => {
+    const { svc } = setup();
+    await expect(svc.setLanguageMode('fr' as any, 'admin')).rejects.toThrow();
   });
 });

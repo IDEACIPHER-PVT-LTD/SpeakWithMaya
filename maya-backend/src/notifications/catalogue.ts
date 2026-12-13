@@ -3,6 +3,7 @@ import type { InAppContent } from './in-app-messages.js';
 import type { InboxAction, Surface } from './inbox-store.js';
 import { colomboDate } from './practice.js';
 import type { PushMessage } from './senders/push-sender.js';
+import type { Lang } from './messages.js';
 
 /**
  * Part B of the catalogue (canvas board "Catalogue", approved doc "How Maya's notifications
@@ -71,8 +72,6 @@ export interface CatalogueEntry {
   inboxExpiresAt: Date | null;
   /** FCM time to live for the push (devices drop it after this). */
   pushExpiresAt: Date;
-  /** English version of an in-app-only message (null when the in-app text is the push text). */
-  inAppEnglish: { title: string; body: string } | null;
 }
 
 const HOUR = 3_600_000;
@@ -96,8 +95,8 @@ interface Row {
   priority: number;
   /** In-app text when it differs from the push (in-app-only rows, admin text). */
   inApp?: { title: string; body: string };
-  /** The English version of an in-app-only text, kept beside the Sinhala one. */
-  en?: { title: string; body: string };
+  /** The English text, for the in-app item and the push alike (the Sinhala is `inApp` or the push). */
+  en: { title: string; body: string };
   cta?: string | null;
   action: InboxAction | null;
   payload?: Record<string, unknown> | null;
@@ -105,6 +104,8 @@ interface Row {
 }
 
 const p = (title: string, body: string, link = '/dashboard'): PushMessage => ({ title, body, link });
+
+const plural = (n: number | string, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
   const streak = c.streak ?? 0;
@@ -123,6 +124,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
             ? 'නියමයි! සතියක්ම එක දවසක්වත් මඟ නොහැර practice කළා. මේ විදියටම යමු! 💪'
             : `නියමයි! දවස් ${streak}ක්ම එක දවසක්වත් මඟ නොහැර practice කළා. මේ විදියටම යමු! 💪`,
         ),
+        en: { title: `${streak}-day streak! 🔥`, body: streak >= 7 ? 'Amazing! A whole week without missing a day. Keep it going! 💪' : `Amazing! ${plural(streak, 'day')} in a row without missing one. Keep it going! 💪` },
         surface: 'toast',
         priority: 0,
         action: route('/dashboard'),
@@ -138,6 +140,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
           c.nextLevelTitle ? `නියම වැඩක්! දැන් Level ${level + 1} open, ${c.nextLevelTitle} ගැන කතා කරමු.` : `නියම වැඩක්! දැන් Level ${level + 1} open.`,
           '/roadmap',
         ),
+        en: { title: `Level ${level} done! 🎉`, body: c.nextLevelTitle ? `Great work! Level ${level + 1} is open, so let's talk about ${c.nextLevelTitle}.` : `Great work! Level ${level + 1} is open.` },
         surface: 'toast',
         priority: 0,
         action: route('/roadmap'),
@@ -165,6 +168,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
       return {
         category: 'transactional',
         push: p('ඔයාගේ Premium payment එක fail වුණා ⚠️', 'Premium දිගටම use කරන්න card එක check කරලා ආයෙත් pay කරන්න.'),
+        en: { title: "Your Premium payment didn't go through ⚠️", body: 'Check your card and pay again to keep using Premium.' },
         surface: 'urgent',
         priority: 100,
         cta: 'Pay now',
@@ -178,6 +182,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
       return {
         category: 'transactional',
         push: p('ඔයාගේ Premium දවස් 2කින් ඉවරයි', 'ඊට පස්සේ ඔයා Starter එකට මාරු වෙනවා. Premium දිගටම ඕනේ නම් tap කරන්න.'),
+        en: { title: 'Your Premium ends in 2 days', body: "After that you'll move to Starter. Tap if you'd like to keep Premium." },
         surface: 'bell',
         priority: 0,
         action: PREMIUM,
@@ -187,38 +192,40 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
       return {
         category: 'transactional',
         push: p('ඔයාගේ intro price එක තව දවස් 5කින් ඉවරයි', `${c.date ?? ''} ඉඳන් Premium මාසෙකට ${c.price ?? ''}. විස්තර බලන්න tap කරන්න.`, '/account'),
+        en: { title: 'Your intro price ends in 5 days', body: `From ${c.date ?? ''}, Premium is ${c.price ?? ''} a month. Tap to see the details.` },
         surface: 'bell',
         priority: 0,
         action: route('/account'),
         expires: null,
       };
     case 'first_call_nudge':
-      return { category: 'reminders', push: p('මායා ඔයා එනකම් බලාගෙන ඉන්නවා 👋', 'පළවෙනි chat එකට විනාඩි 2ක් ඇති. අපි පටන් ගමුද? 😊'), surface: 'bell', priority: 0, action: route('/dashboard'), expires: after(now, DAY) };
+      return { category: 'reminders', push: p('මායා ඔයා එනකම් බලාගෙන ඉන්නවා 👋', 'පළවෙනි chat එකට විනාඩි 2ක් ඇති. අපි පටන් ගමුද? 😊'), en: { title: 'Maya is waiting for you 👋', body: 'Your first chat takes just 2 minutes. Shall we start? 😊' }, surface: 'bell', priority: 0, action: route('/dashboard'), expires: after(now, DAY) };
     case 'day2_nudge':
-      return { category: 'reminders', push: p('අද ඔයාගේ දෙවෙනි දවස! ✨', 'ඊයේ නියමෙට පටන් ගත්තා. අදත් මායා එක්ක පොඩි chat එකක් කරමුද? 😊'), surface: 'bell', priority: 0, action: route('/dashboard'), expires: nextMidnight(now) };
+      return { category: 'reminders', push: p('අද ඔයාගේ දෙවෙනි දවස! ✨', 'ඊයේ නියමෙට පටන් ගත්තා. අදත් මායා එක්ක පොඩි chat එකක් කරමුද? 😊'), en: { title: "It's your second day! ✨", body: 'You made a great start yesterday. Fancy another quick chat with Maya today? 😊' }, surface: 'bell', priority: 0, action: route('/dashboard'), expires: nextMidnight(now) };
     case 'day3_nudge':
-      return { category: 'reminders', push: p('තුන්වෙනි chat එකට ready ද? 💬', 'හැමදාම පොඩි chat එකක් කළොත් confidence එක ටිකෙන් ටික එනවා. අද එකක් කරමුද? 😊'), surface: 'bell', priority: 0, action: route('/dashboard'), expires: nextMidnight(now) };
+      return { category: 'reminders', push: p('තුන්වෙනි chat එකට ready ද? 💬', 'හැමදාම පොඩි chat එකක් කළොත් confidence එක ටිකෙන් ටික එනවා. අද එකක් කරමුද? 😊'), en: { title: 'Ready for your third chat? 💬', body: 'A short chat every day builds your confidence bit by bit. One today? 😊' }, surface: 'bell', priority: 0, action: route('/dashboard'), expires: nextMidnight(now) };
     case 'minutes_back':
-      return { category: 'reminders', push: p('ඔයාගේ talk time එක ආයෙත් ready! ⏰', `අද ආයෙත් විනාඩි ${c.minutes ?? 0}ක් තියෙනවා. ඊයේ නැවැත්තූ තැනින්ම පටන් ගමුද?`), surface: 'bell', priority: 0, action: route('/dashboard'), expires: colomboAt(now, '12:00') };
+      return { category: 'reminders', push: p('ඔයාගේ talk time එක ආයෙත් ready! ⏰', `අද ආයෙත් විනාඩි ${c.minutes ?? 0}ක් තියෙනවා. ඊයේ නැවැත්තූ තැනින්ම පටන් ගමුද?`), en: { title: 'Your talk time is back! ⏰', body: `You have ${plural(c.minutes ?? 0, 'minute')} again today. Shall we pick up where you left off?` }, surface: 'bell', priority: 0, action: route('/dashboard'), expires: colomboAt(now, '12:00') };
     case 'week_away':
-      return { category: 'reminders', push: p('සතියක් ගෙවිලා ගියා නේද? 🌱', 'මායා තාමත් ඔයා එනකම් බලාගෙන ඉන්නවා. අද විනාඩි 5ක chat එකකින් ආයෙත් පටන් ගමුද?'), surface: 'bell', priority: 0, action: route('/dashboard'), expires: after(now, 3 * DAY) };
+      return { category: 'reminders', push: p('සතියක් ගෙවිලා ගියා නේද? 🌱', 'මායා තාමත් ඔයා එනකම් බලාගෙන ඉන්නවා. අද විනාඩි 5ක chat එකකින් ආයෙත් පටන් ගමුද?'), en: { title: "It's been a week, hasn't it? 🌱", body: 'Maya is still here for you. Start again with a 5-minute chat today?' }, surface: 'bell', priority: 0, action: route('/dashboard'), expires: after(now, 3 * DAY) };
     case 'new_conversations':
-      return { category: 'progress', push: p(c.title ?? '', c.body ?? '', '/roadmap'), surface: 'foryou', priority: 10, cta: 'Try one now', action: route('/roadmap'), expires: after(now, 7 * DAY) };
+      return { category: 'progress', push: p(c.title ?? '', c.body ?? '', '/roadmap'), en: { title: c.title ?? '', body: c.body ?? '' }, surface: 'foryou', priority: 10, cta: 'Try one now', action: route('/roadmap'), expires: after(now, 7 * DAY) };
     case 'maintenance':
-      return { category: 'transactional', push: p(c.title ?? '', c.body ?? ''), surface: 'urgent', priority: 90, action: null, expires: c.endsAt ? new Date(c.endsAt) : after(now, DAY) };
+      return { category: 'transactional', push: p(c.title ?? '', c.body ?? ''), en: { title: c.title ?? '', body: c.body ?? '' }, surface: 'urgent', priority: 90, action: null, expires: c.endsAt ? new Date(c.endsAt) : after(now, DAY) };
     case 'upgrade_minutes':
-      return { category: 'offers', push: p('ඔයා හැමදාම practice කරනවා 💪', `Premium ගත්තොත් විනාඩි ${c.minutes ?? 0} limit එක ගැන හිතන්නවත් ඕනේ නැහැ.`), surface: 'bell', priority: 0, action: PREMIUM, expires: after(now, 3 * DAY) };
+      return { category: 'offers', push: p('ඔයා හැමදාම practice කරනවා 💪', `Premium ගත්තොත් විනාඩි ${c.minutes ?? 0} limit එක ගැන හිතන්නවත් ඕනේ නැහැ.`), en: { title: 'You practise every day 💪', body: `With Premium you won't need to think about the ${c.minutes ?? 0}-minute limit.` }, surface: 'bell', priority: 0, action: PREMIUM, expires: after(now, 3 * DAY) };
     case 'upgrade_intro':
-      return { category: 'offers', push: p('Intro price එක තාම තියෙනවා ⏳', `Premium පළවෙනි මාසෙට ${c.introPrice ?? ''}. විස්තර බලන්න tap කරන්න.`), surface: 'bell', priority: 0, action: PREMIUM, expires: after(now, 3 * DAY) };
+      return { category: 'offers', push: p('Intro price එක තාම තියෙනවා ⏳', `Premium පළවෙනි මාසෙට ${c.introPrice ?? ''}. විස්තර බලන්න tap කරන්න.`), en: { title: 'The intro price is still on ⏳', body: `Premium is ${c.introPrice ?? ''} for your first month. Tap to see the details.` }, surface: 'bell', priority: 0, action: PREMIUM, expires: after(now, 3 * DAY) };
   }
 }
 
-export function catalogueEntry(type: CatalogueType, ctx: CatalogueCtx, now: Date): CatalogueEntry {
+export function catalogueEntry(type: CatalogueType, ctx: CatalogueCtx, now: Date, lang: Lang = 'si'): CatalogueEntry {
   const r = row(type, ctx, now);
-  const text = r.inApp ?? { title: r.push?.title ?? '', body: r.push?.body ?? '' };
+  const sinhala = r.inApp ?? { title: r.push?.title ?? '', body: r.push?.body ?? '' };
+  const text = lang === 'en' ? r.en : sinhala;
   return {
     category: r.category,
-    push: r.push,
+    push: r.push && { ...r.push, title: text.title, body: text.body },
     inApp: {
       surface: r.surface,
       priority: r.priority,
@@ -230,6 +237,5 @@ export function catalogueEntry(type: CatalogueType, ctx: CatalogueCtx, now: Date
     },
     inboxExpiresAt: r.expires,
     pushExpiresAt: r.expires ?? after(now, PUSH_TTL_UNTIL_FIXED),
-    inAppEnglish: r.en ?? null,
   };
 }

@@ -1,10 +1,10 @@
 import type { InboxAction, Surface } from './inbox-store.js';
-import { nudgeMessage } from './messages.js';
+import { nudgeMessage, type Lang } from './messages.js';
 import type { CatalogueType } from './catalogue.js';
 
 /**
- * In-app message text. Sinhala for every learner (user decision, 2026-12-13), reusing the push
- * texts so the two never drift apart; the weekly report card is the one English exception.
+ * In-app message text, in the learner's language (Admin › Notifications sets which), reusing the
+ * push texts so the two never drift apart. The weekly report card is English for everyone.
  */
 
 export interface WeekStats {
@@ -34,12 +34,12 @@ const PRIORITY = { urgent: 100, weekly: 30, bell: 0 } as const;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function inAppMessage(type: Exclude<InAppType, CatalogueType>, ctx: { streak: number; daysAway: number; week?: WeekStats; title?: string; body?: string; link?: string }): InAppContent {
+export function inAppMessage(type: Exclude<InAppType, CatalogueType>, ctx: { streak: number; daysAway: number; week?: WeekStats; title?: string; body?: string; link?: string }, lang: Lang = 'si'): InAppContent {
   switch (type) {
     case 'daily_reminder':
     case 'streak_risk':
     case 'winback_3d': {
-      const m = nudgeMessage(type, ctx, 'si');
+      const m = nudgeMessage(type, ctx, lang);
       return {
         surface: 'bell',
         priority: PRIORITY.bell,

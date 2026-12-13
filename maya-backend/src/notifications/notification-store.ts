@@ -2,6 +2,7 @@ import type { Category, LogEntry } from './notification-policy.js';
 import type { PracticeSession } from './practice.js';
 import type { PushMessage } from './senders/push-sender.js';
 import type { XpEventRow, XpProgressRow, XpSessionRow } from '../common/xp-calculator.js';
+import type { LanguageMode } from './notification-language.js';
 
 /** The rows the shared XP calculator needs (same columns the leaderboard reads). */
 export interface XpRows {
@@ -93,6 +94,9 @@ export interface NotificationStore {
   savePrefs(userId: string, prefs: PrefsRow, now: Date): Promise<void>;
   getKillSwitch(): Promise<boolean>;
   setKillSwitch(on: boolean, by: string, now: Date): Promise<void>;
+  /** The message language setting (Admin › Notifications); Sinhala when unset or unreadable. */
+  getLanguageMode(): Promise<LanguageMode>;
+  setLanguageMode(mode: LanguageMode, by: string, now: Date): Promise<void>;
   /** Push log rows since `since`, newest first (in-app rows are left out). */
   recentLog(userId: string, since: Date): Promise<LogEntry[]>;
   /** New row id, or null when a row with the same (user, type, dedupeKey) already exists. */
@@ -125,8 +129,8 @@ export interface NotificationStore {
   practiceSessions(userIds: string[], since: Date): Promise<Map<string, PracticeSession[]>>;
   /** profiles.daily_goal_minutes; learners without one are missing. */
   dailyGoals(userIds: string[]): Promise<Map<string, number>>;
-  /** profiles.native_language; learners without one are missing. */
-  nativeLanguages(userIds: string[]): Promise<Map<string, string>>;
+  /** profiles.phone_number; learners without one are missing. */
+  phoneNumbers(userIds: string[]): Promise<Map<string, string>>;
   /** Sign-up time, plan and paid-period end from profiles; learners without a profile are missing. */
   learnerFacts(userIds: string[]): Promise<Map<string, LearnerProfileFacts>>;
   /** The newest card subscription of each learner. */

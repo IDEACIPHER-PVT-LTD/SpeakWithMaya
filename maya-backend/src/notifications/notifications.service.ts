@@ -10,6 +10,7 @@ import { NotificationTextsService } from './notification-texts.service.js';
 import { applyTextOverride, textKeyFor, textVars } from './notification-texts.js';
 import { catalogueEntry, isCatalogueType, type CatalogueCtx, type CatalogueType } from './catalogue.js';
 import type { Surface } from './inbox-store.js';
+import { LANGUAGE_MODES, languageFor, type LanguageMode } from './notification-language.js';
 
 export const NOTIFICATIONS_CLOCK = Symbol('NOTIFICATIONS_CLOCK');
 
@@ -139,16 +140,17 @@ export class NotificationsService {
    */
   async notify(userId: string, input: NotifyInput): Promise<{ inboxId: string | null; push: string }> {
     const now = this.clock();
-    const entry = isCatalogueType(input.type) ? catalogueEntry(input.type, input.ctx, now) : null;
+    const lang = input.lang ?? (await this.languagesFor([userId])).get(userId) ?? 'si';
+    const entry = isCatalogueType(input.type) ? catalogueEntry(input.type, input.ctx, now, lang) : null;
     const content = entry
       ? entry.inApp
-      : inAppMessage(input.type as Exclude<InAppType, CatalogueType>, { streak: 0, daysAway: 0, ...input.ctx });
+      : inAppMessage(input.type as Exclude<InAppType, CatalogueType>, { streak: 0, daysAway: 0, ...input.ctx }, lang);
     if (input.surface) content.surface = input.surface;
     const category = input.push?.category ?? entry?.category ?? IN_APP_CATEGORY[input.type as Exclude<InAppType, CatalogueType>];
     const { key: textKey, edited } = await this.editedText(input.type, input.ctx);
     if (edited && textKey) {
       if (!edited.enabled && category !== 'transactional') return { inboxId: null, push: 'skipped:turned_off' };
-      const r = applyTextOverride(textKey, edited, textVars(textKey, input.ctx), content, input.push?.message ?? null, input.lang ?? 'si');
+      const r = applyTextOverride(textKey, edited, textVars(textKey, input.ctx), content, input.push?.message ?? null, lang);
       content.title = r.content.title;
       content.body = r.content.body;
       if (input.push && r.push) input = { ...input, push: { ...input.push, message: r.push } };
@@ -210,11 +212,12 @@ export class NotificationsService {
     ctx: CatalogueCtx,
     opts: { key: string; surface?: Surface },
   ): Promise<{ inboxId: string | null; push: string }> {
-    const entry = catalogueEntry(type, ctx, this.clock());
+    const lang = (await this.languagesFor([userId])).get(userId) ?? 'si';
+    const entry = catalogueEntry(type, ctx, this.clock(), lang);
     const push: OutgoingNotification | null = entry.push
       ? { type, category: entry.category, cooldownHours: 0, message: entry.push, dedupeKey: opts.key, expiresAt: entry.pushExpiresAt }
       : null;
-    return this.notify(userId, { type, ctx, push, dedupeKey: opts.key, surface: opts.surface });
+    return this.notify(userId, { type, ctx, push, dedupeKey: opts.key, surface: opts.surface, lang });
   }
 
   /**
@@ -282,6 +285,24 @@ export class NotificationsService {
   async setKillSwitch(on: boolean, by: string): Promise<void> {
     await this.store.setKillSwitch(on, by, this.clock());
     this.logger.warn(`Notifications kill switch ${on ? 'ON' : 'OFF'} (by ${by})`);
+  }
+
+  /** The message language setting: Sinhala for everyone, English for everyone, or by country. */
+  languageMode(): Promise<LanguageMode> {
+    return this.store.getLanguageMode();
+  }
+
+  async setLanguageMode(mode: LanguageMode, by: string): Promise<void> {
+    if (!LANGUAGE_MODES.includes(mode)) throw new Error(`Unknown language mode: ${String(mode)}`);
+    await this.store.setLanguageMode(mode, by, this.clock());
+    this.logger.log(`Notification language set to ${mode} (by ${by})`);
+  }
+
+  /** Each learner's message language under the current setting (phone numbers only read when it is by country). */
+  async languagesFor(userIds: string[]): Promise<Map<string, Lang>> {
+    const mode = await this.store.getLanguageMode();
+    const phones = mode === 'country' ? await this.store.phoneNumbers(userIds) : new Map<string, string>();
+    return new Map(userIds.map((u) => [u, languageFor(mode, phones.get(u))]));
   }
 
   /**

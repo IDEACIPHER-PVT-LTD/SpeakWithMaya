@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { DEFAULT_LANGUAGE_MODE, LANGUAGE_MODES, type LanguageMode } from './notification-language.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Category, LogEntry } from './notification-policy.js';
 import type {
@@ -119,6 +120,24 @@ export class SupabaseNotificationStore implements NotificationStore {
       .from('notification_settings')
       .upsert({ id: 'global', kill_switch: on, updated_by: by, updated_at: now.toISOString() }, { onConflict: 'id' });
     this.check('setKillSwitch', error);
+  }
+
+  async getLanguageMode(): Promise<LanguageMode> {
+    const { data, error } = await this.db.from('notification_settings').select('language_mode').eq('id', 'global').maybeSingle();
+    if (error) {
+      // Before migration 043, or a read error: the launch default.
+      this.logger.warn(`Could not read notification language: ${error.message}. Using Sinhala.`);
+      return DEFAULT_LANGUAGE_MODE;
+    }
+    const mode = (data as { language_mode?: string } | null)?.language_mode;
+    return (LANGUAGE_MODES as string[]).includes(mode ?? '') ? (mode as LanguageMode) : DEFAULT_LANGUAGE_MODE;
+  }
+
+  async setLanguageMode(mode: LanguageMode, by: string, now: Date): Promise<void> {
+    const { error } = await this.db
+      .from('notification_settings')
+      .upsert({ id: 'global', language_mode: mode, updated_by: by, updated_at: now.toISOString() }, { onConflict: 'id' });
+    this.check('setLanguageMode', error);
   }
 
   async recentLog(userId: string, since: Date): Promise<LogEntry[]> {
@@ -391,13 +410,13 @@ export class SupabaseNotificationStore implements NotificationStore {
     return out;
   }
 
-  async nativeLanguages(userIds: string[]): Promise<Map<string, string>> {
+  async phoneNumbers(userIds: string[]): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     for (const ids of chunks(userIds, ID_CHUNK)) {
-      const { data, error } = await this.db.from('profiles').select('id, native_language').in('id', ids);
-      this.check('nativeLanguages', error);
+      const { data, error } = await this.db.from('profiles').select('id, phone_number').in('id', ids);
+      this.check('phoneNumbers', error);
       for (const r of (data ?? []) as any[]) {
-        if (typeof r.native_language === 'string') out.set(r.id, r.native_language);
+        if (typeof r.phone_number === 'string' && r.phone_number) out.set(r.id, r.phone_number);
       }
     }
     return out;

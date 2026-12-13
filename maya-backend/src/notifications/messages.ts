@@ -14,11 +14,6 @@ export type Lang = 'en' | 'si';
 export const NUDGE_COOLDOWN_HOURS = 20;
 export const WEEKLY_COOLDOWN_HOURS = 6 * 24;
 
-/** Sinhala is the default; English for learners whose first language is English or Tamil. */
-export function languageOf(native: string | null | undefined): Lang {
-  return native === 'english' || native === 'tamil' ? 'en' : 'si';
-}
-
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function nudgeMessage(type: NudgeType, ctx: { streak: number; daysAway: number }, lang: Lang): PushMessage {

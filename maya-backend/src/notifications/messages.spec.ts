@@ -1,17 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { expiryFor, languageOf, nudgeMessage, weeklySummaryMessage } from './messages.js';
+import { expiryFor, nudgeMessage, weeklySummaryMessage } from './messages.js';
 import type { PushMessage } from './senders/push-sender.js';
-
-describe('languageOf', () => {
-  it('languageOf maps profile values', () => {
-    expect(languageOf('sinhala')).toBe('si');
-    expect(languageOf(null)).toBe('si');
-    expect(languageOf(undefined)).toBe('si');
-    expect(languageOf('klingon')).toBe('si');
-    expect(languageOf('english')).toBe('en');
-    expect(languageOf('tamil')).toBe('en');
-  });
-});
 
 describe('nudgeMessage', () => {
   it('Sinhala missed-you fills the days away', () => {

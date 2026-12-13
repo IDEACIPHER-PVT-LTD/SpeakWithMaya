@@ -47,15 +47,27 @@ describe('NotificationsAdminController', () => {
 
   it('sends with the typed text trimmed and no link as null', async () => {
     const { ctrl, admin, sends } = setup();
-    const r = await ctrl.send({ title: ' Hi ', body: ' There ', kind: 'news', audience: { kind: 'all' } });
+    const r = await ctrl.send({ si: { title: ' Hi ', body: ' There ' }, kind: 'news', audience: { kind: 'all' } });
     await sends.processQueue();
     expect(r.learners).toBe(1);
-    expect(admin.sends[0]).toMatchObject({ title: 'Hi', body: 'There', link: null, audience: { kind: 'all', plan: 'all' } });
+    expect(admin.sends[0]).toMatchObject({ si: { title: 'Hi', body: 'There' }, en: null, link: null, audience: { kind: 'all', plan: 'all' } });
+  });
+
+  it('a language left blank is not saved', async () => {
+    const { ctrl, admin } = setup();
+    await ctrl.send({ si: { title: 'Hi', body: 'There' }, en: { title: ' ', body: '' }, kind: 'news', audience: { kind: 'all' } });
+    expect(admin.sends[0].en).toBeNull();
   });
 
   it('overview reports the kill switch', async () => {
     const { ctrl, store } = setup();
     await store.setKillSwitch(true);
-    expect(await ctrl.overview()).toEqual({ killSwitch: true });
+    expect(await ctrl.overview()).toEqual({ killSwitch: true, languageMode: 'si' });
+  });
+
+  it('sets the message language', async () => {
+    const { ctrl, store } = setup();
+    expect(await ctrl.setLanguage({ mode: 'country' })).toEqual({ languageMode: 'country' });
+    expect(store.languageMode).toBe('country');
   });
 });

@@ -97,19 +97,43 @@ describe('catalogueEntry', () => {
     }
   });
 
-  it('in-app-only messages show Sinhala and keep their English text beside it', () => {
+  it('Sinhala by default: in-app and push', () => {
     const e = catalogueEntry('first_call_done', ctx, NOW);
     expect(e.inApp.title).toBe('පළවෙනි chat එක ඉවරයි! 🎉');
-    expect(e.inAppEnglish).toEqual({ title: 'Your first chat is done! 🎉', body: 'See how it went in your feedback.' });
     expect(catalogueEntry('hints_low', ctx, NOW).inApp.title).toBe('තව hints 4ක් විතරයි');
     expect(catalogueEntry('out_of_hints', ctx, NOW).inApp.body).toBe('Premium එකේ මාසෙකට hints 50ක් තියෙනවා.');
     expect(catalogueEntry('daily_goal_done', ctx, NOW).inApp.body).toBe('අද විනාඩි 5ක් කතා කළා. නියම වැඩක්!');
-    for (const t of ['first_call_done', 'daily_goal_done', 'xp_level_up', 'welcome_premium', 'level2_preview', 'out_of_hints', 'hints_low', 'back_on_starter'] as const) {
-      const x = catalogueEntry(t, ctx, NOW);
-      expect(x.inApp.title, t).toMatch(/[\u0D80-\u0DFF]/); // Sinhala script
-      expect(x.inAppEnglish?.title, t).toMatch(/^[\x00-\x7F]*[^\u0D80-\u0DFF]*$/);
+    expect(catalogueEntry('week_away', ctx, NOW).push?.title).toMatch(/[\u0D80-\u0DFF]/);
+  });
+
+  it('every message has an English version, used for the in-app item and the push', () => {
+    const sinhala = /[\u0D80-\u0DFF]/;
+    for (const t of CATALOGUE_TYPES.filter((x) => x !== 'new_conversations' && x !== 'maintenance')) {
+      const si = catalogueEntry(t, ctx, NOW, 'si');
+      const en = catalogueEntry(t, ctx, NOW, 'en');
+      expect(si.inApp.title + si.inApp.body, t).toMatch(sinhala);
+      expect(en.inApp.title + en.inApp.body, t).not.toMatch(sinhala);
+      if (si.push) {
+        expect(en.push?.title, t).toBe(en.inApp.title);
+        expect(en.push?.body, t).toBe(en.inApp.body);
+        expect(en.push?.link, t).toBe(si.push.link);
+      }
+      // Only the words change: where it shows, what a tap does and when it expires stay the same.
+      expect({ ...en.inApp, title: '', body: '' }, t).toEqual({ ...si.inApp, title: '', body: '' });
+      expect(en.inboxExpiresAt, t).toEqual(si.inboxExpiresAt);
     }
-    expect(catalogueEntry('week_away', ctx, NOW).inAppEnglish).toBeNull(); // push text is the in-app text
+  });
+
+  it('English counts read right for one and for many', () => {
+    expect(catalogueEntry('minutes_back', { ...ctx, minutes: 1 }, NOW, 'en').push?.body).toContain('1 minute again');
+    expect(catalogueEntry('minutes_back', { ...ctx, minutes: 10 }, NOW, 'en').push?.body).toContain('10 minutes again');
+    expect(catalogueEntry('streak_milestone', { ...ctx, streak: 3 }, NOW, 'en').push?.body).toContain('3 days in a row');
+    expect(catalogueEntry('level_complete', ctx, NOW, 'en').push?.body).toBe("Great work! Level 2 is open, so let's talk about office small talk.");
+  });
+
+  it('admin-typed messages keep the text the admin wrote in either language', () => {
+    expect(catalogueEntry('new_conversations', ctx, NOW, 'en').push?.title).toBe('New conversations');
+    expect(catalogueEntry('maintenance', ctx, NOW, 'en').inApp.body).toBe('Pharmacy and hotel booking are here.');
   });
 
   it('every tap and push link is a real app screen', () => {

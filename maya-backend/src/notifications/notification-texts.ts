@@ -6,8 +6,8 @@ import type { PushMessage } from './senders/push-sender.js';
 
 /**
  * Admin-edited text for the automatic notifications (Admin › Notifications). The code text is the
- * default; an override replaces the title and body (Sinhala, plus English where the push has an
- * English version) and can turn a message off. Numbers still come only from the learner's data,
+ * default; an override replaces the title and body (Sinhala, English or both) and can turn a
+ * message off. Numbers still come only from the learner's data,
  * through placeholders such as {streak}. Email text is not edited here.
  */
 
@@ -32,7 +32,7 @@ export interface TextInfo {
   /** Billing and account messages always go out. */
   canTurnOff: boolean;
   langs: Lang[];
-  defaults: { si: Text; en?: Text };
+  defaults: { si: Text; en: Text };
   placeholders: string[];
 }
 
@@ -126,7 +126,7 @@ function unSentinel(t: Text): Text {
 
 const used = (texts: Text[]) => PLACEHOLDER_ORDER.filter((p) => texts.some((t) => t.title.includes(ph(p)) || t.body.includes(ph(p))));
 
-function defaultsFor(key: string, now: Date): { si: Text; en?: Text; category: Category } {
+function defaultsFor(key: string, now: Date): { si: Text; en: Text; category: Category } {
   if ((NUDGES as readonly string[]).includes(key)) {
     const ctx = { streak: ph('streak'), daysAway: ph('daysAway') } as unknown as { streak: number; daysAway: number };
     const m = (lang: Lang) => nudgeMessage(key as (typeof NUDGES)[number], ctx, lang);
@@ -138,8 +138,11 @@ function defaultsFor(key: string, now: Date): { si: Text; en?: Text; category: C
   }
   const ctx: Record<string, unknown> = { level: NUM.level };
   for (const s of STR) ctx[s] ??= ph(s);
-  const e = catalogueEntry(key as CatalogueType, ctx as CatalogueCtx, now);
-  return { si: unSentinel({ title: e.inApp.title, body: e.inApp.body }), category: e.category };
+  const text = (lang: Lang): Text => {
+    const e = catalogueEntry(key as CatalogueType, ctx as CatalogueCtx, now, lang);
+    return unSentinel({ title: e.inApp.title, body: e.inApp.body });
+  };
+  return { si: text('si'), en: countedEnglish(text('en')), category: catalogueEntry(key as CatalogueType, ctx as CatalogueCtx, now).category };
 }
 
 const pick = (m: PushMessage): Text => ({ title: m.title, body: m.body });
@@ -147,16 +150,15 @@ const pick = (m: PushMessage): Text => ({ title: m.title, body: m.body });
 export function textCatalogue(now: Date): TextInfo[] {
   return TEXT_KEYS.map((key) => {
     const d = defaultsFor(key, now);
-    const defaults = d.en ? { si: d.si, en: d.en } : { si: d.si };
     return {
       key,
       label: ABOUT[key]?.label ?? key,
       when: ABOUT[key]?.when ?? '',
       category: d.category,
       canTurnOff: d.category !== 'transactional',
-      langs: d.en ? ['si', 'en'] : ['si'],
-      defaults,
-      placeholders: used(d.en ? [d.si, d.en] : [d.si]),
+      langs: ['si', 'en'],
+      defaults: { si: d.si, en: d.en },
+      placeholders: used([d.si, d.en]),
     };
   });
 }
@@ -207,8 +209,9 @@ export function textVars(key: string, ctx: Ctx): Record<string, string | number 
 }
 
 /**
- * The texts after an override: Sinhala for the in-app item (except the English weekly card), and
- * the push in the learner's language, falling back to the code text where that language was not edited.
+ * The texts after an override, in the learner's language for the in-app item (except the weekly
+ * card, which keeps its own text) and the push, falling back to the code text where that language
+ * was not edited.
  */
 export function applyTextOverride(
   key: string,
@@ -219,7 +222,7 @@ export function applyTextOverride(
   lang: Lang,
 ): { content: Text; push: PushMessage | null } {
   const fill = (t: Text): Text => ({ title: fillTemplate(t.title, vars), body: fillTemplate(t.body, vars) });
-  const inApp = ov.si && !(WEEKLY as readonly string[]).includes(key) ? fill(ov.si) : content;
-  const pushText = ov[lang];
-  return { content: inApp, push: push && pushText ? { ...push, ...fill(pushText) } : push };
+  const edited = ov[lang];
+  const inApp = edited && !(WEEKLY as readonly string[]).includes(key) ? fill(edited) : content;
+  return { content: inApp, push: push && edited ? { ...push, ...fill(edited) } : push };
 }

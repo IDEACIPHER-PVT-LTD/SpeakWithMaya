@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import {
   CUSTOM_TYPE,
@@ -12,6 +12,13 @@ import {
 } from './notification-admin-store.js';
 import { NOTIFICATION_STORE, type NotificationStore } from './notification-store.js';
 import { NOTIFICATIONS_CLOCK, NotificationsService } from './notifications.service.js';
+import type { Lang } from './messages.js';
+import type { LanguageMode } from './notification-language.js';
+import type { Text } from './notification-texts.js';
+
+/** The languages a setting sends in: a message must have each of them. */
+const NEEDS: Record<LanguageMode, Lang[]> = { si: ['si'], en: ['en'], country: ['si', 'en'] };
+const LANG_NAME: Record<Lang, string> = { si: 'Sinhala', en: 'English' };
 
 const DAY = 86_400_000;
 /** A custom message lasts a week: its in-app item and push expire then, and learners still waiting are dropped. */
@@ -23,8 +30,9 @@ const HISTORY = 20;
 export const ADMIN_SENDS_BATCH = Symbol('ADMIN_SENDS_BATCH');
 
 export interface CustomMessage {
-  title: string;
-  body: string;
+  /** Sinhala and English text: the language setting says which are needed. */
+  si: Text | null;
+  en: Text | null;
   /** App path the message opens, e.g. /roadmap (null: no button). */
   link: string | null;
   kind: SendKind;
@@ -82,6 +90,12 @@ export class AdminSendsService {
 
   /** Records the message and queues its learners; the worker delivers within seconds. */
   async send(m: CustomMessage, by: string): Promise<{ id: string; learners: number }> {
+    const mode = await this.notifications.languageMode();
+    const missing = NEEDS[mode].filter((l) => !m[l]);
+    if (missing.length) {
+      const names = missing.map((l) => LANG_NAME[l]).join(' and ');
+      throw new BadRequestException(`Write the ${names} text: ${mode === 'country' ? 'learners get Sinhala or English by country' : `learners get ${names}`}.`);
+    }
     const users = [...new Set(await this.audienceIds(m.audience))];
     const id = await this.admin.insertSend({ ...m, learners: users.length, createdAt: this.clock() }, by, users);
     return { id, learners: users.length };
@@ -144,20 +158,25 @@ export class AdminSendsService {
     const failed: string[] = [];
     const back: string[] = [];
     const expiresAt = new Date(send.createdAt.getTime() + CUSTOM_TTL_MS);
+    const langs = await this.notifications.languagesFor(users);
     for (const u of users) {
       if (run.paused) {
         back.push(u);
         continue;
       }
       try {
+        // The learner's language, or the other one if the message was written without it.
+        const lang = langs.get(u) ?? 'si';
+        const text = (send[lang] ?? send[lang === 'si' ? 'en' : 'si'])!;
         const r = await this.notifications.notify(u, {
           type: CUSTOM_TYPE,
-          ctx: { title: send.title, body: send.body, link: send.link ?? undefined },
+          lang,
+          ctx: { title: text.title, body: text.body, link: send.link ?? undefined },
           push: {
             type: CUSTOM_TYPE,
             category: send.kind === 'offer' ? 'offers' : 'progress',
             cooldownHours: 0,
-            message: { title: send.title, body: send.body, link: send.link ?? '/dashboard' },
+            message: { title: text.title, body: text.body, link: send.link ?? '/dashboard' },
             dedupeKey: customKey(send.id),
             expiresAt,
           },

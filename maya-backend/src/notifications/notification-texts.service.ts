@@ -44,7 +44,6 @@ export class NotificationTextsService {
     const info = textCatalogue(new Date()).find((t) => t.key === key);
     if (!info) throw new NotFoundException('No such message');
     if (!edit.enabled && !info.canTurnOff) throw new BadRequestException('Billing and account messages can\'t be turned off.');
-    if (edit.en && !info.langs.includes('en')) throw new BadRequestException('This message has no English version.');
     const si = edit.si && clean(edit.si, info.placeholders, 'Sinhala');
     const en = edit.en && clean(edit.en, info.placeholders, 'English');
     this.cache = null;

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DEFAULT_LANGUAGE_MODE, type LanguageMode } from './notification-language.js';
 import type { LogEntry } from './notification-policy.js';
 import type {
   DeferredRow,
@@ -30,7 +31,8 @@ export class MemoryNotificationStore implements NotificationStore {
   practice = new Map<string, Date>();
   sessions = new Map<string, PracticeSession[]>();
   goals = new Map<string, number>();
-  languages = new Map<string, string>();
+  phones = new Map<string, string>();
+  languageMode: LanguageMode = DEFAULT_LANGUAGE_MODE;
   tiers = new Map<string, string>();
   killSwitch = false;
   profiles = new Map<string, LearnerProfileFacts>();
@@ -62,6 +64,12 @@ export class MemoryNotificationStore implements NotificationStore {
   }
   async setKillSwitch(on: boolean): Promise<void> {
     this.killSwitch = on;
+  }
+  async getLanguageMode(): Promise<LanguageMode> {
+    return this.languageMode;
+  }
+  async setLanguageMode(mode: LanguageMode): Promise<void> {
+    this.languageMode = mode;
   }
   async recentLog(userId: string, since: Date): Promise<LogEntry[]> {
     return this.log
@@ -105,8 +113,8 @@ export class MemoryNotificationStore implements NotificationStore {
   async planTier(userId: string): Promise<string | null> {
     return this.tiers.get(userId) ?? null;
   }
-  async nativeLanguages(userIds: string[]): Promise<Map<string, string>> {
-    return new Map(userIds.filter((u) => this.languages.has(u)).map((u) => [u, this.languages.get(u)!]));
+  async phoneNumbers(userIds: string[]): Promise<Map<string, string>> {
+    return new Map(userIds.filter((u) => this.phones.has(u)).map((u) => [u, this.phones.get(u)!]));
   }
   async dueDeferred(now: Date, limit: number): Promise<DeferredRow[]> {
     return this.log

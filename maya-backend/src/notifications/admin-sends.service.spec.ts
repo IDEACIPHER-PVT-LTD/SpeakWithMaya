@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { AdminSendsService } from './admin-sends.service.js';
 import { MemoryNotificationAdminStore } from './notification-admin-store.memory.js';
@@ -87,10 +88,10 @@ describe('AdminSendsService.send', () => {
   it('records the send, gives each learner an in-app item and a push with the typed text', async () => {
     const { svc, admin, store, sender, inboxStore } = setup();
     await store.upsertDevice('starter-away', 'web', 'tok-1');
-    const r = await svc.send({ title: 'New voices', body: 'Try them', link: '/roadmap', kind: 'news', audience: { kind: 'inactive', days: 7, plan: 'all' } }, 'admin');
+    const r = await svc.send({ si: { title: 'New voices', body: 'Try them' }, en: null, link: '/roadmap', kind: 'news', audience: { kind: 'inactive', days: 7, plan: 'all' } }, 'admin');
     await svc.processQueue();
     expect(r.learners).toBe(1);
-    expect(admin.sends[0]).toMatchObject({ id: r.id, title: 'New voices', learners: 1, kind: 'news' });
+    expect(admin.sends[0]).toMatchObject({ id: r.id, si: { title: 'New voices' }, en: null, learners: 1, kind: 'news' });
     expect(sender.calls).toHaveLength(1);
     expect(sender.calls[0]).toMatchObject({ title: 'New voices', body: 'Try them', link: '/roadmap' });
     expect(inboxStore.rows[0]).toMatchObject({ type: 'admin_custom', surface: 'foryou', title: 'New voices', cta: 'Open', action: { kind: 'route', target: '/roadmap' } });
@@ -100,7 +101,7 @@ describe('AdminSendsService.send', () => {
   it('an offer is sent under offers, so only learners who allowed offers get the push', async () => {
     const { svc, store, sender, inboxStore } = setup();
     await store.upsertDevice('starter-away', 'web', 'tok-1');
-    await svc.send({ title: '20% off', body: 'This week', link: null, kind: 'offer', audience: { kind: 'user', userId: 'starter-away' } }, 'admin');
+    await svc.send({ si: { title: '20% off', body: 'This week' }, en: null, link: null, kind: 'offer', audience: { kind: 'user', userId: 'starter-away' } }, 'admin');
     await svc.processQueue();
     expect(sender.calls).toHaveLength(0);
     expect(store.log[0]).toMatchObject({ category: 'offers', status: 'skipped:opted_out' });
@@ -109,7 +110,7 @@ describe('AdminSendsService.send', () => {
 
   it('sending the same message twice reaches the learner twice (each send is its own message)', async () => {
     const { svc, inboxStore } = setup();
-    const a = { title: 'Hi', body: 'There', link: null, kind: 'news' as const, audience: { kind: 'user' as const, userId: 'starter-away' } };
+    const a = { si: { title: 'Hi', body: 'There' }, en: null, link: null, kind: 'news' as const, audience: { kind: 'user' as const, userId: 'starter-away' } };
     await svc.send(a, 'admin');
     await svc.send(a, 'admin');
     await svc.processQueue();
@@ -118,7 +119,7 @@ describe('AdminSendsService.send', () => {
 
   it('history lists sends newest first with their numbers', async () => {
     const { svc, admin } = setup();
-    const r = await svc.send({ title: 'Hi', body: 'There', link: null, kind: 'news', audience: { kind: 'all', plan: 'all' } }, 'admin');
+    const r = await svc.send({ si: { title: 'Hi', body: 'There' }, en: null, link: null, kind: 'news', audience: { kind: 'all', plan: 'all' } }, 'admin');
     await svc.processQueue();
     admin.stats.set(r.id, { pushed: 2, opened: 1 });
     const h = await svc.history();
@@ -127,7 +128,7 @@ describe('AdminSendsService.send', () => {
 });
 
 describe('AdminSendsService queue', () => {
-  const news = (audience: any = { kind: 'all', plan: 'all' }) => ({ title: 'Hi', body: 'There', link: null, kind: 'news' as const, audience });
+  const news = (audience: any = { kind: 'all', plan: 'all' }) => ({ si: { title: 'Hi', body: 'There' }, en: null, link: null, kind: 'news' as const, audience });
 
   it('sending only queues: nothing is delivered until the queue runs', async () => {
     const { svc, admin, inboxStore } = setup();
@@ -210,5 +211,48 @@ describe('AdminSendsService queue', () => {
     await Promise.all([svc.processQueue(), restart().processQueue()]);
     expect(inboxStore.rows).toHaveLength(4);
     expect(sender.calls).toHaveLength(4);
+  });
+});
+
+describe('AdminSendsService languages', () => {
+  const both = { si: { title: 'සුබ දවසක්', body: 'අලුත් දේවල්' }, en: { title: 'Good day', body: 'New things' }, link: null, kind: 'news' as const };
+
+  it('by country, each learner gets the language of their phone number', async () => {
+    const { svc, store, inboxStore } = setup();
+    store.languageMode = 'country';
+    store.phones.set('starter-active', '+94771111111');
+    store.phones.set('premium-active', '+447700900123');
+    await svc.send({ ...both, audience: { kind: 'active', days: 7, plan: 'all' } }, 'admin');
+    await svc.processQueue();
+    const byUser = Object.fromEntries(inboxStore.rows.map((r) => [r.userId, r.title]));
+    expect(byUser).toEqual({ 'starter-active': 'සුබ දවසක්', 'premium-active': 'Good day' });
+  });
+
+  it('pushes go out in the learner language too', async () => {
+    const { svc, store, sender } = setup();
+    store.languageMode = 'en';
+    await store.upsertDevice('starter-away', 'web', 'tok-1');
+    await svc.send({ ...both, audience: { kind: 'user', userId: 'starter-away' } }, 'admin');
+    await svc.processQueue();
+    expect(sender.calls[0]).toMatchObject({ title: 'Good day', body: 'New things' });
+  });
+
+  it('a message written in one language reaches everyone in it if the setting changes later', async () => {
+    const { svc, store, inboxStore } = setup();
+    await svc.send({ si: both.si, en: null, link: null, kind: 'news', audience: { kind: 'user', userId: 'starter-away' } }, 'admin');
+    store.languageMode = 'en';
+    await svc.processQueue();
+    expect(inboxStore.rows[0].title).toBe('සුබ දවසක්');
+  });
+
+  it('refuses a message missing a language the setting sends', async () => {
+    const { svc, store } = setup();
+    const to = { kind: 'user' as const, userId: 'starter-away' };
+    await expect(svc.send({ si: null, en: both.en, link: null, kind: 'news', audience: to }, 'admin')).rejects.toThrow(/Sinhala/);
+    store.languageMode = 'en';
+    await expect(svc.send({ si: both.si, en: null, link: null, kind: 'news', audience: to }, 'admin')).rejects.toThrow(/English/);
+    store.languageMode = 'country';
+    await expect(svc.send({ si: both.si, en: null, link: null, kind: 'news', audience: to }, 'admin')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.send({ ...both, audience: to }, 'admin')).resolves.toMatchObject({ learners: 1 });
   });
 });

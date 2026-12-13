@@ -23,8 +23,8 @@ const chunks = <T,>(list: T[], size: number): T[][] => Array.from({ length: Math
 function toSend(r: any): AdminSendRow {
   return {
     id: r.id,
-    title: r.title,
-    body: r.body,
+    si: text(r.title ?? null, r.body ?? null),
+    en: text(r.en_title ?? null, r.en_body ?? null),
     link: r.link ?? null,
     kind: r.kind,
     audience: r.audience,
@@ -32,9 +32,10 @@ function toSend(r: any): AdminSendRow {
     createdAt: new Date(r.created_at),
   };
 }
-const SEND_COLUMNS = 'id, title, body, link, kind, audience, learners, created_at';
-
 const text = (title: string | null, body: string | null) => (title !== null && body !== null ? { title, body } : null);
+
+// title/body hold the Sinhala text (migration 042); en_title/en_body the English (migration 043).
+const SEND_COLUMNS = 'id, title, body, en_title, en_body, link, kind, audience, learners, created_at';
 
 /** NotificationAdminStore on notification_texts and notification_admin_sends (migration 042). */
 export class SupabaseNotificationAdminStore implements NotificationAdminStore {
@@ -103,8 +104,10 @@ export class SupabaseNotificationAdminStore implements NotificationAdminStore {
     const { data, error } = await this.db
       .from('notification_admin_sends')
       .insert({
-        title: row.title,
-        body: row.body,
+        title: row.si?.title ?? null,
+        body: row.si?.body ?? null,
+        en_title: row.en?.title ?? null,
+        en_body: row.en?.body ?? null,
         link: row.link,
         kind: row.kind,
         audience: row.audience,

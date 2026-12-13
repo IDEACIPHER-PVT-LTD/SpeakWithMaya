@@ -257,15 +257,34 @@ describe('SupabaseNotificationStore Phase 2 alignment', () => {
     expect(rows).toEqual([{ sentAt: new Date('2026-12-13T10:00:00Z'), clickedAt: null, dismissedAt: new Date('2026-12-13T10:01:00Z') }]);
   });
 
-  it('nativeLanguages and planTier read profiles', async () => {
-    const langs = fakeDb({ data: [{ id: 'u1', native_language: 'english' }, { id: 'u2', native_language: null }], error: null });
-    const m = await new SupabaseNotificationStore(langs.db).nativeLanguages(['u1', 'u2']);
-    expect(m.get('u1')).toBe('english');
+  it('phoneNumbers and planTier read profiles', async () => {
+    const phones = fakeDb({ data: [{ id: 'u1', phone_number: '+94771234567' }, { id: 'u2', phone_number: null }], error: null });
+    const m = await new SupabaseNotificationStore(phones.db).phoneNumbers(['u1', 'u2']);
+    expect(m.get('u1')).toBe('+94771234567');
     expect(m.has('u2')).toBe(false);
     const tier = fakeDb({ data: { plan_tier: 'premium' }, error: null });
     expect(await new SupabaseNotificationStore(tier.db).planTier('u1')).toBe('premium');
     const none = fakeDb({ data: null, error: null });
     expect(await new SupabaseNotificationStore(none.db).planTier('u1')).toBeNull();
+  });
+});
+
+describe('SupabaseNotificationStore language setting', () => {
+  it('reads the saved mode', async () => {
+    const { db } = fakeDb({ data: { language_mode: 'country' }, error: null });
+    expect(await new SupabaseNotificationStore(db).getLanguageMode()).toBe('country');
+  });
+
+  it('uses Sinhala when unset, unknown or unreadable (before migration 043)', async () => {
+    expect(await new SupabaseNotificationStore(fakeDb({ data: null, error: null }).db).getLanguageMode()).toBe('si');
+    expect(await new SupabaseNotificationStore(fakeDb({ data: { language_mode: 'fr' }, error: null }).db).getLanguageMode()).toBe('si');
+    expect(await new SupabaseNotificationStore(fakeDb({ data: null, error: { message: 'column does not exist' } }).db).getLanguageMode()).toBe('si');
+  });
+
+  it('saves the mode on the global row', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseNotificationStore(db).setLanguageMode('en', 'admin', new Date('2026-12-13T10:00:00Z'));
+    expect(calls).toContainEqual(['upsert', [{ id: 'global', language_mode: 'en', updated_by: 'admin', updated_at: '2026-12-13T10:00:00.000Z' }, { onConflict: 'id' }]]);
   });
 });
 
