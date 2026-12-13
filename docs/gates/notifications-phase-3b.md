@@ -36,17 +36,18 @@ Not built here: emails (Part C), the "minutes ran out in a call" card (the exist
 
 ## Text decisions (user, 2026-12-13)
 
-- The English drafts below are approved; they stay until Sinhala versions arrive:
+- In-app-only messages now show Sinhala (written by Claude, user asked; a native speaker should still read them). The approved English text is kept beside each one in `catalogue.ts`:
 
-| Type | Text |
-|---|---|
-| first_call_done | "Your first chat is done! 🎉" / "See how it went in your feedback." |
-| daily_goal_done | "Daily goal done ✅" / "You spoke for {goal} minutes today. Nice work!" |
-| xp_level_up | "You reached Level {n}! ⭐" / "Keep chatting with Maya to reach the next level." |
-| welcome_premium | "Welcome to Premium 👑" / "More talk time and hints are unlocked. See what's included." |
-| level2_preview | "Level 2 is locked 🔒" / "Go Premium to practise {next level}." |
-| out_of_hints | "Need more hints?" / "Premium includes {hints} a month." (from the approved doc) |
-| hints_low, back_on_starter | canvas English text, waiting for Sinhala |
+| Type | Sinhala (shown) | English (kept) |
+|---|---|---|
+| first_call_done | පළවෙනි chat එක ඉවරයි! 🎉 / ඔයා කොහොමද කළේ කියලා feedback එකෙන් බලන්න. | Your first chat is done! 🎉 / See how it went in your feedback. |
+| daily_goal_done | අද goal එක complete! ✅ / අද විනාඩි {goal}ක් කතා කළා. නියම වැඩක්! | Daily goal done ✅ / You spoke for {goal} minutes today. Nice work! |
+| xp_level_up | ඔයා Level {n} එකට ආවා! ⭐ / ඊළඟ level එකට යන්න මායා එක්ක දිගටම chat කරමු. | You reached Level {n}! ⭐ / Keep chatting with Maya to reach the next level. |
+| welcome_premium | Premium එකට සාදරයෙන් පිළිගන්නවා 👑 / තව talk time සහ hints unlock වුණා. මොනවද තියෙන්නේ කියලා බලන්න. | Welcome to Premium 👑 / More talk time and hints are unlocked. See what's included. |
+| level2_preview | Level 2 lock වෙලා 🔒 / {topic} practice කරන්න Premium ගන්න. | Level 2 is locked 🔒 / Go Premium to practise {topic}. |
+| out_of_hints | තව hints ඕනෙද? 💡 / Premium එකේ මාසෙකට hints {n}ක් තියෙනවා. | Need more hints? / Premium includes {n} a month. |
+| hints_low | තව hints {n}ක් විතරයි / ඕනෙම වෙලාවක top up කරන්න. ගත්ත hints කවදාවත් expire වෙන්නේ නැහැ. | Only {n} hints left / Top up any time. Bought hints never expire. |
+| back_on_starter | ඔයා දැන් Starter එකේ / ඔයාගේ Premium ඉවර වුණා. Starter එකෙන් හැමදාම practice කරන්න පුළුවන්. | You're on Starter now / Your Premium has ended. You can keep practising every day on Starter. |
 
 - Streak milestone push: every streak of 7 days or more uses the canvas text "සතියක්ම" (a whole week). The 3-day milestone keeps "දවස් 3ක්ම", because 3 days is not a week.
 - Intro price ending: the timing rule below is confirmed.

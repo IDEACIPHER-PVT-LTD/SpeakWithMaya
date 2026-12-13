@@ -589,7 +589,7 @@ describe('NotificationsService.notifyCatalogue', () => {
     await svc.notifyCatalogue(U, 'first_call_done', {}, { key: 'first_call_done' });
     expect(sender.calls).toHaveLength(0);
     expect(inboxStore.rows).toHaveLength(1);
-    expect(inboxStore.rows[0]).toMatchObject({ surface: 'toast', title: 'Your first chat is done! 🎉', category: 'progress' });
+    expect(inboxStore.rows[0]).toMatchObject({ surface: 'toast', title: 'පළවෙනි chat එක ඉවරයි! 🎉', category: 'progress' });
   });
 
   it('can send a toast type to the bell only', async () => {

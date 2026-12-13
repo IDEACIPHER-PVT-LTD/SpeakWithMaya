@@ -7,8 +7,8 @@ import type { PushMessage } from './senders/push-sender.js';
 /**
  * Part B of the catalogue (canvas board "Catalogue", approved doc "How Maya's notifications
  * behave"). Push texts are the Sinhala-English mix from the canvas push boards. In-app text reuses
- * the push text where there is one (in-app is Sinhala only); in-app-only rows use the English
- * draft listed in DRAFT_COPY_TYPES until approved Sinhala arrives. Numbers and prices come only
+ * the push text where there is one (in-app is Sinhala only); in-app-only rows have Sinhala text
+ * with their approved English version kept beside it (`en`). Numbers and prices come only
  * from the context (learner data and the plan catalogue), never typed here.
  */
 
@@ -69,19 +69,9 @@ export interface CatalogueEntry {
   inboxExpiresAt: Date | null;
   /** FCM time to live for the push (devices drop it after this). */
   pushExpiresAt: Date;
+  /** English version of an in-app-only message (null when the in-app text is the push text). */
+  inAppEnglish: { title: string; body: string } | null;
 }
-
-/** In-app-only types whose text is an English draft: needs approval and a Sinhala version. */
-export const DRAFT_COPY_TYPES: ReadonlySet<CatalogueType> = new Set<CatalogueType>([
-  'first_call_done',
-  'daily_goal_done',
-  'xp_level_up',
-  'welcome_premium',
-  'level2_preview',
-  'out_of_hints',
-  'hints_low',
-  'back_on_starter',
-]);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -104,6 +94,8 @@ interface Row {
   priority: number;
   /** In-app text when it differs from the push (in-app-only rows, admin text). */
   inApp?: { title: string; body: string };
+  /** The English version of an in-app-only text, kept beside the Sinhala one. */
+  en?: { title: string; body: string };
   cta?: string | null;
   action: InboxAction | null;
   payload?: Record<string, unknown> | null;
@@ -117,9 +109,9 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
   const level = c.level ?? 1;
   switch (type) {
     case 'first_call_done':
-      return { category: 'progress', push: null, surface: 'toast', priority: 0, inApp: { title: 'Your first chat is done! 🎉', body: 'See how it went in your feedback.' }, action: route('/history'), expires: after(now, 7 * DAY) };
+      return { category: 'progress', push: null, surface: 'toast', priority: 0, inApp: { title: 'පළවෙනි chat එක ඉවරයි! 🎉', body: 'ඔයා කොහොමද කළේ කියලා feedback එකෙන් බලන්න.' }, en: { title: 'Your first chat is done! 🎉', body: 'See how it went in your feedback.' }, action: route('/history'), expires: after(now, 7 * DAY) };
     case 'daily_goal_done':
-      return { category: 'progress', push: null, surface: 'toast', priority: 0, inApp: { title: 'Daily goal done ✅', body: `You spoke for ${c.goalMinutes ?? 0} minutes today. Nice work!` }, action: null, expires: nextMidnight(now) };
+      return { category: 'progress', push: null, surface: 'toast', priority: 0, inApp: { title: 'අද goal එක complete! ✅', body: `අද විනාඩි ${c.goalMinutes ?? 0}ක් කතා කළා. නියම වැඩක්!` }, en: { title: 'Daily goal done ✅', body: `You spoke for ${c.goalMinutes ?? 0} minutes today. Nice work!` }, action: null, expires: nextMidnight(now) };
     case 'streak_milestone':
       return {
         category: 'progress',
@@ -135,7 +127,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
         expires: after(now, 3 * DAY),
       };
     case 'xp_level_up':
-      return { category: 'progress', push: null, surface: 'toast', priority: 0, inApp: { title: `You reached Level ${level}! ⭐`, body: 'Keep chatting with Maya to reach the next level.' }, action: route('/dashboard'), expires: after(now, 3 * DAY) };
+      return { category: 'progress', push: null, surface: 'toast', priority: 0, inApp: { title: `ඔයා Level ${level} එකට ආවා! ⭐`, body: 'ඊළඟ level එකට යන්න මායා එක්ක දිගටම chat කරමු.' }, en: { title: `You reached Level ${level}! ⭐`, body: 'Keep chatting with Maya to reach the next level.' }, action: route('/dashboard'), expires: after(now, 3 * DAY) };
     case 'level_complete':
       return {
         category: 'progress',
@@ -155,17 +147,18 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
         push: null,
         surface: 'foryou',
         priority: 20,
-        inApp: { title: 'Level 2 is locked 🔒', body: c.nextLevelTitle ? `Go Premium to practise ${c.nextLevelTitle}.` : 'Go Premium to keep going.' },
+        inApp: { title: 'Level 2 lock වෙලා 🔒', body: c.nextLevelTitle ? `${c.nextLevelTitle} practice කරන්න Premium ගන්න.` : 'දිගටම යන්න Premium ගන්න.' },
+        en: { title: 'Level 2 is locked 🔒', body: c.nextLevelTitle ? `Go Premium to practise ${c.nextLevelTitle}.` : 'Go Premium to keep going.' },
         cta: 'See Premium',
         action: PREMIUM,
         expires: after(now, 7 * DAY),
       };
     case 'hints_low':
-      return { category: 'transactional', push: null, surface: 'foryou', priority: 20, inApp: { title: `Only ${c.hintsLeft ?? 0} hints left`, body: 'Top up any time. Bought hints never expire.' }, cta: 'Get hints', action: HINTS, expires: after(now, 7 * DAY) };
+      return { category: 'transactional', push: null, surface: 'foryou', priority: 20, inApp: { title: `තව hints ${c.hintsLeft ?? 0}ක් විතරයි`, body: 'ඕනෙම වෙලාවක top up කරන්න. ගත්ත hints කවදාවත් expire වෙන්නේ නැහැ.' }, en: { title: `Only ${c.hintsLeft ?? 0} hints left`, body: 'Top up any time. Bought hints never expire.' }, cta: 'Get hints', action: HINTS, expires: after(now, 7 * DAY) };
     case 'out_of_hints':
-      return { category: 'offers', push: null, surface: 'bell', priority: 0, inApp: { title: 'Need more hints?', body: `Premium includes ${c.hintsPerMonth ?? 0} a month.` }, action: PREMIUM, expires: after(now, 3 * DAY) };
+      return { category: 'offers', push: null, surface: 'bell', priority: 0, inApp: { title: 'තව hints ඕනෙද? 💡', body: `Premium එකේ මාසෙකට hints ${c.hintsPerMonth ?? 0}ක් තියෙනවා.` }, en: { title: 'Need more hints?', body: `Premium includes ${c.hintsPerMonth ?? 0} a month.` }, action: PREMIUM, expires: after(now, 3 * DAY) };
     case 'welcome_premium':
-      return { category: 'transactional', push: null, surface: 'foryou', priority: 40, inApp: { title: 'Welcome to Premium 👑', body: "More talk time and hints are unlocked. See what's included." }, cta: 'See', action: route('/account'), expires: null };
+      return { category: 'transactional', push: null, surface: 'foryou', priority: 40, inApp: { title: 'Premium එකට සාදරයෙන් පිළිගන්නවා 👑', body: 'තව talk time සහ hints unlock වුණා. මොනවද තියෙන්නේ කියලා බලන්න.' }, en: { title: 'Welcome to Premium 👑', body: "More talk time and hints are unlocked. See what's included." }, cta: 'See', action: route('/account'), expires: null };
     case 'payment_failed':
       return {
         category: 'transactional',
@@ -178,7 +171,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
         expires: null,
       };
     case 'back_on_starter':
-      return { category: 'transactional', push: null, surface: 'foryou', priority: 20, inApp: { title: "You're on Starter now", body: 'Your Premium has ended. You can keep practising every day on Starter.' }, cta: 'See Premium', action: PREMIUM, expires: after(now, 7 * DAY) };
+      return { category: 'transactional', push: null, surface: 'foryou', priority: 20, inApp: { title: 'ඔයා දැන් Starter එකේ', body: 'ඔයාගේ Premium ඉවර වුණා. Starter එකෙන් හැමදාම practice කරන්න පුළුවන්.' }, en: { title: "You're on Starter now", body: 'Your Premium has ended. You can keep practising every day on Starter.' }, cta: 'See Premium', action: PREMIUM, expires: after(now, 7 * DAY) };
     case 'premium_ending':
       return {
         category: 'transactional',
@@ -235,5 +228,6 @@ export function catalogueEntry(type: CatalogueType, ctx: CatalogueCtx, now: Date
     },
     inboxExpiresAt: r.expires,
     pushExpiresAt: r.expires ?? after(now, PUSH_TTL_UNTIL_FIXED),
+    inAppEnglish: r.en ?? null,
   };
 }

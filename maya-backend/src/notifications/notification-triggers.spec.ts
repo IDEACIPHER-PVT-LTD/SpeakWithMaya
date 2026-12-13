@@ -78,7 +78,7 @@ describe('NotificationTriggers.callFinished', () => {
     ];
     await triggers.callFinished(U, 10 * 60);
     expect(inboxStore.rows.map((r) => r.type)).toEqual(['xp_level_up']);
-    expect(inboxStore.rows[0].title).toMatch(/^You reached Level \d+! ⭐$/);
+    expect(inboxStore.rows[0].title).toMatch(/^ඔයා Level \d+ එකට ආවා! ⭐$/);
   });
 
   it('never throws: a store failure is swallowed', async () => {
@@ -120,7 +120,7 @@ describe('NotificationTriggers hints', () => {
     const { triggers, inboxStore } = setup();
     await triggers.hintSpent(U, 5);
     await triggers.hintSpent(U, 4);
-    expect(inboxStore.rows.map((r) => [r.type, r.title])).toEqual([['hints_low', 'Only 5 hints left']]);
+    expect(inboxStore.rows.map((r) => [r.type, r.title])).toEqual([['hints_low', 'තව hints 5ක් විතරයි']]);
   });
 
   it('more than 5 or none left: nothing', async () => {
@@ -134,7 +134,7 @@ describe('NotificationTriggers hints', () => {
     const { triggers, inboxStore } = setup();
     await triggers.hintRefused(U, true);
     await triggers.hintRefused(U, true);
-    expect(inboxStore.rows.map((r) => [r.type, r.body])).toEqual([['out_of_hints', 'Premium includes 50 a month.']]);
+    expect(inboxStore.rows.map((r) => [r.type, r.body])).toEqual([['out_of_hints', 'Premium එකේ මාසෙකට hints 50ක් තියෙනවා.']]);
   });
 
   it('a Premium learner out of hints: no upgrade nudge', async () => {

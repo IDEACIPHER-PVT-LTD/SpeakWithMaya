@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOGUE_TYPES, DRAFT_COPY_TYPES, catalogueEntry, type CatalogueType } from './catalogue.js';
+import { CATALOGUE_TYPES, catalogueEntry, type CatalogueType } from './catalogue.js';
 
 const NOW = new Date('2026-12-13T10:00:00+05:30');
 const ctx = {
@@ -97,10 +97,19 @@ describe('catalogueEntry', () => {
     }
   });
 
-  it('lists the in-app-only types whose text is an English draft waiting for approval and Sinhala', () => {
-    expect([...DRAFT_COPY_TYPES].sort()).toEqual(
-      ['back_on_starter', 'daily_goal_done', 'first_call_done', 'hints_low', 'level2_preview', 'out_of_hints', 'welcome_premium', 'xp_level_up'].sort(),
-    );
+  it('in-app-only messages show Sinhala and keep their English text beside it', () => {
+    const e = catalogueEntry('first_call_done', ctx, NOW);
+    expect(e.inApp.title).toBe('පළවෙනි chat එක ඉවරයි! 🎉');
+    expect(e.inAppEnglish).toEqual({ title: 'Your first chat is done! 🎉', body: 'See how it went in your feedback.' });
+    expect(catalogueEntry('hints_low', ctx, NOW).inApp.title).toBe('තව hints 4ක් විතරයි');
+    expect(catalogueEntry('out_of_hints', ctx, NOW).inApp.body).toBe('Premium එකේ මාසෙකට hints 50ක් තියෙනවා.');
+    expect(catalogueEntry('daily_goal_done', ctx, NOW).inApp.body).toBe('අද විනාඩි 5ක් කතා කළා. නියම වැඩක්!');
+    for (const t of ['first_call_done', 'daily_goal_done', 'xp_level_up', 'welcome_premium', 'level2_preview', 'out_of_hints', 'hints_low', 'back_on_starter'] as const) {
+      const x = catalogueEntry(t, ctx, NOW);
+      expect(x.inApp.title, t).toMatch(/[\u0D80-\u0DFF]/); // Sinhala script
+      expect(x.inAppEnglish?.title, t).toMatch(/^[\x00-\x7F]*[^\u0D80-\u0DFF]*$/);
+    }
+    expect(catalogueEntry('week_away', ctx, NOW).inAppEnglish).toBeNull(); // push text is the in-app text
   });
 
   it('every tap and push link is a real app screen', () => {
