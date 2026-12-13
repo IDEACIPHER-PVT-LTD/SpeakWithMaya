@@ -499,7 +499,7 @@ export class SubscriptionReconciliationService {
             next_retry_at: nextRetryAt,
             last_failure_reason: friendlyReason,
           });
-          this.payhereService.notifyPaymentFailed(userId, `${sub.id}:${sub.next_billing_date ?? ''}`);
+          this.payhereService.notifyPaymentFailed(userId, `${sub.id}:${sub.next_billing_date ?? ''}`, Number(sub.amount_lkr) || undefined);
 
           await this.supabase
             .from('profiles')

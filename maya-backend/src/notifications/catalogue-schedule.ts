@@ -108,7 +108,7 @@ export function dueCatalogueRows(f: LearnerFacts, plan: { introMonths?: number }
       plan.introMonths > 0 &&
       s.installmentsPaid === plan.introMonths
     ) {
-      out.push({ type: 'intro_ending', ctx: { date: shortDate(s.nextBillingDate) }, key: `intro_ending:${s.nextBillingDate}` });
+      out.push({ type: 'intro_ending', ctx: { date: shortDate(s.nextBillingDate), chargeOn: s.nextBillingDate }, key: `intro_ending:${s.nextBillingDate}` });
     }
   }
 

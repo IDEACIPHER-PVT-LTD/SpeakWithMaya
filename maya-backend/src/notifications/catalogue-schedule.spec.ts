@@ -74,7 +74,7 @@ describe('dueCatalogueRows: billing (10:00, always)', () => {
   it('intro price ending: 5 days before the first full-price charge', () => {
     const sub = { status: 'ACTIVE', introCyclesRemaining: 0, installmentsPaid: 1, nextBillingDate: '2026-12-18' };
     const f = facts({ now: ten, tier: 'premium', sub, remindersOn: false });
-    expect(dueCatalogueRows(f, { introMonths: 1 })).toEqual([{ type: 'intro_ending', ctx: { date: '18 Dec' }, key: 'intro_ending:2026-12-18' }]);
+    expect(dueCatalogueRows(f, { introMonths: 1 })).toEqual([{ type: 'intro_ending', ctx: { date: '18 Dec', chargeOn: '2026-12-18' }, key: 'intro_ending:2026-12-18' }]);
     expect(dueCatalogueRows({ ...f, sub: { ...sub, installmentsPaid: 2 } }, { introMonths: 1 })).toEqual([]);
   });
 });

@@ -440,6 +440,24 @@ describe('NotificationScheduler Part B rows', () => {
     expect(sender.calls[0].msg.title).toBe('ඔයාගේ Premium දවස් 2කින් ඉවරයි');
   });
 
+  it('intro ending also queues the email with the date and the full price', async () => {
+    const store = new MemoryNotificationStore();
+    const inbox = new InboxService(new MemoryInboxStore(), { isOnline: () => false, notifyUser: () => {} } as any, () => now);
+    const now = new Date('2026-12-13T10:00:00+05:30');
+    const svc = new NotificationsService(store, new RecordingSender(), inbox, { isOnline: () => false, notifyUser: () => {} } as any, () => now);
+    const plans = { getPremiumConfig: async () => ({ name: 'Premium', priceLkr: 1990, introPriceLkr: 990, introMonths: 2, hintsPerPeriod: 50 }) };
+    const queued: unknown[][] = [];
+    const email = { enqueue: async (...a: unknown[]) => void queued.push(a) };
+    const scheduler = new NotificationScheduler(store, svc, { get: () => undefined } as any, inbox, plans as any, email as any);
+    const C = free('intro_ending');
+    await store.upsertDevice(C, 'web', 'tok-c');
+    store.sessions.set(C, [session('2026-12-12')]);
+    store.profiles.set(C, { signupAt: new Date('2026-10-01T00:00:00Z'), tier: 'premium', planStatus: 'active', periodEnd: null });
+    store.subscriptions.set(C, { status: 'ACTIVE', introCyclesRemaining: 0, installmentsPaid: 2, nextBillingDate: '2026-12-18' });
+    await scheduler.runDue(now);
+    expect(queued).toEqual([[C, 'intro_ending', { chargeOn: '2026-12-18', fullPrice: 1990 }, `intro_ending/${C}:2026-12-18`]]);
+  });
+
   it('dry run lists the Part B rows without sending', async () => {
     const { store, sender, learner, run } = setup();
     await learner(A, ['2026-12-11'], 18);

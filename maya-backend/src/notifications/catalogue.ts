@@ -54,6 +54,8 @@ export interface CatalogueCtx {
   introPrice?: string;
   /** A date shown to the learner, e.g. "18 Dec". */
   date?: string;
+  /** YYYY-MM-DD of the first full-price charge (intro_ending), for the email. */
+  chargeOn?: string;
   /** Admin-typed text (new conversations, maintenance). */
   title?: string;
   body?: string;

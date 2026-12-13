@@ -4,6 +4,7 @@ import { dueCatalogueRows, type DueRow } from './catalogue-schedule.js';
 import type { PremiumConfig } from '../billing/plan-rules.js';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
+import { EmailService } from '../email/email.service.js';
 import {
   NUDGE_COOLDOWN_HOURS,
   WEEKLY_COOLDOWN_HOURS,
@@ -94,6 +95,8 @@ export class NotificationScheduler {
     private readonly inbox: InboxService,
     /** Prices and intro months for billing and upgrade texts (plan catalogue). */
     @Optional() private readonly plans?: PlanCatalogService,
+    /** Billing email for intro_ending (the push and inbox item go through notifications). */
+    @Optional() private readonly email?: EmailService,
   ) {}
 
   @Cron('0 */15 * * * *')
@@ -262,6 +265,9 @@ export class NotificationScheduler {
     try {
       const { push: status } = await this.notifications.notifyCatalogue(userId, row.type, ctx, { key: row.key });
       countStatus(report, status);
+      if (row.type === 'intro_ending' && cfg && ctx.chargeOn && this.email) {
+        await this.email.enqueue(userId, 'intro_ending', { chargeOn: ctx.chargeOn, fullPrice: cfg.priceLkr }, `intro_ending/${userId}:${ctx.chargeOn}`);
+      }
     } catch (e) {
       report.failed++;
       this.logger.warn(`Scheduler: ${row.type} for ${userId} failed: ${(e as Error).message}`);
