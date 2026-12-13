@@ -1,10 +1,12 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Post, Put, UnauthorizedException, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, NotFoundException, Param, Post, Put, UnauthorizedException, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import type { ValidationPipeOptions } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
 import { NotificationsService, type PreferencesPatch } from './notifications.service.js';
 import { NotificationScheduler } from './notification-scheduler.js';
 import { expiryFor } from './messages.js';
+import { InboxService, type InboxView } from './inbox.service.js';
+import { InboxIdParam } from './dto/inbox.dto.js';
 import {
   AdminTestPushDto,
   KillSwitchDto,
@@ -24,6 +26,7 @@ export class NotificationsController {
     private readonly notifications: NotificationsService,
     private readonly authService: AuthService,
     private readonly scheduler: NotificationScheduler,
+    private readonly inboxService: InboxService,
   ) {}
 
   private userFrom(authHeader?: string): string {
@@ -72,18 +75,53 @@ export class NotificationsController {
     return this.notifications.premiumOffer(this.userFrom(auth));
   }
 
+  // ── Inbox (in-app messages, last 30 days) ──────────────────────────────────────────────────
+
+  @Get('notifications/inbox')
+  async inbox(@Headers('authorization') auth?: string): Promise<InboxView> {
+    return this.inboxService.list(this.userFrom(auth));
+  }
+
+  @Post('notifications/inbox/read-all')
+  @HttpCode(204)
+  async inboxReadAll(@Headers('authorization') auth?: string): Promise<void> {
+    await this.inboxService.readAll(this.userFrom(auth));
+  }
+
+  @Post('notifications/inbox/:id/read')
+  @HttpCode(204)
+  async inboxRead(@Param() p: InboxIdParam, @Headers('authorization') auth?: string): Promise<void> {
+    await this.inboxService.read(this.userFrom(auth), p.id);
+  }
+
+  /** Urgent messages (payment failed, maintenance) cannot be dismissed: they leave when resolved. */
+  @Post('notifications/inbox/:id/dismiss')
+  @HttpCode(204)
+  async inboxDismiss(@Param() p: InboxIdParam, @Headers('authorization') auth?: string): Promise<void> {
+    const result = await this.inboxService.dismiss(this.userFrom(auth), p.id);
+    if (result === 'urgent') throw new BadRequestException('This message cannot be dismissed');
+    if (result === 'not_found') throw new NotFoundException('Message not found');
+  }
+
   // ── Admin ────────────────────────────────────────────────────────────────────────────────
 
-  /** Sends a test push to one learner. Transactional, so caps and quiet hours don't block it. */
+  /**
+   * Sends a test message to one learner: a toast when they are in the app, otherwise a push.
+   * Transactional, so caps and quiet hours don't block the push.
+   */
   @Post('admin/notifications/test')
   @UseGuards(AdminGuard)
   async adminTestPush(@Body() dto: AdminTestPushDto) {
-    return this.notifications.sendToUser(dto.userId, {
+    return this.notifications.notify(dto.userId, {
       type: 'admin_test',
-      category: 'transactional',
-      cooldownHours: 0,
-      message: { title: dto.title, body: dto.body, link: dto.link },
-      expiresAt: expiryFor('admin_test', new Date()),
+      ctx: { streak: 0, daysAway: 0 },
+      push: {
+        type: 'admin_test',
+        category: 'transactional',
+        cooldownHours: 0,
+        message: { title: dto.title, body: dto.body, link: dto.link },
+        expiresAt: expiryFor('admin_test', new Date()),
+      },
     });
   }
 

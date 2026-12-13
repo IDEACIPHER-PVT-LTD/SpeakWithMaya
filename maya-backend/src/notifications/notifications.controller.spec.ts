@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException, UnauthorizedException, ValidationPipe } from '@nestjs/common';
 import { NotificationsController, NOTIFICATIONS_VALIDATION } from './notifications.controller.js';
+import { InboxIdParam } from './dto/inbox.dto.js';
+import { NotFoundException } from '@nestjs/common';
 import { AdminTestPushDto, NotificationEventDto, RegisterDeviceDto, RunSchedulerDto, UpdatePreferencesDto } from './dto/notifications.dto.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
 
@@ -16,11 +18,18 @@ function setup() {
     premiumOffer: vi.fn().mockResolvedValue({ show: true, logId: LOG_ID }),
     sendToUser: vi.fn().mockResolvedValue({ logId: LOG_ID, status: 'sent' }),
     setKillSwitch: vi.fn().mockResolvedValue(undefined),
+    notify: vi.fn().mockResolvedValue({ inboxId: 'i1', push: 'in_app' }),
+  };
+  const inbox = {
+    list: vi.fn().mockResolvedValue({ items: [], unread: 0 }),
+    read: vi.fn().mockResolvedValue(undefined),
+    readAll: vi.fn().mockResolvedValue(undefined),
+    dismiss: vi.fn().mockResolvedValue('ok'),
   };
   const auth = { validateAuthToken: vi.fn((h: string) => (h === 'Bearer good' ? 'user-1' : (() => { throw new UnauthorizedException(); })())) };
   const scheduler = { runDue: vi.fn().mockResolvedValue({ due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, planned: [] }) };
-  const controller = new NotificationsController(service as any, auth as any, scheduler as any);
-  return { service, auth, controller, scheduler };
+  const controller = new NotificationsController(service as any, auth as any, scheduler as any, inbox as any);
+  return { service, auth, controller, scheduler, inbox };
 }
 
 const pipe = new ValidationPipe(NOTIFICATIONS_VALIDATION);
@@ -66,7 +75,8 @@ describe('NotificationsController auth', () => {
     const dto = { userId: LOG_ID, title: 'Test', body: 'Hello', link: '/dashboard' } as AdminTestPushDto;
     const before = Date.now();
     await controller.adminTestPush(dto);
-    expect(service.sendToUser).toHaveBeenCalledWith(LOG_ID, {
+    expect(service.notify.mock.calls[0][0]).toBe(LOG_ID);
+    expect(service.notify.mock.calls[0][1].push).toEqual({
       type: 'admin_test',
       category: 'transactional',
       cooldownHours: 0,
@@ -74,7 +84,7 @@ describe('NotificationsController auth', () => {
       expiresAt: expect.any(Date),
     });
     // An admin test is only worth showing for an hour.
-    const expiresAt: Date = service.sendToUser.mock.calls[0][1].expiresAt;
+    const expiresAt: Date = service.notify.mock.calls[0][1].push.expiresAt;
     expect(expiresAt.getTime() - before).toBeGreaterThanOrEqual(3_600_000);
     expect(expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(3_600_000);
   });
@@ -165,5 +175,56 @@ describe('Notifications DTO validation', () => {
     await expect(validate(AdminTestPushDto, ok)).resolves.toBeTruthy();
     await expect(validate(AdminTestPushDto, { ...ok, link: 'https://evil.example' })).rejects.toBeInstanceOf(BadRequestException);
     await expect(validate(AdminTestPushDto, { ...ok, link: '//evil.example' })).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('NotificationsController inbox', () => {
+  const ID = '22222222-2222-4222-8222-222222222222';
+
+  it('rejects inbox reads without auth', async () => {
+    const { controller } = setup();
+    await expect(controller.inbox(undefined)).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it("GET returns the service's view for the user in the token", async () => {
+    const { controller, inbox } = setup();
+    inbox.list.mockResolvedValue({ items: [{ id: ID }], unread: 1 });
+    expect(await controller.inbox('Bearer good')).toEqual({ items: [{ id: ID }], unread: 1 });
+    expect(inbox.list).toHaveBeenCalledWith('user-1');
+  });
+
+  it('read and read-all act for the user in the token', async () => {
+    const { controller, inbox } = setup();
+    await controller.inboxRead({ id: ID }, 'Bearer good');
+    await controller.inboxReadAll('Bearer good');
+    expect(inbox.read).toHaveBeenCalledWith('user-1', ID);
+    expect(inbox.readAll).toHaveBeenCalledWith('user-1');
+  });
+
+  it('dismiss of an urgent item is a 400', async () => {
+    const { controller, inbox } = setup();
+    inbox.dismiss.mockResolvedValue('urgent');
+    await expect(controller.inboxDismiss({ id: ID }, 'Bearer good')).rejects.toThrow(BadRequestException);
+    await expect(controller.inboxDismiss({ id: ID }, 'Bearer good')).rejects.toThrow('This message cannot be dismissed');
+  });
+
+  it('dismiss of an unknown item is a 404', async () => {
+    const { controller, inbox } = setup();
+    inbox.dismiss.mockResolvedValue('not_found');
+    await expect(controller.inboxDismiss({ id: ID }, 'Bearer good')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('a non-UUID id is refused by the validation pipe', async () => {
+    await expect(pipe.transform({ id: 'abc' }, { type: 'param', metatype: InboxIdParam })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(pipe.transform({ id: ID }, { type: 'param', metatype: InboxIdParam })).resolves.toMatchObject({ id: ID });
+  });
+
+  it('the admin test goes through notify, so it shows in the app or as a push', async () => {
+    const { controller, service } = setup();
+    await controller.adminTestPush({ userId: 'u9', title: 'T', body: 'B', link: '/dashboard' } as AdminTestPushDto);
+    expect(service.notify).toHaveBeenCalledWith('u9', expect.objectContaining({ type: 'admin_test', ctx: { streak: 0, daysAway: 0 } }));
+    const input = service.notify.mock.calls[0][1];
+    expect(input.push).toMatchObject({ type: 'admin_test', category: 'transactional', message: { title: 'T', body: 'B', link: '/dashboard' } });
+    expect(service.sendToUser).not.toHaveBeenCalled();
   });
 });
