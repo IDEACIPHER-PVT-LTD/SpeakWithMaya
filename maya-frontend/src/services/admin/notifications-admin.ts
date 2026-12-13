@@ -52,6 +52,22 @@ export interface SendHistoryItem {
   createdAt: string;
   pushed: number;
   opened: number;
+  /** Learners reached (in-app item given; the push follows the usual rules). */
+  delivered: number;
+  /** In the queue, reached within seconds (or after notifications are resumed). */
+  waiting: number;
+  failed: number;
+  /** Still waiting when the message's 7 days ran out. */
+  expired: number;
+}
+
+/** "120 of 500 reached · 380 waiting · 2 failed" */
+export function progressLine(h: Pick<SendHistoryItem, 'learners' | 'delivered' | 'waiting' | 'failed' | 'expired'>): string {
+  const parts = [`${h.delivered} of ${h.learners} reached`];
+  if (h.waiting) parts.push(`${h.waiting} waiting`);
+  if (h.failed) parts.push(`${h.failed} failed`);
+  if (h.expired) parts.push(`${h.expired} dropped after 7 days`);
+  return parts.join(' · ');
 }
 
 export type Who = 'all' | 'active' | 'inactive' | 'user';

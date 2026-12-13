@@ -48,7 +48,7 @@ describe('NotificationsAdminController', () => {
   it('sends with the typed text trimmed and no link as null', async () => {
     const { ctrl, admin, sends } = setup();
     const r = await ctrl.send({ title: ' Hi ', body: ' There ', kind: 'news', audience: { kind: 'all' } });
-    await sends.idle();
+    await sends.processQueue();
     expect(r.learners).toBe(1);
     expect(admin.sends[0]).toMatchObject({ title: 'Hi', body: 'There', link: null, audience: { kind: 'all', plan: 'all' } });
   });

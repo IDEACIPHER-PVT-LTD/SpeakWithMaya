@@ -43,8 +43,10 @@ export interface RunReport {
   inApp: number;
   /** Inbox items older than 30 days deleted by this run. */
   purged: number;
-  /** Filled only in dry runs. */
+  /** Filled only in dry runs: what would be sent (messages turned off in Admin › Notifications are left out). */
   planned: { userId: string; type: string }[];
+  /** Messages that were due but are turned off in Admin › Notifications (also counted in skipped). */
+  turnedOff: { userId: string; type: string }[];
 }
 
 export const WEEKLY_SUMMARY_HOUR = 18;
@@ -118,7 +120,7 @@ export class NotificationScheduler {
   }
 
   async runDue(now: Date, opts: { dryRun?: boolean } = {}): Promise<RunReport> {
-    const report: RunReport = { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [] };
+    const report: RunReport = { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [], turnedOff: [] };
     this.premiumCfg = null;
     const today = colomboDate(now);
     const { hour, sunday } = colomboClock(now);
@@ -296,12 +298,13 @@ export class NotificationScheduler {
     }
     report.due++;
     if (dryRun) {
+      if (await this.notifications.isTurnedOff(row.type, ctx)) return countStatus(report, 'skipped:turned_off', userId, row.type);
       report.planned.push({ userId, type: row.type });
       return;
     }
     try {
       const { push: status } = await this.notifications.notifyCatalogue(userId, row.type, ctx, { key: row.key });
-      countStatus(report, status);
+      countStatus(report, status, userId, row.type);
       if (row.type === 'intro_ending' && cfg && ctx.chargeOn && this.email) {
         await this.email.enqueue(userId, 'intro_ending', { chargeOn: ctx.chargeOn, fullPrice: cfg.priceLkr }, `intro_ending/${userId}:${ctx.chargeOn}`);
       }
@@ -322,12 +325,13 @@ export class NotificationScheduler {
   ): Promise<void> {
     report.due++;
     if (dryRun) {
+      if (await this.notifications.isTurnedOff(type, ctx)) return countStatus(report, 'skipped:turned_off', userId, n.type);
       report.planned.push({ userId, type: n.type });
       return;
     }
     try {
       const { push: status } = await this.notifications.notify(userId, { type, ctx, push: n, lang });
-      countStatus(report, status);
+      countStatus(report, status, userId, n.type);
     } catch (e) {
       report.failed++;
       this.logger.warn(`Scheduler: ${n.type} for ${userId} failed: ${(e as Error).message}`);
@@ -336,7 +340,8 @@ export class NotificationScheduler {
 }
 
 /** Minutes, practice days and the practised dates over the 7 Colombo days ending today. */
-function countStatus(report: RunReport, status: string): void {
+function countStatus(report: RunReport, status: string, userId: string, type: string): void {
+  if (status === 'skipped:turned_off') report.turnedOff.push({ userId, type });
   if (status === 'sent') report.sent++;
   else if (status === 'in_app') report.inApp++;
   else if (status === 'duplicate') report.duplicate++;

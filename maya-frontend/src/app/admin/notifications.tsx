@@ -11,7 +11,7 @@ import { SendMessageCard } from '@/components/admin/notifications/SendMessageCar
 import { AutoMessagesCard } from '@/components/admin/notifications/AutoMessagesCard';
 import { adminStyles as s } from '@/components/admin/notifications/shared';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
-import { audienceSummary, type AdminTextItem, type SendHistoryItem } from '@/services/admin/notifications-admin';
+import { audienceSummary, progressLine, type AdminTextItem, type SendHistoryItem } from '@/services/admin/notifications-admin';
 
 const ROUTE = '/admin/notifications';
 
@@ -143,7 +143,7 @@ export default function AdminNotificationsScreen() {
                     <Feather name="clock" size={18} color="#0f766e" />
                     <Text style={s.cardTitle}>Sent messages</Text>
                   </View>
-                  <Text style={s.cardSub}>The last 20. Pushes and opens grow as learners get them; a push waits until 8 AM at night.</Text>
+                  <Text style={s.cardSub}>The last 20. Learners are reached a batch at a time, so a big send shows “waiting” for a little while; while notifications are paused it waits. Pushes and opens grow as learners get them; a push waits until 8 AM at night.</Text>
                   {data.history.length === 0 ? (
                     <Text style={s.empty}>Nothing sent yet.</Text>
                   ) : (
@@ -156,7 +156,7 @@ export default function AdminNotificationsScreen() {
                           {h.link ? ` · opens ${h.link}` : ''}
                         </Text>
                         <Text style={[s.rowMeta, { color: '#0f766e' }]}>
-                          {h.learners} learners · {h.pushed} pushes delivered · {h.opened} opened
+                          {progressLine(h)} · {h.pushed} pushes delivered · {h.opened} opened
                         </Text>
                       </View>
                     ))

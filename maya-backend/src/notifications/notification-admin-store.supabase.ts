@@ -1,10 +1,38 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { CUSTOM_TYPE, customKey, type AdminSendRow, type NotificationAdminStore, type PlanFilter, type SendStats } from './notification-admin-store.js';
+import {
+  CUSTOM_TYPE,
+  customKey,
+  type AdminSendRow,
+  type NotificationAdminStore,
+  type PlanFilter,
+  type SendStats,
+  type SendTarget,
+  type TargetStatus,
+} from './notification-admin-store.js';
 import type { TextOverride } from './notification-texts.js';
 
 const PAGE = 1000; // PostgREST's default row limit
 /** Send ids per stats query (keeps the URL short). */
 const STATS_CHUNK = 50;
+/** Learner ids per update (keeps the URL short). */
+const ID_CHUNK = 100;
+const TARGETS = 'notification_admin_send_targets';
+
+const chunks = <T,>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+function toSend(r: any): AdminSendRow {
+  return {
+    id: r.id,
+    title: r.title,
+    body: r.body,
+    link: r.link ?? null,
+    kind: r.kind,
+    audience: r.audience,
+    learners: r.learners ?? 0,
+    createdAt: new Date(r.created_at),
+  };
+}
+const SEND_COLUMNS = 'id, title, body, link, kind, audience, learners, created_at';
 
 const text = (title: string | null, body: string | null) => (title !== null && body !== null ? { title, body } : null);
 
@@ -71,7 +99,7 @@ export class SupabaseNotificationAdminStore implements NotificationAdminStore {
     return (data as { id: string } | null)?.id ?? null;
   }
 
-  async insertSend(row: Omit<AdminSendRow, 'id'>, by: string): Promise<string> {
+  async insertSend(row: Omit<AdminSendRow, 'id'>, by: string, userIds: string[]): Promise<string> {
     const { data, error } = await this.db
       .from('notification_admin_sends')
       .insert({
@@ -87,30 +115,86 @@ export class SupabaseNotificationAdminStore implements NotificationAdminStore {
       .select('id')
       .single();
     this.check('insertSend', error);
-    return (data as { id: string }).id;
+    const id = (data as { id: string }).id;
+    try {
+      for (const part of chunks([...new Set(userIds)], PAGE)) {
+        const { error: e } = await this.db.from(TARGETS).insert(part.map((user_id) => ({ send_id: id, user_id })));
+        this.check('insertSend targets', e);
+      }
+    } catch (e) {
+      // Never leave a send that only reaches part of its learners: remove it (its queue rows go with it).
+      await this.db.from('notification_admin_sends').delete().eq('id', id);
+      throw e;
+    }
+    return id;
+  }
+
+  async sendsByIds(ids: string[]): Promise<AdminSendRow[]> {
+    if (!ids.length) return [];
+    const { data, error } = await this.db.from('notification_admin_sends').select(SEND_COLUMNS).in('id', ids);
+    this.check('sendsByIds', error);
+    return ((data as any[]) ?? []).map(toSend);
+  }
+
+  async claimTargets(now: Date, limit: number): Promise<SendTarget[]> {
+    const { data, error } = await this.db.from(TARGETS).select('send_id, user_id').eq('status', 'pending').order('created_at').limit(limit);
+    this.check('claimTargets', error);
+    const bySend = new Map<string, string[]>();
+    for (const r of (data as any[]) ?? []) bySend.set(r.send_id, [...(bySend.get(r.send_id) ?? []), r.user_id]);
+    const won: SendTarget[] = [];
+    for (const [sendId, users] of bySend) {
+      // The status check is part of the update, so a row another server claimed first isn't returned here.
+      const { data: got, error: e } = await this.db
+        .from(TARGETS)
+        .update({ status: 'sending', claimed_at: now.toISOString() })
+        .eq('send_id', sendId)
+        .eq('status', 'pending')
+        .in('user_id', users)
+        .select('send_id, user_id');
+      this.check('claimTargets update', e);
+      won.push(...((got as any[]) ?? []).map((r) => ({ sendId: r.send_id, userId: r.user_id })));
+    }
+    return won;
+  }
+
+  async finishTargets(sendId: string, userIds: string[], status: Exclude<TargetStatus, 'sending'>): Promise<void> {
+    for (const part of chunks(userIds, ID_CHUNK)) {
+      const { error } = await this.db.from(TARGETS).update({ status, claimed_at: null }).eq('send_id', sendId).in('user_id', part);
+      this.check('finishTargets', error);
+    }
+  }
+
+  async releaseStaleTargets(before: Date): Promise<number> {
+    const { data, error } = await this.db
+      .from(TARGETS)
+      .update({ status: 'pending', claimed_at: null })
+      .eq('status', 'sending')
+      .lt('claimed_at', before.toISOString())
+      .select('send_id');
+    this.check('releaseStaleTargets', error);
+    return ((data as unknown[]) ?? []).length;
   }
 
   async listSends(limit: number): Promise<AdminSendRow[]> {
-    const { data, error } = await this.db
-      .from('notification_admin_sends')
-      .select('id, title, body, link, kind, audience, learners, created_at')
-      .order('created_at', { ascending: false })
-      .limit(limit);
+    const { data, error } = await this.db.from('notification_admin_sends').select(SEND_COLUMNS).order('created_at', { ascending: false }).limit(limit);
     this.check('listSends', error);
-    return ((data as any[]) ?? []).map((r) => ({
-      id: r.id,
-      title: r.title,
-      body: r.body,
-      link: r.link ?? null,
-      kind: r.kind,
-      audience: r.audience,
-      learners: r.learners ?? 0,
-      createdAt: new Date(r.created_at),
-    }));
+    return ((data as any[]) ?? []).map(toSend);
   }
 
   async sendStats(ids: string[]): Promise<Map<string, SendStats>> {
-    const out = new Map<string, SendStats>(ids.map((i) => [i, { pushed: 0, opened: 0 }]));
+    const out = new Map<string, SendStats>(ids.map((i) => [i, { pushed: 0, opened: 0, waiting: 0, failed: 0, expired: 0 }]));
+    // Queue numbers: counted, not fetched, so a send to many learners stays one small query each.
+    const count = async (sendId: string, statuses: TargetStatus[]) => {
+      const { count: n, error } = await this.db.from(TARGETS).select('send_id', { count: 'exact', head: true }).eq('send_id', sendId).in('status', statuses);
+      this.check('sendStats count', error);
+      return n ?? 0;
+    };
+    await Promise.all(
+      ids.map(async (id) => {
+        const [waiting, failed, expired] = await Promise.all([count(id, ['pending', 'sending']), count(id, ['failed']), count(id, ['expired'])]);
+        Object.assign(out.get(id)!, { waiting, failed, expired });
+      }),
+    );
     const byKey = new Map(ids.map((i) => [customKey(i), i]));
     for (let i = 0; i < ids.length; i += STATS_CHUNK) {
       const keys = ids.slice(i, i + STATS_CHUNK).map(customKey);

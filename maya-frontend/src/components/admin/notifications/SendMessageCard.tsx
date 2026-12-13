@@ -96,7 +96,7 @@ export function SendMessageCard({ onSent }: { onSent: () => void }) {
       setBody('');
       setCount(null);
       onSent();
-      await mayaAlert.success(`Sending to ${r.learners} learner${r.learners === 1 ? '' : 's'}. Numbers update in the history below.`, 'Sent');
+      await mayaAlert.success(`Queued for ${r.learners} learner${r.learners === 1 ? '' : 's'}. They're reached within a minute or so; progress shows in Sent messages below (press Reload).`, 'Sent');
     } catch (e: any) {
       setError(e?.message || 'Could not send.');
     } finally {

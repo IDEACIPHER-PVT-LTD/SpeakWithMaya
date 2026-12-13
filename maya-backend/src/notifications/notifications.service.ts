@@ -145,8 +145,7 @@ export class NotificationsService {
       : inAppMessage(input.type as Exclude<InAppType, CatalogueType>, { streak: 0, daysAway: 0, ...input.ctx });
     if (input.surface) content.surface = input.surface;
     const category = input.push?.category ?? entry?.category ?? IN_APP_CATEGORY[input.type as Exclude<InAppType, CatalogueType>];
-    const textKey = this.texts ? textKeyFor(input.type, input.ctx) : null;
-    const edited = textKey ? await this.texts!.get(textKey) : null;
+    const { key: textKey, edited } = await this.editedText(input.type, input.ctx);
     if (edited && textKey) {
       if (!edited.enabled && category !== 'transactional') return { inboxId: null, push: 'skipped:turned_off' };
       const r = applyTextOverride(textKey, edited, textVars(textKey, input.ctx), content, input.push?.message ?? null, input.lang ?? 'si');
@@ -258,6 +257,22 @@ export class NotificationsService {
       sentAt: now,
     });
     return logId ? { show: true, logId } : { show: false };
+  }
+
+  /**
+   * Whether an admin turned this message off (Admin › Notifications). The same check notify()
+   * makes, so a scheduler dry run can leave the message out exactly as the real run would.
+   */
+  async isTurnedOff(type: InAppType, ctx: NotifyInput['ctx']): Promise<boolean> {
+    const { edited } = await this.editedText(type, ctx);
+    if (!edited || edited.enabled) return false;
+    const category = isCatalogueType(type) ? catalogueEntry(type, ctx, this.clock()).category : IN_APP_CATEGORY[type as Exclude<InAppType, CatalogueType>];
+    return category !== 'transactional';
+  }
+
+  private async editedText(type: InAppType, ctx: NotifyInput['ctx']) {
+    const key = this.texts ? textKeyFor(type, ctx) : null;
+    return { key, edited: key ? await this.texts!.get(key) : null };
   }
 
   async killSwitchOn(): Promise<boolean> {

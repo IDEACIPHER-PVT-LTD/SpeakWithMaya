@@ -30,14 +30,17 @@ class Sender implements PushSender {
   }
 }
 
-function setup() {
+function setup(opts: { batch?: number } = {}) {
+  const clock = { now: NOW };
   const admin = new MemoryNotificationAdminStore();
   const store = new MemoryNotificationStore();
   const sender = new Sender();
   const events = { isOnline: () => false, notifyUser: () => {} };
   const inboxStore = new MemoryInboxStore();
-  const notifications = new NotificationsService(store, sender, new InboxService(inboxStore, events as any, () => NOW), events as any, () => NOW);
-  const svc = new AdminSendsService(store, admin, notifications, () => NOW);
+  const notifications = new NotificationsService(store, sender, new InboxService(inboxStore, events as any, () => clock.now), events as any, () => clock.now);
+  /** A fresh service on the same database: what a server restart looks like. */
+  const restart = () => new AdminSendsService(store, admin, notifications, () => clock.now, opts.batch);
+  const svc = restart();
   const old = new Date(NOW.getTime() - 60 * DAY);
   admin.learners = [
     { id: 'starter-active', plan: 'starter', phone: '+94771111111', signedUpAt: old },
@@ -49,7 +52,7 @@ function setup() {
   store.sessions.set('starter-active', chat);
   store.sessions.set('premium-active', chat);
   store.sessions.set('starter-away', [{ startTime: new Date(NOW.getTime() - 20 * DAY), durationSeconds: 300 }]);
-  return { admin, store, sender, inboxStore, svc };
+  return { admin, store, sender, inboxStore, svc, restart, clock, notifications };
 }
 
 describe('AdminSendsService audiences', () => {
@@ -85,7 +88,7 @@ describe('AdminSendsService.send', () => {
     const { svc, admin, store, sender, inboxStore } = setup();
     await store.upsertDevice('starter-away', 'web', 'tok-1');
     const r = await svc.send({ title: 'New voices', body: 'Try them', link: '/roadmap', kind: 'news', audience: { kind: 'inactive', days: 7, plan: 'all' } }, 'admin');
-    await svc.idle();
+    await svc.processQueue();
     expect(r.learners).toBe(1);
     expect(admin.sends[0]).toMatchObject({ id: r.id, title: 'New voices', learners: 1, kind: 'news' });
     expect(sender.calls).toHaveLength(1);
@@ -98,27 +101,114 @@ describe('AdminSendsService.send', () => {
     const { svc, store, sender, inboxStore } = setup();
     await store.upsertDevice('starter-away', 'web', 'tok-1');
     await svc.send({ title: '20% off', body: 'This week', link: null, kind: 'offer', audience: { kind: 'user', userId: 'starter-away' } }, 'admin');
-    await svc.idle();
+    await svc.processQueue();
     expect(sender.calls).toHaveLength(0);
     expect(store.log[0]).toMatchObject({ category: 'offers', status: 'skipped:opted_out' });
     expect(inboxStore.rows[0]).toMatchObject({ title: '20% off', cta: null, action: null });
   });
 
-  it('sending the same message twice to one learner adds one item (each send has its own key)', async () => {
+  it('sending the same message twice reaches the learner twice (each send is its own message)', async () => {
     const { svc, inboxStore } = setup();
     const a = { title: 'Hi', body: 'There', link: null, kind: 'news' as const, audience: { kind: 'user' as const, userId: 'starter-away' } };
     await svc.send(a, 'admin');
     await svc.send(a, 'admin');
-    await svc.idle();
+    await svc.processQueue();
     expect(inboxStore.rows).toHaveLength(2);
   });
 
   it('history lists sends newest first with their numbers', async () => {
     const { svc, admin } = setup();
     const r = await svc.send({ title: 'Hi', body: 'There', link: null, kind: 'news', audience: { kind: 'all', plan: 'all' } }, 'admin');
-    await svc.idle();
+    await svc.processQueue();
     admin.stats.set(r.id, { pushed: 2, opened: 1 });
     const h = await svc.history();
     expect(h[0]).toMatchObject({ id: r.id, learners: 4, pushed: 2, opened: 1 });
+  });
+});
+
+describe('AdminSendsService queue', () => {
+  const news = (audience: any = { kind: 'all', plan: 'all' }) => ({ title: 'Hi', body: 'There', link: null, kind: 'news' as const, audience });
+
+  it('sending only queues: nothing is delivered until the queue runs', async () => {
+    const { svc, admin, inboxStore } = setup();
+    const r = await svc.send(news(), 'admin');
+    expect(admin.targets.filter((t) => t.sendId === r.id && t.status === 'pending')).toHaveLength(4);
+    expect(inboxStore.rows).toHaveLength(0);
+    expect((await svc.history())[0]).toMatchObject({ learners: 4, waiting: 4, delivered: 0 });
+  });
+
+  it('after a restart, the next server delivers what was still waiting', async () => {
+    const { svc, restart, inboxStore } = setup();
+    await svc.send(news(), 'admin');
+    const next = restart();
+    expect(await next.processQueue()).toMatchObject({ delivered: 4 });
+    expect(inboxStore.rows).toHaveLength(4);
+    expect((await next.history())[0]).toMatchObject({ waiting: 0, delivered: 4 });
+  });
+
+  it('works through a large send in batches', async () => {
+    const { svc, admin, inboxStore } = setup({ batch: 3 });
+    admin.learners = Array.from({ length: 10 }, (_, i) => ({ id: `l${i}`, plan: 'starter', phone: null, signedUpAt: new Date(0) }));
+    await svc.send(news(), 'admin');
+    expect(await svc.processQueue()).toMatchObject({ delivered: 10 });
+    expect(inboxStore.rows).toHaveLength(10);
+  });
+
+  it('a learner left half-sent by a stopped server is retried after 10 minutes, and gets the message once', async () => {
+    const { svc, restart, admin, inboxStore, clock } = setup();
+    const r = await svc.send(news({ kind: 'user', userId: 'starter-away' }), 'admin');
+    await svc.processQueue(); // delivered…
+    const t = admin.targets.find((x) => x.sendId === r.id)!;
+    t.status = 'sending'; // …but the server stopped before marking it done
+    t.claimedAt = clock.now;
+    clock.now = new Date(NOW.getTime() + 5 * 60_000);
+    await restart().processQueue();
+    expect(t.status).toBe('sending'); // another server may still be on it
+    clock.now = new Date(NOW.getTime() + 11 * 60_000);
+    await restart().processQueue();
+    expect(t.status).toBe('done');
+    expect(inboxStore.rows).toHaveLength(1);
+  });
+
+  it('while notifications are paused the queue waits, and continues after resume', async () => {
+    const { svc, store, inboxStore } = setup();
+    await svc.send(news(), 'admin');
+    await store.setKillSwitch(true);
+    expect(await svc.processQueue()).toMatchObject({ delivered: 0, paused: true });
+    expect(inboxStore.rows).toHaveLength(0);
+    await store.setKillSwitch(false);
+    expect(await svc.processQueue()).toMatchObject({ delivered: 4 });
+  });
+
+  it('a message still waiting after 7 days is dropped, not sent late', async () => {
+    const { svc, admin, inboxStore, clock } = setup();
+    const r = await svc.send(news(), 'admin');
+    clock.now = new Date(NOW.getTime() + 7 * DAY + 1);
+    await svc.processQueue();
+    expect(inboxStore.rows).toHaveLength(0);
+    expect(admin.targets.filter((t) => t.sendId === r.id).every((t) => t.status === 'expired')).toBe(true);
+    expect((await svc.history())[0]).toMatchObject({ expired: 4, waiting: 0 });
+  });
+
+  it('a delivery that throws is marked failed and the rest still go', async () => {
+    const { svc, notifications, inboxStore } = setup();
+    const real = notifications.notify.bind(notifications);
+    notifications.notify = async (u, i) => {
+      if (u === 'starter-new') throw new Error('db down');
+      return real(u, i);
+    };
+    await svc.send(news(), 'admin');
+    expect(await svc.processQueue()).toMatchObject({ delivered: 3, failed: 1 });
+    expect(inboxStore.rows).toHaveLength(3);
+    expect((await svc.history())[0]).toMatchObject({ failed: 1, delivered: 3 });
+  });
+
+  it('two servers running the queue at once deliver each learner once', async () => {
+    const { svc, restart, inboxStore, sender, store } = setup();
+    for (const u of ['starter-active', 'starter-away', 'premium-active', 'starter-new']) await store.upsertDevice(u, 'web', `tok-${u}`);
+    await svc.send(news(), 'admin');
+    await Promise.all([svc.processQueue(), restart().processQueue()]);
+    expect(inboxStore.rows).toHaveLength(4);
+    expect(sender.calls).toHaveLength(4);
   });
 });

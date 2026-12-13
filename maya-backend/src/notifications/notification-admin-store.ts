@@ -21,11 +21,26 @@ export interface AdminSendRow {
   createdAt: Date;
 }
 
+/**
+ * Where one learner of a send is: waiting ('pending'), being sent by a server ('sending'),
+ * 'done', 'failed' (delivery threw), or 'expired' (still waiting after the message's 7 days).
+ */
+export type TargetStatus = 'pending' | 'sending' | 'done' | 'failed' | 'expired';
+
+export interface SendTarget {
+  sendId: string;
+  userId: string;
+}
+
 export interface SendStats {
   /** Pushes delivered to at least one device. */
   pushed: number;
   /** Opened or tapped, as a push or in the app. */
   opened: number;
+  /** Learners not reached yet (waiting or being sent). */
+  waiting: number;
+  failed: number;
+  expired: number;
 }
 
 /** Storage for Admin › Notifications (Supabase in production, memory in tests). */
@@ -37,9 +52,16 @@ export interface NotificationAdminStore {
   learnerIds(f: { plan: PlanFilter; signedUpBefore?: Date }): Promise<string[]>;
   /** The learner with this phone number (E.164), or null. */
   userIdByPhone(phone: string): Promise<string | null>;
-  insertSend(row: Omit<AdminSendRow, 'id'>, by: string): Promise<string>;
+  /** Records the send and queues every learner as 'pending'; nothing is recorded if queueing fails. */
+  insertSend(row: Omit<AdminSendRow, 'id'>, by: string, userIds: string[]): Promise<string>;
   /** Newest first. */
   listSends(limit: number): Promise<AdminSendRow[]>;
+  sendsByIds(ids: string[]): Promise<AdminSendRow[]>;
+  /** Moves up to `limit` waiting learners to 'sending' (claimed now). Two servers never get the same learner. */
+  claimTargets(now: Date, limit: number): Promise<SendTarget[]>;
+  finishTargets(sendId: string, userIds: string[], status: Exclude<TargetStatus, 'sending'>): Promise<void>;
+  /** Learners a stopped server left in 'sending' since before `before` go back to waiting; returns how many. */
+  releaseStaleTargets(before: Date): Promise<number>;
   sendStats(ids: string[]): Promise<Map<string, SendStats>>;
 }
 

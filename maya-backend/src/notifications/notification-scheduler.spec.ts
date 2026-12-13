@@ -5,6 +5,8 @@ import { MemoryInboxStore } from './inbox-store.memory.js';
 import { NotificationsService } from './notifications.service.js';
 import { MemoryNotificationStore } from './notification-store.memory.js';
 import { inHoldout } from './notification-policy.js';
+import { NotificationTextsService } from './notification-texts.service.js';
+import { MemoryNotificationAdminStore } from './notification-admin-store.memory.js';
 import type { DeviceResult, PushMessage, PushSender } from './senders/push-sender.js';
 
 // Colombo is UTC+5:30. 2026-12-12 is a Saturday, 2026-12-13 a Sunday.
@@ -42,14 +44,14 @@ const session = (date: string) => ({ startTime: new Date(`${date}T12:30:00Z`), d
 /** 5-minute session at hh:mm Colombo. */
 const sessionAt = (date: string, hhmm: string, seconds = 300) => ({ startTime: new Date(`${date}T${hhmm}:00+05:30`), durationSeconds: seconds });
 
-function setup(opts: { schedulerFlag?: string; online?: boolean; email?: unknown } = {}) {
+function setup(opts: { schedulerFlag?: string; online?: boolean; email?: unknown; texts?: NotificationTextsService } = {}) {
   const store = new MemoryNotificationStore();
   const sender = new RecordingSender();
   let now = SAT_1800;
   const events = { isOnline: () => !!opts.online, notifyUser: () => {} };
   const inboxStore = new MemoryInboxStore();
   const inbox = new InboxService(inboxStore, events as any, () => now);
-  const svc = new NotificationsService(store, sender, inbox, events as any, () => now);
+  const svc = new NotificationsService(store, sender, inbox, events as any, () => now, opts.texts);
   const config = { get: (k: string) => (k === 'NOTIFICATIONS_SCHEDULER' ? opts.schedulerFlag : undefined) };
   const scheduler = new NotificationScheduler(store, svc, config as any, inbox, undefined, opts.email as any);
   const learner = async (id: string, dates: string[], reminderHour: number | null = null) => {
@@ -175,11 +177,11 @@ describe('NotificationScheduler safety', () => {
   it('the cron does nothing unless NOTIFICATIONS_SCHEDULER=on', async () => {
     const off = setup();
     let called = 0;
-    off.scheduler.runDue = async () => (called++, { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [] });
+    off.scheduler.runDue = async () => (called++, { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [], turnedOff: [] });
     await off.scheduler.tick();
     expect(called).toBe(0);
     const on = setup({ schedulerFlag: 'on' });
-    on.scheduler.runDue = async () => (called++, { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [] });
+    on.scheduler.runDue = async () => (called++, { due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, inApp: 0, purged: 0, planned: [], turnedOff: [] });
     await on.scheduler.tick();
     expect(called).toBe(1);
   });
@@ -465,6 +467,41 @@ describe('NotificationScheduler Part B rows', () => {
     const r = await run(SAT_1800, { dryRun: true });
     expect(r.planned).toEqual([{ userId: A, type: 'day2_nudge' }]);
     expect(sender.calls).toHaveLength(0);
+  });
+});
+
+describe('NotificationScheduler and messages an admin turned off', () => {
+  const off = async (key: string) => {
+    const texts = new NotificationTextsService(new MemoryNotificationAdminStore());
+    await texts.save(key, { enabled: false, si: null, en: null }, 'admin');
+    return texts;
+  };
+
+  it('a dry run leaves a turned-off reminder out of the plan and counts it as turned off', async () => {
+    const { learner, run } = setup({ texts: await off('streak_risk') });
+    await learner(A, ['2026-12-10', '2026-12-11']);
+    const r = await run(SAT_2000, { dryRun: true });
+    expect(r.planned).toEqual([]);
+    expect(r.turnedOff).toEqual([{ userId: A, type: 'streak_risk' }]);
+    expect(r.skipped).toBe(1);
+  });
+
+  it('a dry run leaves a turned-off catalogue message out too', async () => {
+    const { store, learner, run } = setup({ texts: await off('day2_nudge') });
+    await learner(A, ['2026-12-11'], 18);
+    store.profiles.set(A, { signupAt: new Date('2026-12-11T09:00:00+05:30'), tier: 'starter', planStatus: 'active', periodEnd: null });
+    const r = await run(SAT_1800, { dryRun: true });
+    expect(r.planned).toEqual([]);
+    expect(r.turnedOff).toEqual([{ userId: A, type: 'day2_nudge' }]);
+  });
+
+  it('the real run reports the same message as turned off and sends nothing', async () => {
+    const { sender, learner, run } = setup({ texts: await off('streak_risk') });
+    await learner(A, ['2026-12-10', '2026-12-11']);
+    const r = await run(SAT_2000);
+    expect(sender.calls).toHaveLength(0);
+    expect(r.turnedOff).toEqual([{ userId: A, type: 'streak_risk' }]);
+    expect(r.skipped).toBe(1);
   });
 });
 

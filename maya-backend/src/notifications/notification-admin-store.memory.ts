@@ -1,4 +1,4 @@
-import type { AdminSendRow, NotificationAdminStore, PlanFilter, SendStats } from './notification-admin-store.js';
+import type { AdminSendRow, NotificationAdminStore, PlanFilter, SendStats, SendTarget, TargetStatus } from './notification-admin-store.js';
 import type { TextOverride } from './notification-texts.js';
 
 export interface MemoryLearner {
@@ -13,7 +13,9 @@ export class MemoryNotificationAdminStore implements NotificationAdminStore {
   readonly texts = new Map<string, TextOverride>();
   readonly sends: AdminSendRow[] = [];
   learners: MemoryLearner[] = [];
-  stats = new Map<string, SendStats>();
+  /** Pushed and opened numbers a test sets (the Supabase store reads them from notification_log). */
+  stats = new Map<string, Pick<SendStats, 'pushed' | 'opened'>>();
+  readonly targets: (SendTarget & { status: TargetStatus; claimedAt: Date | null })[] = [];
   private nextId = 1;
 
   async listTextOverrides(): Promise<TextOverride[]> {
@@ -39,10 +41,43 @@ export class MemoryNotificationAdminStore implements NotificationAdminStore {
     return this.learners.find((l) => l.phone === phone)?.id ?? null;
   }
 
-  async insertSend(row: Omit<AdminSendRow, 'id'>): Promise<string> {
+  async insertSend(row: Omit<AdminSendRow, 'id'>, _by: string, userIds: string[]): Promise<string> {
     const id = `send-${this.nextId++}`;
     this.sends.unshift({ ...row, id });
+    for (const userId of new Set(userIds)) this.targets.push({ sendId: id, userId, status: 'pending', claimedAt: null });
     return id;
+  }
+
+  async sendsByIds(ids: string[]): Promise<AdminSendRow[]> {
+    return this.sends.filter((s) => ids.includes(s.id));
+  }
+
+  // No await before the claim, so two callers can't take the same learner (as the SQL update can't).
+  async claimTargets(now: Date, limit: number): Promise<SendTarget[]> {
+    const picked = this.targets.filter((t) => t.status === 'pending').slice(0, limit);
+    for (const t of picked) {
+      t.status = 'sending';
+      t.claimedAt = now;
+    }
+    return picked.map(({ sendId, userId }) => ({ sendId, userId }));
+  }
+
+  async finishTargets(sendId: string, userIds: string[], status: Exclude<TargetStatus, 'sending'>): Promise<void> {
+    for (const t of this.targets) {
+      if (t.sendId === sendId && userIds.includes(t.userId)) {
+        t.status = status;
+        t.claimedAt = null;
+      }
+    }
+  }
+
+  async releaseStaleTargets(before: Date): Promise<number> {
+    const stale = this.targets.filter((t) => t.status === 'sending' && t.claimedAt && t.claimedAt < before);
+    for (const t of stale) {
+      t.status = 'pending';
+      t.claimedAt = null;
+    }
+    return stale.length;
   }
 
   async listSends(limit: number): Promise<AdminSendRow[]> {
@@ -50,6 +85,18 @@ export class MemoryNotificationAdminStore implements NotificationAdminStore {
   }
 
   async sendStats(ids: string[]): Promise<Map<string, SendStats>> {
-    return new Map(ids.filter((i) => this.stats.has(i)).map((i) => [i, this.stats.get(i)!]));
+    const count = (id: string, st: TargetStatus[]) => this.targets.filter((t) => t.sendId === id && st.includes(t.status)).length;
+    return new Map(
+      ids.map((id) => [
+        id,
+        {
+          pushed: this.stats.get(id)?.pushed ?? 0,
+          opened: this.stats.get(id)?.opened ?? 0,
+          waiting: count(id, ['pending', 'sending']),
+          failed: count(id, ['failed']),
+          expired: count(id, ['expired']),
+        },
+      ]),
+    );
   }
 }
