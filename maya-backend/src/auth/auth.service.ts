@@ -10,6 +10,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EmailService } from '../email/email.service.js';
+import { isNewAddress } from './email-address-change.js';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as crypto from 'crypto';
 import { renderSmsTemplate } from './sms/sms-template.js';
@@ -241,6 +243,8 @@ export class AuthService {
     /** Real-time change hints (/events). Optional so unit tests can construct the service. */
     @Optional() private readonly events?: EventsService,
     @Optional() private readonly planCatalog?: PlanCatalogService,
+    /** Welcome / confirm email when an address is added or changed. Optional for unit tests. */
+    @Optional() private readonly email?: EmailService,
   ) {
     const supabaseUrl =
       this.configService.get<string>('SUPABASE_URL') ||
@@ -262,6 +266,18 @@ export class AuthService {
 
     this.supabase = createClient(supabaseUrl, supabaseKey);
     this.logger.log('AuthService: Connected strictly to Supabase database.');
+  }
+
+  /** The stored address; undefined when it could not be read (then no welcome email is triggered). */
+  private async storedEmail(userId: string): Promise<string | null | undefined> {
+    const { data, error } = await this.supabase.from('profiles').select('email').eq('id', userId).maybeSingle();
+    return error ? undefined : ((data as { email?: string | null } | null)?.email ?? null);
+  }
+
+  /** A new or changed address starts confirmation again: the email service resets it and queues the welcome email. */
+  private async noteAddress(userId: string, before: string | null | undefined, after: string | null | undefined): Promise<void> {
+    if (!this.email || !isNewAddress(before, after)) return;
+    await this.email.addressChanged(userId, after!.trim());
   }
 
   /**
@@ -777,7 +793,9 @@ export class AuthService {
         .from('profiles')
         .update({ email: userProfile.email, updated_at: new Date().toISOString() })
         .eq('id', userProfile.id)
-        .then(() => { });
+        .then(({ error }: { error: unknown }) => {
+          if (!error) void this.noteAddress(userProfile.id, null, userProfile.email);
+        });
     }
 
     const postIntroSteps = [
@@ -1334,6 +1352,7 @@ export class AuthService {
       }
     }
 
+    const emailBefore = dto.email !== undefined ? await this.storedEmail(userId) : undefined;
     const updatesWithCols = {
       ...updates,
       ...(dto.email !== undefined ? { email: dto.email.trim() } : {}),
@@ -1363,6 +1382,7 @@ export class AuthService {
       this.logger.error(`Database error saving preferences: ${error?.message}`);
       throw new InternalServerErrorException('Failed to save user preferences in database.');
     }
+    if (emailBefore !== undefined) await this.noteAddress(userId, emailBefore, data.email);
 
     return {
       success: true,
@@ -3706,6 +3726,7 @@ export class AuthService {
     if (dto.baselineGrammarScore !== undefined) updates.baseline_grammar_score = dto.baselineGrammarScore;
     if (dto.baselinePronunciationScore !== undefined) updates.baseline_pronunciation_score = dto.baselinePronunciationScore;
 
+    const emailBefore = dto.email !== undefined ? await this.storedEmail(userId) : undefined;
     const updatesWithCols = {
       ...updates,
       ...(dto.email !== undefined ? { email: dto.email.trim() } : {}),
@@ -3734,6 +3755,7 @@ export class AuthService {
       this.logger.error(`Failed to update user profile in adminUpdateUser: ${error?.message}`);
       throw new InternalServerErrorException('Failed to update user profile in database.');
     }
+    if (emailBefore !== undefined) await this.noteAddress(userId, emailBefore, data.email);
 
     // The user's open app refreshes its minutes / plan / XP right away
     this.events?.notifyUser(userId, 'stats.changed');

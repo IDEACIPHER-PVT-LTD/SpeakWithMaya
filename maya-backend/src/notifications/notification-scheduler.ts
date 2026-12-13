@@ -54,6 +54,8 @@ const STALE_SENDING_MS = 10 * 60_000;
 
 const BATCH = 200;
 const HISTORY_DAYS = 14;
+/** Days away before the something-new email (inside HISTORY_DAYS, so the last session is still loaded). */
+const SOMETHING_NEW_DAYS = 14;
 
 const colomboParts = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo',
@@ -238,7 +240,41 @@ export class NotificationScheduler {
         }
         for (const o of outgoing) await this.deliver(u, o.type, o.ctx, o.n, report, dryRun);
         for (const r of rows) await this.deliverCatalogue(u, r, report, dryRun);
+        if (this.email && !dryRun) {
+          await this.queueEmails(u, {
+            today,
+            hour,
+            list,
+            rows,
+            remindersOn: p?.reminders ?? true,
+            reminderHour: reminderHourOf(p?.reminderHour, usualPracticeHour(list)),
+            week: outgoing.find((o) => o.type === 'weekly_report')?.ctx.week,
+          });
+        }
       }
+    }
+  }
+
+  /**
+   * Email that goes with the day's rows: the weekly report (only for a week with practice), a week
+   * away (with the streak that ended on the last practice day) and, email only, something new after
+   * 14 days away at the reminder hour. The email worker applies consent, the cap and quiet hours.
+   */
+  private async queueEmails(
+    userId: string,
+    f: { today: string; hour: number; list: PracticeSession[]; rows: DueRow[]; remindersOn: boolean; reminderHour: number; week?: WeekStats },
+  ): Promise<void> {
+    const email = this.email!;
+    if (f.week && f.week.days >= 1) {
+      await email.enqueue(userId, 'weekly_report', { days: f.week.days, minutes: f.week.minutes, xp: f.week.xp }, `weekly_report/${userId}:${f.today}`);
+    }
+    const days = practiceDays(f.list);
+    if (f.rows.some((r) => r.type === 'week_away')) {
+      const lastDay = addDays(f.today, -7);
+      await email.enqueue(userId, 'week_away', { streak: streakEndingYesterday(days, addDays(f.today, -6)) }, `week_away/${userId}:${lastDay}`);
+    }
+    if (f.remindersOn && f.hour === f.reminderHour && daysSinceLastPractice(days, f.today) === SOMETHING_NEW_DAYS) {
+      await email.enqueue(userId, 'something_new', {}, `something_new/${userId}:${f.today}`);
     }
   }
 

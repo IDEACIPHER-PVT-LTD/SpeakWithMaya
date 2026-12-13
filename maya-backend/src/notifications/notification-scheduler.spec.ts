@@ -42,7 +42,7 @@ const session = (date: string) => ({ startTime: new Date(`${date}T12:30:00Z`), d
 /** 5-minute session at hh:mm Colombo. */
 const sessionAt = (date: string, hhmm: string, seconds = 300) => ({ startTime: new Date(`${date}T${hhmm}:00+05:30`), durationSeconds: seconds });
 
-function setup(opts: { schedulerFlag?: string; online?: boolean } = {}) {
+function setup(opts: { schedulerFlag?: string; online?: boolean; email?: unknown } = {}) {
   const store = new MemoryNotificationStore();
   const sender = new RecordingSender();
   let now = SAT_1800;
@@ -51,7 +51,7 @@ function setup(opts: { schedulerFlag?: string; online?: boolean } = {}) {
   const inbox = new InboxService(inboxStore, events as any, () => now);
   const svc = new NotificationsService(store, sender, inbox, events as any, () => now);
   const config = { get: (k: string) => (k === 'NOTIFICATIONS_SCHEDULER' ? opts.schedulerFlag : undefined) };
-  const scheduler = new NotificationScheduler(store, svc, config as any, inbox);
+  const scheduler = new NotificationScheduler(store, svc, config as any, inbox, undefined, opts.email as any);
   const learner = async (id: string, dates: string[], reminderHour: number | null = null) => {
     await store.upsertDevice(id, 'web', `tok-${id}`);
     store.sessions.set(id, dates.map(session));
@@ -465,5 +465,59 @@ describe('NotificationScheduler Part B rows', () => {
     const r = await run(SAT_1800, { dryRun: true });
     expect(r.planned).toEqual([{ userId: A, type: 'day2_nudge' }]);
     expect(sender.calls).toHaveLength(0);
+  });
+});
+
+describe('NotificationScheduler email triggers', () => {
+  function withEmail() {
+    const queued: [string, string, Record<string, unknown>, string][] = [];
+    const email = { enqueue: async (u: string, k: string, p: Record<string, unknown>, key: string) => void queued.push([u, k, p, key]) };
+    return { ...setup({ email }), queued };
+  }
+
+  it("queues the weekly report email with the week's numbers on Sunday at 18:00", async () => {
+    const { learner, run, queued } = withEmail();
+    await learner(A, ['2026-12-11', '2026-12-12'], 18);
+    await run(SUN_1800);
+    expect(queued.filter((q) => q[1] === 'weekly_report')).toEqual([[A, 'weekly_report', { days: 2, minutes: 10, xp: 0 }, `weekly_report/${A}:2026-12-13`]]);
+  });
+
+  it('sends no weekly report email for a week without practice, or with progress turned off', async () => {
+    const { store, learner, run, queued } = withEmail();
+    await learner(A, ['2026-12-05'], 18);
+    await learner(B, ['2026-12-12']);
+    await store.savePrefs(B, { reminders: true, progress: false, offers: false, reminderHour: null, offersConsentAt: null, offersConsentSource: null });
+    await run(SUN_1800);
+    expect(queued.filter((q) => q[1] === 'weekly_report')).toEqual([]);
+  });
+
+  it('queues the a-week-away email with the streak that ended on the last practice day', async () => {
+    const { learner, run, queued } = withEmail();
+    await learner(A, ['2026-12-03', '2026-12-04', '2026-12-05'], 18);
+    await run(SAT_1800);
+    expect(queued).toEqual([[A, 'week_away', { streak: 3 }, `week_away/${A}:2026-12-05`]]);
+  });
+
+  it('queues the something-new email after 14 days away, at the reminder hour, email only', async () => {
+    const { learner, run, queued, sender, inboxStore } = withEmail();
+    await learner(A, ['2026-11-28'], 18);
+    await run(SAT_1745);
+    expect(queued).toEqual([]);
+    await run(SAT_1800);
+    expect(queued).toEqual([[A, 'something_new', {}, `something_new/${A}:2026-12-12`]]);
+    expect(sender.calls).toHaveLength(0);
+    expect(inboxStore.rows).toHaveLength(0);
+  });
+
+  it('no win-back emails with reminders off, and none in a dry run', async () => {
+    const { store, learner, run, queued } = withEmail();
+    await learner(A, ['2026-11-28'], 18);
+    await learner(B, ['2026-12-05'], 18);
+    await run(SAT_1800, { dryRun: true });
+    expect(queued).toEqual([]);
+    await store.savePrefs(A, { reminders: false, progress: true, offers: false, reminderHour: 18, offersConsentAt: null, offersConsentSource: null });
+    await store.savePrefs(B, { reminders: false, progress: true, offers: false, reminderHour: 18, offersConsentAt: null, offersConsentSource: null });
+    await run(SAT_1800);
+    expect(queued).toEqual([]);
   });
 });
