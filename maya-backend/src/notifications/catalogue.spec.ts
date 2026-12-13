@@ -41,10 +41,11 @@ describe('catalogueEntry', () => {
     expect(catalogueEntry('upgrade_intro', ctx, NOW).push?.body).toBe('Premium පළවෙනි මාසෙට LKR 490. විස්තර බලන්න tap කරන්න.');
   });
 
-  it('a streak other than 7 does not say "a whole week"', () => {
-    const body = catalogueEntry('streak_milestone', { ...ctx, streak: 14 }, NOW).push?.body ?? '';
-    expect(body).toContain('දවස් 14ක්ම');
-    expect(body).not.toContain('සතියක්ම');
+  it('streaks of a week or more use the canvas "a whole week" text; 3 days does not claim a week', () => {
+    const week = 'නියමයි! සතියක්ම එක දවසක්වත් මඟ නොහැර practice කළා. මේ විදියටම යමු! 💪';
+    for (const n of [7, 14, 30, 50, 100]) expect(catalogueEntry('streak_milestone', { ...ctx, streak: n }, NOW).push?.body, String(n)).toBe(week);
+    expect(catalogueEntry('streak_milestone', { ...ctx, streak: 14 }, NOW).push?.title).toBe('දවස් 14ක streak එකක්! 🔥');
+    expect(catalogueEntry('streak_milestone', { ...ctx, streak: 3 }, NOW).push?.body).toContain('දවස් 3ක්ම');
   });
 
   it('in-app text of a type with a push is the Sinhala push text', () => {

@@ -125,7 +125,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
         category: 'progress',
         push: p(
           `දවස් ${streak}ක streak එකක්! 🔥`,
-          streak === 7
+          streak >= 7
             ? 'නියමයි! සතියක්ම එක දවසක්වත් මඟ නොහැර practice කළා. මේ විදියටම යමු! 💪'
             : `නියමයි! දවස් ${streak}ක්ම එක දවසක්වත් මඟ නොහැර practice කළා. මේ විදියටම යමු! 💪`,
         ),

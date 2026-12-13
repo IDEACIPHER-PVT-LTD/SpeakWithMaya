@@ -34,11 +34,11 @@ A Premium payment resolves the payment item and every waiting upgrade item at on
 
 Not built here: emails (Part C), the "minutes ran out in a call" card (the existing daily-limit popup covers that moment), the repeated-mistake push, the first-week row, and the 7-day streak popup with the Premium offer.
 
-## Needs your approval: draft text
+## Text decisions (user, 2026-12-13)
 
-These in-app messages have no wording on the canvas or in the approved doc. They show English drafts until you approve them and send Sinhala:
+- The English drafts below are approved; they stay until Sinhala versions arrive:
 
-| Type | Draft |
+| Type | Text |
 |---|---|
 | first_call_done | "Your first chat is done! 🎉" / "See how it went in your feedback." |
 | daily_goal_done | "Daily goal done ✅" / "You spoke for {goal} minutes today. Nice work!" |
@@ -48,7 +48,9 @@ These in-app messages have no wording on the canvas or in the approved doc. They
 | out_of_hints | "Need more hints?" / "Premium includes {hints} a month." (from the approved doc) |
 | hints_low, back_on_starter | canvas English text, waiting for Sinhala |
 
-The streak milestone push for streaks other than 7 says "දවස් {n}ක්ම" where the canvas text for 7 says "සතියක්ම" (a whole week). A native speaker should check it.
+- Streak milestone push: every streak of 7 days or more uses the canvas text "සතියක්ම" (a whole week). The 3-day milestone keeps "දවස් 3ක්ම", because 3 days is not a week.
+- Intro price ending: the timing rule below is confirmed.
+- Premium ending: only learners who cancelled, 2 days before Premium ends (as built).
 
 ## Rulings
 
@@ -56,7 +58,7 @@ The streak milestone push for streaks other than 7 says "දවස් {n}ක්�
 - XP milestone means reaching a new XP level during this call; at most one toast per call (streak, then level, then first call, then goal).
 - Day 2 = the day after sign-up, practised on the sign-up day; third chat = two days after sign-up with fewer than 2 calls.
 - First call nudge is due from 2 h to 26 h after sign-up; the scheduler runs 08:00–20:00, so night sign-ups get it in the morning.
-- Intro price ending needs: an ACTIVE card subscription with no intro cycles left, installments paid equal to the intro months, and the next charge 5 days away. **Check this against real subscription rows before launch.**
+- Intro price ending needs: an ACTIVE card subscription with no intro cycles left, installments paid equal to the intro months, and the next charge 5 days away (confirmed).
 - Premium ending uses plan status `canceled` and `minutes_reset_at` as the end date.
 - A failed first charge at checkout gets no payment item (the learner never had Premium). Pro Pass trials ending get no Back on Starter card.
 - Pay now reuses the saved-card retry used on Home and Account; Change card opens Account. Only the desktop urgent bar shows the second button, as on the boards.
