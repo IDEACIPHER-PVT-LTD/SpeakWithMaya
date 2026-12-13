@@ -1,0 +1,81 @@
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { computeXpByUser, levelForXp } from '../common/xp-calculator.js';
+import type { CatalogueCtx, CatalogueType } from './catalogue.js';
+import { InboxService } from './inbox.service.js';
+import { NOTIFICATION_STORE, type NotificationStore } from './notification-store.js';
+import { NOTIFICATIONS_CLOCK, NotificationsService } from './notifications.service.js';
+import { colomboDate, practiceDays, streakEndingYesterday } from './practice.js';
+
+/** Streak lengths that get a message (approved doc, "Streak milestone"). */
+export const STREAK_MILESTONES = new Set([3, 7, 14, 30, 50, 100]);
+const DEFAULT_GOAL_MINUTES = 5;
+/** Slack added to the call length when finding where the call started. */
+const CALL_START_SLACK_MS = 2 * 60_000;
+
+/**
+ * Turns things that happen in the app (a call finished, a level completed, a hint used, a payment
+ * result, an admin action) into catalogue messages. Every message has a dedupe key, so a trigger
+ * that fires twice (HTTP finish plus socket auto-finalize, webhook retries) sends once.
+ * Callers use it fire-and-forget: every public method catches its own errors and never throws.
+ */
+@Injectable()
+export class NotificationTriggers {
+  private readonly logger = new Logger(NotificationTriggers.name);
+
+  constructor(
+    @Inject(NOTIFICATION_STORE) private readonly store: NotificationStore,
+    private readonly notifications: NotificationsService,
+    private readonly inbox: InboxService,
+    @Optional() @Inject(NOTIFICATIONS_CLOCK) private readonly clock: () => Date = () => new Date(),
+  ) {}
+
+  /**
+   * After a call: first call done, daily goal done, streak milestone, XP level up. At most one
+   * toast per call (the most important); the others still land in the bell.
+   */
+  async callFinished(userId: string, durationSeconds: number): Promise<void> {
+    await this.safely('callFinished', async () => {
+      const now = this.clock();
+      const today = colomboDate(now);
+      const [sessionsMap, goals, xp] = await Promise.all([
+        this.store.practiceSessions([userId], new Date(0)),
+        this.store.dailyGoals([userId]),
+        this.store.xpRows([userId], new Date(0)),
+      ]);
+      const sessions = sessionsMap.get(userId) ?? [];
+      const days = practiceDays(sessions);
+      const due: { type: CatalogueType; ctx: CatalogueCtx; key: string }[] = [];
+
+      if (days.has(today)) {
+        const streak = streakEndingYesterday(days, today) + 1;
+        if (STREAK_MILESTONES.has(streak)) due.push({ type: 'streak_milestone', ctx: { streak }, key: `${streak}:${today}` });
+      }
+      const callStart = now.getTime() - durationSeconds * 1000 - CALL_START_SLACK_MS;
+      const { allTime, period } = computeXpByUser(xp, callStart, userId);
+      const total = allTime.get(userId) ?? 0;
+      const level = levelForXp(total);
+      if (level > levelForXp(total - (period.get(userId) ?? 0))) due.push({ type: 'xp_level_up', ctx: { level }, key: String(level) });
+      if (sessions.length === 1) due.push({ type: 'first_call_done', ctx: {}, key: 'once' });
+      const goalMinutes = goals.get(userId) ?? DEFAULT_GOAL_MINUTES;
+      const todayMinutes = sessions.filter((s) => colomboDate(s.startTime) === today).reduce((m, s) => m + s.durationSeconds, 0) / 60;
+      if (todayMinutes >= goalMinutes) due.push({ type: 'daily_goal_done', ctx: { goalMinutes }, key: today });
+
+      let toastShown = false;
+      for (const d of due) {
+        const r = await this.notifications.notifyCatalogue(userId, d.type, d.ctx, {
+          key: `${d.type}:${d.key}`,
+          surface: toastShown ? 'bell' : undefined,
+        });
+        if (r.inboxId) toastShown = true;
+      }
+    });
+  }
+
+  private async safely(what: string, run: () => Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch (e) {
+      this.logger.warn(`Notification trigger ${what} failed: ${(e as Error).message}`);
+    }
+  }
+}

@@ -12,6 +12,7 @@ import { SupabaseNotificationStore } from './notification-store.supabase.js';
 import { INBOX_STORE } from './inbox-store.js';
 import { SupabaseInboxStore } from './inbox-store.supabase.js';
 import { InboxService } from './inbox.service.js';
+import { NotificationTriggers } from './notification-triggers.js';
 import { PUSH_SENDER, type PushSender } from './senders/push-sender.js';
 import { FakePushSender } from './senders/fake-push.sender.js';
 import { FcmPushSender } from './senders/fcm-push.sender.js';
@@ -50,6 +51,7 @@ export function createPushSender(config: ConfigService): PushSender {
   controllers: [NotificationsController],
   providers: [
     NotificationsService,
+    NotificationTriggers,
     NotificationScheduler,
     { provide: PUSH_SENDER, inject: [ConfigService], useFactory: createPushSender },
     { provide: SUPABASE_CLIENT, inject: [ConfigService], useFactory: createSupabase },
@@ -57,6 +59,6 @@ export function createPushSender(config: ConfigService): PushSender {
     { provide: INBOX_STORE, inject: [SUPABASE_CLIENT], useFactory: (db: SupabaseClient) => new SupabaseInboxStore(db) },
     InboxService,
   ],
-  exports: [NotificationsService, InboxService],
+  exports: [NotificationsService, InboxService, NotificationTriggers],
 })
 export class NotificationsModule {}

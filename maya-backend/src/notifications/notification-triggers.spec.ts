@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { MemoryNotificationStore } from './notification-store.memory.js';
+import { MemoryInboxStore } from './inbox-store.memory.js';
+import { InboxService } from './inbox.service.js';
+import { NotificationsService } from './notifications.service.js';
+import { NotificationTriggers } from './notification-triggers.js';
+import type { PushSender } from './senders/push-sender.js';
+
+const U = 'learner-1';
+const NOW = new Date('2026-12-13T12:00:00+05:30');
+const at = (iso: string) => new Date(iso);
+
+function setup(now = NOW) {
+  const store = new MemoryNotificationStore();
+  const inboxStore = new MemoryInboxStore();
+  const events = { isOnline: () => true, notifyUser: () => {} };
+  const sender: PushSender = { send: async (tokens) => tokens.map((token) => ({ token, ok: true, dead: false })) };
+  const clock = () => now;
+  const inbox = new InboxService(inboxStore, events as any, clock);
+  const svc = new NotificationsService(store, sender, inbox, events as any, clock);
+  const triggers = new NotificationTriggers(store, svc, inbox, clock);
+  const types = () => inboxStore.rows.map((r) => `${r.type}:${r.surface}`);
+  return { store, inboxStore, triggers, types };
+}
+
+const session = (iso: string, minutes = 3) => ({ startTime: at(iso), durationSeconds: minutes * 60 });
+
+describe('NotificationTriggers.callFinished', () => {
+  it('the first call: a first-call toast (and the goal message goes to the bell)', async () => {
+    const { store, triggers, types } = setup();
+    store.sessions.set(U, [session('2026-12-13T11:50:00+05:30', 6)]);
+    await triggers.callFinished(U, 6 * 60);
+    expect(types()).toEqual(['first_call_done:toast', 'daily_goal_done:bell']);
+  });
+
+  it('a second call the same day adds nothing new', async () => {
+    const { store, triggers, inboxStore } = setup();
+    store.sessions.set(U, [session('2026-12-13T09:00:00+05:30', 6)]);
+    await triggers.callFinished(U, 6 * 60);
+    const n = inboxStore.rows.length;
+    store.sessions.set(U, [session('2026-12-13T09:00:00+05:30', 6), session('2026-12-13T11:50:00+05:30', 3)]);
+    await triggers.callFinished(U, 3 * 60);
+    expect(inboxStore.rows.length).toBe(n);
+  });
+
+  it('daily goal: only when today reaches the learner goal', async () => {
+    const { store, triggers, types } = setup();
+    store.goals.set(U, 10);
+    store.sessions.set(U, [session('2026-12-12T09:00:00+05:30', 20), session('2026-12-13T11:50:00+05:30', 6)]);
+    await triggers.callFinished(U, 6 * 60);
+    expect(types()).toEqual([]);
+  });
+
+  it('a third day in a row: a streak milestone toast', async () => {
+    const { store, triggers, types } = setup();
+    store.goals.set(U, 60);
+    store.sessions.set(U, [session('2026-12-11T09:00:00+05:30'), session('2026-12-12T09:00:00+05:30'), session('2026-12-13T11:50:00+05:30')]);
+    await triggers.callFinished(U, 3 * 60);
+    expect(types()).toEqual(['streak_milestone:toast']);
+  });
+
+  it('no streak milestone on day 4', async () => {
+    const { store, triggers, types } = setup();
+    store.goals.set(U, 60);
+    store.sessions.set(U, ['10', '11', '12', '13'].map((d) => session(`2026-12-${d}T09:00:00+05:30`)));
+    await triggers.callFinished(U, 3 * 60);
+    expect(types()).toEqual([]);
+  });
+
+  it('XP that crosses a level during this call: a level-up message', async () => {
+    const { store, triggers, inboxStore } = setup();
+    store.goals.set(U, 60);
+    store.sessions.set(U, [session('2026-12-10T09:00:00+05:30'), session('2026-12-13T11:50:00+05:30')]);
+    store.xp.xpEventRows = [
+      { user_id: U, amount: 95, created_at: '2026-12-10T09:05:00+05:30' },
+      { user_id: U, amount: 200, created_at: '2026-12-13T11:55:00+05:30' },
+    ];
+    await triggers.callFinished(U, 10 * 60);
+    expect(inboxStore.rows.map((r) => r.type)).toEqual(['xp_level_up']);
+    expect(inboxStore.rows[0].title).toMatch(/^You reached Level \d+! ⭐$/);
+  });
+
+  it('never throws: a store failure is swallowed', async () => {
+    const { store, triggers } = setup();
+    store.practiceSessions = async () => {
+      throw new Error('db down');
+    };
+    await expect(triggers.callFinished(U, 60)).resolves.toBeUndefined();
+  });
+});
