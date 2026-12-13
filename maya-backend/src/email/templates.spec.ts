@@ -133,3 +133,81 @@ describe('renderEmail', () => {
     expect(e.html).toContain('This is a billing email about your account, so it is always sent.');
   });
 });
+
+describe('renderEmail account and marketing kinds', () => {
+  const unsub = 'https://api.example.com/v1/email/unsubscribe?token=abc';
+
+  it('welcome carries the board text and the confirm link, with no unsubscribe footer', () => {
+    const e = render({ kind: 'welcome', name: 'Tharindu', confirmUrl: 'https://api.example.com/v1/email/confirm?token=c' });
+    expect(e.subject).toBe('Welcome to Maya 👋');
+    for (const s of [
+      'Welcome to Maya, Tharindu! 👋',
+      'I&#39;m Maya, your English speaking partner. We&#39;ll chat about everyday things, like ordering food or a job interview, and I&#39;ll help you sound more natural as we go.',
+      'First, please confirm this is your email. Then I can send you your weekly progress.',
+      'Confirm my email',
+      'href="https://api.example.com/v1/email/confirm?token=c"',
+      'Ready to talk?',
+      'Start your first chat',
+      'href="https://app.example.com/dashboard"',
+      'You&#39;re getting this because you signed up for SpeakwithMaya with this address. Didn&#39;t sign up? Ignore this email and nothing more will be sent.',
+      'src="https://app.example.com/email/waving.png"',
+    ]) {
+      expect(e.html, s).toContain(s);
+    }
+    expect(e.html).not.toContain('nsubscribe');
+  });
+
+  it('weekly report shows days, minutes and XP, Keep it going, and the unsubscribe links', () => {
+    const e = render({ kind: 'weekly_report', name: 'Tharindu', days: 4, minutes: 23, xp: 120, unsubscribeUrl: unsub });
+    expect(e.subject).toBe('Your week with Maya: 4 days of practice');
+    for (const s of [
+      'Your week with Maya',
+      'You practised on 4 days this week, Tharindu. That&#39;s how habits are built.',
+      '>4<',
+      'days practised',
+      '>23<',
+      'minutes talking',
+      '>+120<',
+      'XP earned',
+      'Keep it going',
+      'You get this every Sunday.',
+      `href="${unsub}"`,
+      'Stop weekly reports',
+      'Manage emails',
+      'href="https://app.example.com/account"',
+      'src="https://app.example.com/email/thumb.png"',
+    ]) {
+      expect(e.html, s).toContain(s);
+    }
+    expect(e.text).toContain(`Stop weekly reports: ${unsub}`);
+  });
+
+  it('weekly report says 1 day and hides the XP tile at 0', () => {
+    const e = render({ kind: 'weekly_report', name: null, days: 1, minutes: 5, xp: 0, unsubscribeUrl: unsub });
+    expect(e.html).toContain('You practised on 1 day this week. That&#39;s how habits are built.');
+    expect(e.html).not.toContain('XP earned');
+    expect(e.subject).toBe('Your week with Maya: 1 day of practice');
+  });
+
+  it('a week away mentions the streak only when there was one', () => {
+    const withStreak = render({ kind: 'week_away', name: 'Tharindu', streak: 3, unsubscribeUrl: unsub });
+    expect(withStreak.subject).toBe('Maya misses you');
+    expect(withStreak.html).toContain('Maya misses you, Tharindu');
+    expect(withStreak.html).toContain('It&#39;s been 7 days since our last chat. Your 3-day streak is waiting to start again, and five minutes is enough.');
+    expect(withStreak.html).toContain('Start a 5-minute chat');
+    expect(withStreak.html).toContain('You get this when you have been away for a while.');
+    expect(withStreak.html).toContain('Stop these reminders');
+    expect(withStreak.html).toContain('src="https://app.example.com/email/cheer.png"');
+    const none = render({ kind: 'week_away', name: null, streak: 1, unsubscribeUrl: unsub });
+    expect(none.html).toContain('Maya misses you<');
+    expect(none.html).toContain('It&#39;s been 7 days since our last chat. Five minutes is enough.');
+  });
+
+  it('something new links to the roadmap', () => {
+    const e = render({ kind: 'something_new', name: 'Tharindu', unsubscribeUrl: unsub });
+    expect(e.subject).toBe('New conversations are waiting');
+    expect(e.html).toContain('It&#39;s been two weeks since we last talked. There are new conversations to try, and Maya is ready when you are.');
+    expect(e.html).toContain('href="https://app.example.com/roadmap"');
+    expect(e.html).toContain('Stop these reminders');
+  });
+});

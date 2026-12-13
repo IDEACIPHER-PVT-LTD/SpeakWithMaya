@@ -13,7 +13,11 @@ export type EmailCtx =
   | { kind: 'receipt'; name: string | null; invoice: InvoiceRow }
   | { kind: 'payment_failed'; name: string | null; amount: number; triedOn: string }
   | { kind: 'intro_ending'; name: string | null; chargeOn: string; fullPrice: number }
-  | { kind: 'cancelled'; name: string | null; endsOn: string };
+  | { kind: 'cancelled'; name: string | null; endsOn: string }
+  | { kind: 'welcome'; name: string | null; confirmUrl: string }
+  | { kind: 'weekly_report'; name: string | null; days: number; minutes: number; xp: number; unsubscribeUrl: string }
+  | { kind: 'week_away'; name: string | null; streak: number; unsubscribeUrl: string }
+  | { kind: 'something_new'; name: string | null; unsubscribeUrl: string };
 
 export interface SiteInfo {
   webOrigin: string;
@@ -26,7 +30,17 @@ export interface RenderedEmail {
   text: string;
 }
 
-const _kindCheck: Record<EmailKind, true> = { premium_welcome: true, receipt: true, payment_failed: true, intro_ending: true, cancelled: true };
+const _kindCheck: Record<EmailKind, true> = {
+  premium_welcome: true,
+  receipt: true,
+  payment_failed: true,
+  intro_ending: true,
+  cancelled: true,
+  welcome: true,
+  weekly_report: true,
+  week_away: true,
+  something_new: true,
+};
 void _kindCheck;
 
 export function esc(s: string): string {
@@ -106,9 +120,18 @@ function linkLine(before: string, label: string, href: string): Part {
   ];
 }
 
-function shell(site: SiteInfo, hero: { image: string; height: number }, parts: Part[], footer: string[]): { html: string; text: string } {
+const FOOT_LINK = 'color:#0D4EFD;font-weight:600;text-decoration:none';
+
+/** A footer line: plain text followed by links, e.g. "You get this every Sunday. Stop · Manage". */
+function footLine(text: string, links: [string, string][] = []): Part {
+  const html = [esc(text), links.map(([l, href]) => `<a href="${esc(href)}" style="${FOOT_LINK}">${esc(l)}</a>`).join(' &middot; ')].filter(Boolean).join(' ');
+  const plain = [text, ...links.map(([l, href]) => `${l}: ${href}`)].join('\n');
+  return [html, plain];
+}
+
+function shell(site: SiteInfo, hero: { image: string; height: number }, parts: Part[], footer: (string | Part)[]): { html: string; text: string } {
   const company = site.header ? `${site.header.companyName}, ${site.header.postalAddress}` : null;
-  const footLines = company ? [...footer, company] : footer;
+  const footParts: Part[] = (company ? [...footer, company] : footer).map((f) => (typeof f === 'string' ? [esc(f), f] : f));
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>SpeakwithMaya</title></head>
 <body style="margin:0;padding:0;background:#F6F7FC">
@@ -122,12 +145,25 @@ function shell(site: SiteInfo, hero: { image: string; height: number }, parts: P
 ${parts.map((p) => p[0]).join('\n')}
 </table></td></tr>
 </table></td></tr>
-${footLines.map((l) => `<tr><td style="padding:${l === footLines[0] ? '22px' : '8px'} 8px 0;font-family:${FONT};font-size:12.5px;line-height:19px;color:#64748b">${esc(l)}</td></tr>`).join('\n')}
+${footParts.map(([h], i) => `<tr><td style="padding:${i === 0 ? '22px' : '8px'} 8px 0;font-family:${FONT};font-size:12.5px;line-height:19px;color:#64748b">${h}</td></tr>`).join('\n')}
 </table>
 </td></tr></table>
 </body></html>`;
-  const text = [...parts.map((p) => p[1]), '', ...footLines].join('\n\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  const text = [...parts.map((p) => p[1]), '', ...footParts.map((f) => f[1])].join('\n\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
   return { html, text };
+}
+
+function tiles(items: [string, string][]): Part {
+  const cells = items
+    .map(
+      ([value, label]) =>
+        `<td valign="top" style="padding:14px 16px;border-radius:16px;background:#F8FAFC;border:1px solid #e2e8f0"><div style="font-family:${HEAD_FONT};font-weight:800;font-size:26px;color:#0f172a">${esc(value)}</div><div style="font-family:${FONT};font-size:12.5px;color:#64748b">${esc(label)}</div></td>`,
+    )
+    .join('<td width="10" style="font-size:0">&nbsp;</td>');
+  return [
+    `<tr><td style="padding:0 0 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate"><tr>${cells}</tr></table></td></tr>`,
+    items.map(([v, l]) => `${v} ${l}`).join(' | '),
+  ];
 }
 
 function receiptRows(inv: InvoiceRow): Part {
@@ -227,6 +263,68 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         [BILLING_LINE],
       );
       return { subject: 'Your Premium is cancelled', html, text };
+    }
+    case 'welcome': {
+      const { html, text } = shell(
+        s,
+        { image: 'waving.png', height: 204 },
+        [
+          heading(ctx.name ? `Welcome to Maya, ${ctx.name}! 👋` : 'Welcome to Maya! 👋'),
+          para("I'm Maya, your English speaking partner. We'll chat about everyday things, like ordering food or a job interview, and I'll help you sound more natural as we go."),
+          para('First, please confirm this is your email. Then I can send you your weekly progress.'),
+          button('Confirm my email', ctx.confirmUrl, '#0D4EFD'),
+          linkLine('Ready to talk?', 'Start your first chat', `${origin}/dashboard`),
+        ],
+        ["You're getting this because you signed up for SpeakwithMaya with this address. Didn't sign up? Ignore this email and nothing more will be sent."],
+      );
+      return { subject: 'Welcome to Maya 👋', html, text };
+    }
+    case 'weekly_report': {
+      const dayWord = ctx.days === 1 ? '1 day' : `${ctx.days} days`;
+      const tileItems: [string, string][] = [
+        [String(ctx.days), 'days practised'],
+        [String(ctx.minutes), 'minutes talking'],
+      ];
+      if (ctx.xp > 0) tileItems.push([`+${ctx.xp}`, 'XP earned']);
+      const { html, text } = shell(
+        s,
+        { image: 'thumb.png', height: 184 },
+        [
+          heading('Your week with Maya'),
+          para(ctx.name ? `You practised on ${dayWord} this week, ${ctx.name}. That's how habits are built.` : `You practised on ${dayWord} this week. That's how habits are built.`),
+          tiles(tileItems),
+          button('Keep it going', `${origin}/dashboard`, '#0D4EFD'),
+        ],
+        [footLine('You get this every Sunday.', [['Stop weekly reports', ctx.unsubscribeUrl], ['Manage emails', `${origin}/account`]])],
+      );
+      return { subject: `Your week with Maya: ${dayWord} of practice`, html, text };
+    }
+    case 'week_away': {
+      const streak = ctx.streak >= 2 ? ` Your ${ctx.streak}-day streak is waiting to start again, and five minutes is enough.` : ' Five minutes is enough.';
+      const { html, text } = shell(
+        s,
+        { image: 'cheer.png', height: 204 },
+        [
+          heading(ctx.name ? `Maya misses you, ${ctx.name}` : 'Maya misses you'),
+          para(`It's been 7 days since our last chat.${streak}`),
+          button('Start a 5-minute chat', `${origin}/dashboard`, '#0D4EFD'),
+        ],
+        [footLine('You get this when you have been away for a while.', [['Stop these reminders', ctx.unsubscribeUrl], ['Manage emails', `${origin}/account`]])],
+      );
+      return { subject: 'Maya misses you', html, text };
+    }
+    case 'something_new': {
+      const { html, text } = shell(
+        s,
+        { image: 'cheer.png', height: 204 },
+        [
+          heading('New conversations are waiting'),
+          para("It's been two weeks since we last talked. There are new conversations to try, and Maya is ready when you are."),
+          button("See what's new", `${origin}/roadmap`, '#0D4EFD'),
+        ],
+        [footLine('You get this when you have been away for a while.', [['Stop these reminders', ctx.unsubscribeUrl], ['Manage emails', `${origin}/account`]])],
+      );
+      return { subject: 'New conversations are waiting', html, text };
     }
   }
 }
