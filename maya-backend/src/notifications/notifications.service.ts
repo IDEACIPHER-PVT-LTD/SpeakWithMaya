@@ -2,6 +2,10 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { decide, quietHoursEnd, type Category, type Prefs } from './notification-policy.js';
 import { NOTIFICATION_STORE, type NotificationStore, type Platform, type PrefsRow } from './notification-store.js';
 import { PUSH_SENDER, type PushMessage, type PushSender } from './senders/push-sender.js';
+import { EventsService } from '../realtime/events.service.js';
+import { InboxService } from './inbox.service.js';
+import { inAppMessage, type InAppType, type WeekStats } from './in-app-messages.js';
+import { expiryFor } from './messages.js';
 
 export const NOTIFICATIONS_CLOCK = Symbol('NOTIFICATIONS_CLOCK');
 
@@ -19,6 +23,22 @@ export interface OutgoingNotification {
   /** After this the message is not sent (held or not) and devices drop it (see expiryFor). */
   expiresAt: Date;
 }
+
+export interface NotifyInput {
+  type: InAppType;
+  ctx: { streak: number; daysAway: number; week?: WeekStats };
+  /** The push sent when the learner is not in the app (null: in-app only). */
+  push: OutgoingNotification | null;
+}
+
+/** Category of in-app types that may come without a push. */
+const IN_APP_CATEGORY: Record<InAppType, Category> = {
+  daily_reminder: 'reminders',
+  streak_risk: 'reminders',
+  winback_3d: 'reminders',
+  weekly_report: 'progress',
+  admin_test: 'transactional',
+};
 
 export interface DeferredRunReport {
   sent: number;
@@ -57,6 +77,8 @@ export class NotificationsService {
   constructor(
     @Inject(NOTIFICATION_STORE) private readonly store: NotificationStore,
     @Inject(PUSH_SENDER) private readonly sender: PushSender,
+    private readonly inbox: InboxService,
+    private readonly events: EventsService,
     @Optional() @Inject(NOTIFICATIONS_CLOCK) private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -93,6 +115,51 @@ export class NotificationsService {
 
   async markEvent(userId: string, logId: string, event: 'opened' | 'clicked' | 'dismissed'): Promise<void> {
     await this.store.markLog(userId, logId, event, this.clock());
+    if (event === 'opened' || event === 'clicked') await this.inbox.readByLog(userId, logId);
+  }
+
+  /**
+   * Sends one message the right way: always an inbox item (bell, Home or toast), plus a push only
+   * when the learner has no open socket. In the app, an 'in_app' log row is written instead,
+   * carrying the push's dedupe key so a later run does not repeat it. The push's own rules
+   * (quiet hours, caps, holdout, preferences) decide the push only; the item is always kept.
+   */
+  async notify(userId: string, input: NotifyInput): Promise<{ inboxId: string | null; push: string }> {
+    const now = this.clock();
+    const content = inAppMessage(input.type, input.ctx);
+    const category = input.push?.category ?? IN_APP_CATEGORY[input.type];
+    let logId: string | null = null;
+    let push = 'none';
+    if (this.events.isOnline(userId)) {
+      logId = await this.store.insertLog({
+        userId,
+        type: input.push?.type ?? input.type,
+        category,
+        channel: 'in_app',
+        status: 'in_app',
+        deviceCount: 0,
+        holdout: false,
+        sentAt: now,
+        dedupeKey: input.push?.dedupeKey ?? null,
+      });
+      push = logId ? 'in_app' : 'duplicate';
+    } else if (input.push) {
+      const r = await this.sendToUser(userId, input.push);
+      logId = r.logId;
+      push = r.status;
+    }
+    if (push === 'duplicate') return { inboxId: null, push };
+    const item = await this.inbox.add({
+      userId,
+      type: input.type,
+      category,
+      ...content,
+      groupKey: `maya-${input.type}`,
+      logId,
+      createdAt: now,
+      expiresAt: input.push?.expiresAt ?? expiryFor(input.type, now),
+    });
+    return { inboxId: item.id, push };
   }
 
   /**

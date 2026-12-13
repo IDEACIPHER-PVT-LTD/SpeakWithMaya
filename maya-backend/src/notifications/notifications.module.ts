@@ -1,6 +1,6 @@
 import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { AuthModule } from '../auth/auth.module.js';
@@ -9,11 +9,22 @@ import { NotificationsService } from './notifications.service.js';
 import { NotificationScheduler } from './notification-scheduler.js';
 import { NOTIFICATION_STORE } from './notification-store.js';
 import { SupabaseNotificationStore } from './notification-store.supabase.js';
+import { INBOX_STORE } from './inbox-store.js';
+import { SupabaseInboxStore } from './inbox-store.supabase.js';
+import { InboxService } from './inbox.service.js';
 import { PUSH_SENDER, type PushSender } from './senders/push-sender.js';
 import { FakePushSender } from './senders/fake-push.sender.js';
 import { FcmPushSender } from './senders/fcm-push.sender.js';
 
 const DEFAULT_WEB_ORIGIN = 'https://app.speakwithmaya.com';
+/** One service-role Supabase client shared by the notification and inbox stores. */
+const SUPABASE_CLIENT = Symbol('NOTIFICATIONS_SUPABASE_CLIENT');
+
+function createSupabase(config: ConfigService): SupabaseClient {
+  const url = config.get<string>('SUPABASE_URL') || 'https://placeholder.supabase.co';
+  const key = config.get<string>('SUPABASE_SECRET_KEY') || config.get<string>('SUPABASE_SERVICE_ROLE_KEY') || 'placeholder-key';
+  return createClient(url, key);
+}
 
 /** Real Firebase only with NOTIFICATIONS_SENDER=fcm; everything else gets the fake sender. */
 export function createPushSender(config: ConfigService): PushSender {
@@ -41,16 +52,11 @@ export function createPushSender(config: ConfigService): PushSender {
     NotificationsService,
     NotificationScheduler,
     { provide: PUSH_SENDER, inject: [ConfigService], useFactory: createPushSender },
-    {
-      provide: NOTIFICATION_STORE,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
-        const url = config.get<string>('SUPABASE_URL') || 'https://placeholder.supabase.co';
-        const key = config.get<string>('SUPABASE_SECRET_KEY') || config.get<string>('SUPABASE_SERVICE_ROLE_KEY') || 'placeholder-key';
-        return new SupabaseNotificationStore(createClient(url, key));
-      },
-    },
+    { provide: SUPABASE_CLIENT, inject: [ConfigService], useFactory: createSupabase },
+    { provide: NOTIFICATION_STORE, inject: [SUPABASE_CLIENT], useFactory: (db: SupabaseClient) => new SupabaseNotificationStore(db) },
+    { provide: INBOX_STORE, inject: [SUPABASE_CLIENT], useFactory: (db: SupabaseClient) => new SupabaseInboxStore(db) },
+    InboxService,
   ],
-  exports: [NotificationsService],
+  exports: [NotificationsService, InboxService],
 })
 export class NotificationsModule {}

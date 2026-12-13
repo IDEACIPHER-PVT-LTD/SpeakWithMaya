@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NotificationScheduler } from './notification-scheduler.js';
+import { InboxService } from './inbox.service.js';
+import { MemoryInboxStore } from './inbox-store.memory.js';
 import { NotificationsService } from './notifications.service.js';
 import { MemoryNotificationStore } from './notification-store.memory.js';
 import { inHoldout } from './notification-policy.js';
@@ -44,7 +46,9 @@ function setup(opts: { schedulerFlag?: string } = {}) {
   const store = new MemoryNotificationStore();
   const sender = new RecordingSender();
   let now = SAT_1800;
-  const svc = new NotificationsService(store, sender, () => now);
+  const events = { isOnline: () => false, notifyUser: () => {} };
+  const inbox = new InboxService(new MemoryInboxStore(), events as any, () => now);
+  const svc = new NotificationsService(store, sender, inbox, events as any, () => now);
   const config = { get: (k: string) => (k === 'NOTIFICATIONS_SCHEDULER' ? opts.schedulerFlag : undefined) };
   const scheduler = new NotificationScheduler(store, svc, config as any);
   const learner = async (id: string, dates: string[], reminderHour: number | null = null) => {

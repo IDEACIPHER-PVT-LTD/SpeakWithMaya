@@ -3,6 +3,9 @@ import { NotificationsService } from './notifications.service.js';
 import { MemoryNotificationStore } from './notification-store.memory.js';
 import type { DeviceResult, PushMessage, PushSender } from './senders/push-sender.js';
 import { inHoldout } from './notification-policy.js';
+import { InboxService } from './inbox.service.js';
+import { MemoryInboxStore } from './inbox-store.memory.js';
+import { expiryFor } from './messages.js';
 
 // 12:00 Colombo, daytime.
 const NOON = new Date('2026-12-12T06:30:00Z');
@@ -23,10 +26,19 @@ function userNotHeldOut(type: string): string {
 }
 const U = userNotHeldOut('daily_reminder');
 
-function setup(sender = new ScriptedSender(), now = NOON) {
+/** The service with an empty inbox and nobody online. */
+function service(store: MemoryNotificationStore, sender: PushSender, clock: () => Date) {
+  const events = { isOnline: () => false, notifyUser: () => {} };
+  return new NotificationsService(store, sender, new InboxService(new MemoryInboxStore(), events as any, clock), events as any, clock);
+}
+
+function setup(sender = new ScriptedSender(), now = NOON, online = false) {
   const store = new MemoryNotificationStore();
-  const svc = new NotificationsService(store, sender, () => now);
-  return { store, sender, svc };
+  const events = { isOnline: () => online, notifyUser: () => {} };
+  const inboxStore = new MemoryInboxStore();
+  const inbox = new InboxService(inboxStore, events as any, () => now);
+  const svc = new NotificationsService(store, sender, inbox, events as any, () => now);
+  return { store, sender, svc, inbox, inboxStore };
 }
 
 describe('NotificationsService devices', () => {
@@ -81,7 +93,7 @@ describe('NotificationsService preferences', () => {
     const { svc, store } = setup();
     await svc.updatePreferences(U, { offers: true }, 'settings');
     await svc.updatePreferences(U, { offers: false }, 'settings');
-    const later = new NotificationsService(store, new ScriptedSender(), () => new Date('2026-12-14T06:30:00Z'));
+    const later = service(store, new ScriptedSender(), () => new Date('2026-12-14T06:30:00Z'));
     const p = await later.updatePreferences(U, { offers: true }, 'settings');
     expect(p.offersConsentAt).toBe('2026-12-14T06:30:00.000Z');
   });
@@ -192,7 +204,7 @@ describe('NotificationsService.sendToUser', () => {
     const sender = new ScriptedSender();
     const store = new MemoryNotificationStore();
     let now = NOON;
-    const svc = new NotificationsService(store, sender, () => now);
+    const svc = service(store, sender, () => now);
     await svc.registerDevice(U, 'web', 'tok');
     store.practice.set(U, new Date(NOON.getTime() - 30 * 60_000)); // a short call 30 min ago
     expect((await svc.sendToUser(U, { ...n, dedupeKey: 'k' })).status).toBe('skipped:recently_active');
@@ -238,7 +250,7 @@ describe('NotificationsService quiet hours hold (Phase 2 alignment)', () => {
   function clocked(sender = new ScriptedSender()) {
     const store = new MemoryNotificationStore();
     let now = NIGHT;
-    const svc = new NotificationsService(store, sender, () => now);
+    const svc = service(store, sender, () => now);
     return { store, sender, svc, at: (d: Date) => (now = d) };
   }
 
@@ -427,5 +439,82 @@ describe('NotificationsService.premiumOffer (Phase 2 alignment)', () => {
     const { logId } = await svc.premiumOffer(U);
     await svc.markEvent(U, logId!, 'dismissed');
     expect(store.log[0].dismissedAt?.toISOString()).toBe(NOON.toISOString());
+  });
+});
+
+describe('NotificationsService.notify', () => {
+  const push = (now: Date) => ({
+    type: 'daily_reminder',
+    category: 'reminders' as const,
+    cooldownHours: 20,
+    message: MSG,
+    dedupeKey: 'daily_reminder:2026-12-12',
+    expiresAt: expiryFor('daily_reminder', now),
+  });
+  const input = (now = NOON) => ({ type: 'daily_reminder' as const, ctx: { streak: 0, daysAway: 0 }, push: push(now) });
+
+  it('online: no push, item stored', async () => {
+    const { svc, sender, store, inboxStore } = setup(new ScriptedSender(), NOON, true);
+    await store.upsertDevice(U, 'web', 'tok-1');
+    const r = await svc.notify(U, input());
+    expect(r.push).toBe('in_app');
+    expect(sender.calls).toHaveLength(0);
+    expect(inboxStore.rows).toHaveLength(1);
+    expect(store.log).toHaveLength(1);
+    expect(store.log[0]).toMatchObject({ channel: 'in_app', status: 'in_app', type: 'daily_reminder' });
+    expect(inboxStore.rows[0]).toMatchObject({ id: r.inboxId, logId: store.log[0].id, surface: 'bell', groupKey: 'maya-daily_reminder' });
+  });
+
+  it('online twice in the same day: the dedupe key stops a second item', async () => {
+    const { svc, inboxStore } = setup(new ScriptedSender(), NOON, true);
+    await svc.notify(U, input());
+    const second = await svc.notify(U, input());
+    expect(second.push).toBe('duplicate');
+    expect(inboxStore.rows).toHaveLength(1);
+  });
+
+  it('offline with a device: push sent and the inbox item carries the log id', async () => {
+    const { svc, sender, store, inboxStore } = setup();
+    await store.upsertDevice(U, 'web', 'tok-1');
+    const r = await svc.notify(U, input());
+    expect(r.push).toBe('sent');
+    expect(sender.calls).toHaveLength(1);
+    const pushLog = store.log.find((l) => (l.channel ?? 'push') === 'push');
+    expect(inboxStore.rows[0].logId).toBe(pushLog?.id);
+    expect(inboxStore.rows[0].expiresAt).toEqual(push(NOON).expiresAt);
+  });
+
+  it('offline in quiet hours: push deferred, item still stored at once', async () => {
+    const night = new Date('2026-12-12T16:30:00Z'); // 22:00 Colombo
+    const { svc, store, sender, inboxStore } = setup(new ScriptedSender(), night);
+    await store.upsertDevice(U, 'web', 'tok-1');
+    const r = await svc.notify(U, {
+      type: 'winback_3d',
+      ctx: { streak: 0, daysAway: 3 },
+      push: { ...push(night), type: 'winback_3d', dedupeKey: 'winback_3d:x', expiresAt: expiryFor('winback_3d', night) },
+    });
+    expect(r.push).toBe('deferred');
+    expect(sender.calls).toHaveLength(0);
+    expect(inboxStore.rows).toHaveLength(1);
+  });
+
+  it('markEvent opened marks the matching inbox item read', async () => {
+    const { svc, store, inbox } = setup();
+    await store.upsertDevice(U, 'web', 'tok-1');
+    await svc.notify(U, input());
+    expect((await inbox.list(U)).unread).toBe(1);
+    const logId = store.log[0].id;
+    await svc.markEvent(U, logId, 'opened');
+    expect((await inbox.list(U)).unread).toBe(0);
+  });
+
+  it('push null: only the inbox item is created', async () => {
+    const { svc, sender, store, inboxStore } = setup();
+    await store.upsertDevice(U, 'web', 'tok-1');
+    const r = await svc.notify(U, { type: 'admin_test', ctx: { streak: 0, daysAway: 0 }, push: null });
+    expect(r.push).toBe('none');
+    expect(sender.calls).toHaveLength(0);
+    expect(inboxStore.rows).toHaveLength(1);
+    expect(inboxStore.rows[0]).toMatchObject({ surface: 'toast', type: 'admin_test' });
   });
 });
