@@ -178,3 +178,24 @@ describe('NotificationTriggers payments', () => {
     expect(inboxStore.rows.map((r) => r.type)).toEqual(['back_on_starter']);
   });
 });
+
+describe('NotificationTriggers admin messages', () => {
+  it('maintenance: an urgent item for learners active today only, once per window', async () => {
+    const { store, triggers, inboxStore } = setup();
+    store.sessions.set('today', [session('2026-12-13T08:00:00+05:30')]);
+    store.sessions.set('yesterday', [session('2026-12-12T08:00:00+05:30')]);
+    const notice = { title: 'අද රෑ මායා පොඩි update එකක් 🛠️', body: 'රෑ 1ත් 2ත් අතර chat කරන්න බැහැ.', startsAt: '2026-12-14T01:00:00+05:30', endsAt: '2026-12-14T02:00:00+05:30' };
+    expect(await triggers.maintenanceNotice(notice)).toBe(1);
+    expect(await triggers.maintenanceNotice(notice)).toBe(1);
+    expect(inboxStore.rows.map((r) => [r.type, r.surface, r.title])).toEqual([['maintenance', 'urgent', notice.title]]);
+    expect(inboxStore.rows[0].expiresAt?.toISOString()).toBe(new Date(notice.endsAt).toISOString());
+  });
+
+  it('new conversations: a For-you item for learners active in the last 14 days', async () => {
+    const { store, triggers, inboxStore } = setup();
+    store.sessions.set('recent', [session('2026-12-01T08:00:00+05:30')]);
+    store.sessions.set('old', [session('2026-11-20T08:00:00+05:30')]);
+    expect(await triggers.announce({ title: 'අලුත් conversations 2ක් ආවා! ✨', body: 'Pharmacy, hotel booking.' })).toBe(1);
+    expect(inboxStore.rows.map((r) => [r.type, r.surface, r.cta])).toEqual([['new_conversations', 'foryou', 'Try one now']]);
+  });
+});

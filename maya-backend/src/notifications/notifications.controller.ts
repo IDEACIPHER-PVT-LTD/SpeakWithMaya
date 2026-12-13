@@ -7,7 +7,10 @@ import { NotificationScheduler } from './notification-scheduler.js';
 import { expiryFor } from './messages.js';
 import { InboxService, type InboxView } from './inbox.service.js';
 import { InboxIdParam } from './dto/inbox.dto.js';
+import { NotificationTriggers } from './notification-triggers.js';
 import {
+  AdminAnnounceDto,
+  AdminMaintenanceNoticeDto,
   AdminTestPushDto,
   KillSwitchDto,
   NotificationEventDto,
@@ -27,6 +30,7 @@ export class NotificationsController {
     private readonly authService: AuthService,
     private readonly scheduler: NotificationScheduler,
     private readonly inboxService: InboxService,
+    private readonly triggers: NotificationTriggers,
   ) {}
 
   private userFrom(authHeader?: string): string {
@@ -123,6 +127,24 @@ export class NotificationsController {
         expiresAt: expiryFor('admin_test', new Date()),
       },
     });
+  }
+
+  /** Tells learners active today about planned downtime (urgent item on Home, push when away). */
+  @Post('admin/notifications/maintenance')
+  @HttpCode(200)
+  @UseGuards(AdminGuard)
+  async adminMaintenanceNotice(@Body() dto: AdminMaintenanceNoticeDto): Promise<{ learners: number }> {
+    if (Date.parse(dto.endsAt) <= Date.parse(dto.startsAt)) throw new BadRequestException('The end must be after the start.');
+    const learners = await this.triggers.maintenanceNotice({ title: dto.title, body: dto.body, startsAt: dto.startsAt, endsAt: dto.endsAt });
+    return { learners };
+  }
+
+  /** Announces new conversations to learners active in the last 14 days (For-you item, push when away). */
+  @Post('admin/notifications/announce')
+  @HttpCode(200)
+  @UseGuards(AdminGuard)
+  async adminAnnounce(@Body() dto: AdminAnnounceDto): Promise<{ learners: number }> {
+    return { learners: await this.triggers.announce({ title: dto.title, body: dto.body }) };
   }
 
   /**

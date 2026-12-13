@@ -3,7 +3,7 @@ import { BadRequestException, UnauthorizedException, ValidationPipe } from '@nes
 import { NotificationsController, NOTIFICATIONS_VALIDATION } from './notifications.controller.js';
 import { InboxIdParam } from './dto/inbox.dto.js';
 import { NotFoundException } from '@nestjs/common';
-import { AdminTestPushDto, NotificationEventDto, RegisterDeviceDto, RunSchedulerDto, UpdatePreferencesDto } from './dto/notifications.dto.js';
+import { AdminAnnounceDto, AdminMaintenanceNoticeDto, AdminTestPushDto, NotificationEventDto, RegisterDeviceDto, RunSchedulerDto, UpdatePreferencesDto } from './dto/notifications.dto.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
 
 const LOG_ID = '11111111-1111-4111-8111-111111111111';
@@ -28,8 +28,9 @@ function setup() {
   };
   const auth = { validateAuthToken: vi.fn((h: string) => (h === 'Bearer good' ? 'user-1' : (() => { throw new UnauthorizedException(); })())) };
   const scheduler = { runDue: vi.fn().mockResolvedValue({ due: 0, sent: 0, skipped: 0, duplicate: 0, failed: 0, planned: [] }) };
-  const controller = new NotificationsController(service as any, auth as any, scheduler as any, inbox as any);
-  return { service, auth, controller, scheduler, inbox };
+  const triggers = { maintenanceNotice: vi.fn().mockResolvedValue(3), announce: vi.fn().mockResolvedValue(5), offerViewed: vi.fn().mockResolvedValue(undefined) };
+  const controller = new NotificationsController(service as any, auth as any, scheduler as any, inbox as any, triggers as any);
+  return { service, auth, controller, scheduler, inbox, triggers };
 }
 
 const pipe = new ValidationPipe(NOTIFICATIONS_VALIDATION);
@@ -226,5 +227,40 @@ describe('NotificationsController inbox', () => {
     const input = service.notify.mock.calls[0][1];
     expect(input.push).toMatchObject({ type: 'admin_test', category: 'transactional', message: { title: 'T', body: 'B', link: '/dashboard' } });
     expect(service.sendToUser).not.toHaveBeenCalled();
+  });
+});
+
+describe('NotificationsController admin messages', () => {
+  const notice = { title: 'Update tonight', body: 'Maya is away 1 to 2 AM.', startsAt: '2026-12-14T01:00:00+05:30', endsAt: '2026-12-14T02:00:00+05:30' };
+
+  it('both routes are admin only', () => {
+    for (const m of ['adminMaintenanceNotice', 'adminAnnounce'] as const) {
+      const guards = Reflect.getMetadata('__guards__', NotificationsController.prototype[m]);
+      expect(guards, m).toContain(AdminGuard);
+    }
+  });
+
+  it('maintenance notice: validated and sent, returns how many learners', async () => {
+    const { controller, triggers } = setup();
+    const dto = await validate(AdminMaintenanceNoticeDto, notice);
+    expect(await controller.adminMaintenanceNotice(dto)).toEqual({ learners: 3 });
+    expect(triggers.maintenanceNotice).toHaveBeenCalledWith(notice);
+  });
+
+  it('maintenance notice: an end before the start is refused', async () => {
+    const { controller } = setup();
+    const dto = await validate(AdminMaintenanceNoticeDto, { ...notice, endsAt: '2026-12-14T00:30:00+05:30' });
+    await expect(controller.adminMaintenanceNotice(dto)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('maintenance notice: missing times are refused', async () => {
+    await expect(validate(AdminMaintenanceNoticeDto, { title: 'x', body: 'y' })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('announce: validated and sent', async () => {
+    const { controller, triggers } = setup();
+    const dto = await validate(AdminAnnounceDto, { title: 'New conversations', body: 'Two new ones.' });
+    expect(await controller.adminAnnounce(dto)).toEqual({ learners: 5 });
+    expect(triggers.announce).toHaveBeenCalledWith({ title: 'New conversations', body: 'Two new ones.' });
   });
 });

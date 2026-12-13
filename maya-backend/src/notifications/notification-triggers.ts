@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { computeXpByUser, levelForXp } from '../common/xp-calculator.js';
 import { PlanCatalogService } from '../billing/plan-catalog.service.js';
@@ -11,6 +12,7 @@ import { colomboDate, practiceDays, streakEndingYesterday } from './practice.js'
 export const STREAK_MILESTONES = new Set([3, 7, 14, 30, 50, 100]);
 const DEFAULT_GOAL_MINUTES = 5;
 const HINTS_LOW_AT = 5;
+const ANNOUNCE_ACTIVE_DAYS = 14;
 /** Items that stop making sense the moment a learner pays for Premium. */
 const RESOLVED_ON_PREMIUM: CatalogueType[] = ['payment_failed', 'level2_preview', 'out_of_hints', 'upgrade_minutes', 'upgrade_intro', 'back_on_starter', 'premium_ending'];
 
@@ -139,6 +141,25 @@ export class NotificationTriggers {
     await this.safely('backOnStarter', async () => {
       await this.notifications.notifyCatalogue(userId, 'back_on_starter', {}, { key: `back_on_starter:${colomboDate(this.clock())}` });
     });
+  }
+
+  /** Planned downtime: an urgent item (and push) for learners active today; it leaves when the window ends. Returns how many learners. */
+  async maintenanceNotice(n: { title: string; body: string; startsAt: string; endsAt: string }): Promise<number> {
+    const since = new Date(Date.parse(`${colomboDate(this.clock())}T00:00:00+05:30`));
+    return this.toAudience(since, 'maintenance', { title: n.title, body: n.body, endsAt: n.endsAt }, `maintenance:${n.startsAt}`);
+  }
+
+  /** New conversations: a For-you item (and push) for learners active in the last 14 days. Returns how many learners. */
+  async announce(a: { title: string; body: string }): Promise<number> {
+    const since = new Date(this.clock().getTime() - ANNOUNCE_ACTIVE_DAYS * 86_400_000);
+    const id = createHash('sha1').update(`${a.title}\n${a.body}`).digest('hex').slice(0, 12);
+    return this.toAudience(since, 'new_conversations', { title: a.title, body: a.body }, `announce:${id}`);
+  }
+
+  private async toAudience(since: Date, type: CatalogueType, ctx: CatalogueCtx, key: string): Promise<number> {
+    const users = await this.store.activeUserIds(since);
+    for (const u of users) await this.safely(type, async () => void (await this.notifications.notifyCatalogue(u, type, ctx, { key })));
+    return users.length;
   }
 
   private async safely(what: string, run: () => Promise<void>): Promise<void> {

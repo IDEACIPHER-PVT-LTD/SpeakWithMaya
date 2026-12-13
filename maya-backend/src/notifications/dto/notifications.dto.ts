@@ -1,4 +1,4 @@
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 /**
  * App path only: "/x", never "//host", "/\\host" or "https://…", so a push can't send learners
@@ -79,4 +79,18 @@ export class RunSchedulerDto {
 export class KillSwitchDto {
   @IsBoolean()
   on!: boolean;
+}
+
+/** Planned downtime notice; text typed by the admin. */
+export class AdminMaintenanceNoticeDto {
+  @IsString() @MinLength(1) @MaxLength(80) title!: string;
+  @IsString() @MinLength(1) @MaxLength(200) body!: string;
+  @IsISO8601({ strict: true }) startsAt!: string;
+  @IsISO8601({ strict: true }) endsAt!: string;
+}
+
+/** "New conversations" announcement; text typed by the admin. */
+export class AdminAnnounceDto {
+  @IsString() @MinLength(1) @MaxLength(80) title!: string;
+  @IsString() @MinLength(1) @MaxLength(200) body!: string;
 }
