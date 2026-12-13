@@ -142,7 +142,8 @@ Tests:
 
 Phone check (local database, scratch scheduler with a fake clock):
 - A 2-day streak was seeded for the test account. A dry run at 19:05 planned nothing; at 20:05 it planned `streak_risk`. The real send at 20:05 went to both devices (Firebase accepted 2 of 2).
-- The Pixel was in deep sleep (Doze, screen off) at the time, so the push had not appeared after 2 minutes. A plain push with no expiry or tag was held the same way, so the delay comes from the phone, not from this change. **Still to confirm on the phone:** the notification "ඔයාගේ දවස් 2 streak එක! 🔥".
+- The Pixel was in deep sleep (Doze, screen off) at the time, so the push had not appeared after 2 minutes. A plain push with no expiry or tag was held the same way, so the delay comes from the phone, not from this change.
+- Sent again with the phone awake: it appeared at once with title "ඔයාගේ දවස් 2 streak එක! 🔥", the full Sinhala body, tag `maya-streak_risk` and the blue icon colour. The user confirmed they saw it.
 - The test rows (the log row and the seeded session) were deleted afterwards.
 
 - Reminder time choice: "My usual time" is now the first option, selected by default, in the reminder popup and in Account › Notifications. It saves no fixed time, so reminders follow the learner's usual hour. Wording approved by the user.
