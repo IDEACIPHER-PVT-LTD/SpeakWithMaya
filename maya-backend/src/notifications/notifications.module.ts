@@ -1,9 +1,12 @@
 import { Logger, Module } from '@nestjs/common';
+import { NotificationEngagementController } from './notification-engagement.controller.js';
+import { NotificationEngagementService } from './notification-engagement.js';
 import { ConfigService } from '@nestjs/config';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { AuthModule } from '../auth/auth.module.js';
+import { AuthService } from '../auth/auth.service.js';
 import { EmailModule } from '../email/email.module.js';
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsService } from './notifications.service.js';
@@ -55,7 +58,7 @@ export function createPushSender(config: ConfigService): PushSender {
 
 @Module({
   imports: [AuthModule, EmailModule],
-  controllers: [NotificationsController, NotificationsAdminController],
+  controllers: [NotificationsController, NotificationsAdminController, NotificationEngagementController],
   providers: [
     NotificationsService,
     NotificationTriggers,
@@ -65,6 +68,11 @@ export function createPushSender(config: ConfigService): PushSender {
     { provide: NOTIFICATION_STORE, inject: [SUPABASE_CLIENT], useFactory: (db: SupabaseClient) => new SupabaseNotificationStore(db) },
     { provide: INBOX_STORE, inject: [SUPABASE_CLIENT], useFactory: (db: SupabaseClient) => new SupabaseInboxStore(db) },
     { provide: NOTIFICATION_ADMIN_STORE, inject: [SUPABASE_CLIENT], useFactory: (db: SupabaseClient) => new SupabaseNotificationAdminStore(db) },
+    {
+      provide: NotificationEngagementService,
+      inject: [SUPABASE_CLIENT, AuthService],
+      useFactory: (db: SupabaseClient, auth: AuthService) => new NotificationEngagementService(db, () => auth.getTestAccounts()),
+    },
     InboxService,
     NotificationTextsService,
     AdminSendsService,

@@ -147,6 +147,11 @@ function defaultsFor(key: string, now: Date): { si: Text; en: Text; category: Ca
 
 const pick = (m: PushMessage): Text => ({ title: m.title, body: m.body });
 
+/** The editor label of an automatic message, for reports; null when it has none. */
+export function textLabel(key: string): string | null {
+  return ABOUT[key]?.label ?? null;
+}
+
 export function textCatalogue(now: Date): TextInfo[] {
   return TEXT_KEYS.map((key) => {
     const d = defaultsFor(key, now);
