@@ -28,7 +28,7 @@ function setup(withHeader = true) {
   store.recipients.set('u1', { email: 'a@b.c', name: 'T', phone: null });
   const auth = { validateAuthToken: (h: string) => (h === 'Bearer u1' ? 'u1' : h === 'Bearer u2' ? 'u2' : (() => { throw new UnauthorizedException(); })()) };
   const res = { headers: {} as Record<string, string>, body: null as Buffer | null, set(h: Record<string, string>) { Object.assign(this.headers, h); return this; }, send(b: Buffer) { this.body = b; } };
-  const ctrl = new InvoicesController(store, { webOrigin: 'https://x', header: withHeader ? header : null }, auth as any);
+  const ctrl = new InvoicesController(store, { webOrigin: 'https://x', apiOrigin: 'https://api.x', linkSecret: 's', header: withHeader ? header : null }, auth as any);
   return { ctrl, res };
 }
 

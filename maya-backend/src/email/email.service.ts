@@ -2,7 +2,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
 import { EMAIL_SENDER, type EmailAttachment, type EmailSender } from './email-sender.js';
-import { EMAIL_STORE, RECEIPT_KINDS, type EmailKind, type EmailStore, type OutboxRow, type Recipient } from './email-store.js';
+import { EMAIL_STORE, MARKETING_CATEGORY, RECEIPT_KINDS, type EmailKind, type EmailStore, type OutboxRow, type Recipient } from './email-store.js';
+import { signToken } from './link-token.js';
 import { renderInvoicePdf, type InvoiceHeader } from './invoice-pdf.js';
 import { renderEmail, type EmailCtx } from './templates.js';
 
@@ -12,6 +13,10 @@ export interface EmailSettings {
   header: InvoiceHeader | null;
   /** false turns the cron off (tests, local runs). The service still works when called. */
   workerEnabled?: boolean;
+  /** Public API origin: confirm and unsubscribe links point here. */
+  apiOrigin: string;
+  /** HMAC secret for confirm and unsubscribe links. */
+  linkSecret: string;
 }
 
 export const EMAIL_SETTINGS = Symbol('EMAIL_SETTINGS');
@@ -21,6 +26,12 @@ const MAX_ATTEMPTS = 8;
 const BASE_BACKOFF_MS = 5 * 60_000;
 const MAX_BACKOFF_MS = 6 * 3_600_000;
 const HEADER_WAIT_MS = 15 * 60_000;
+const MARKETING_CAP = 2;
+const MARKETING_WINDOW_MS = 7 * 86_400_000;
+const CONFIRM_LINK_MS = 30 * 86_400_000;
+const COLOMBO_OFFSET_MS = 330 * 60_000;
+const QUIET_FROM = 21;
+const QUIET_UNTIL = 8;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** First 12 hex chars of sha256(lowercased address): lets logs follow one address without holding it. */
@@ -30,6 +41,15 @@ export function emailHash(email: string): string {
 
 function nextUtcMidnight(now: Date): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+}
+
+/** During quiet hours (21:00–08:00 Colombo, which has no daylight saving) the next 08:00 there; otherwise null. */
+export function quietUntil(now: Date): Date | null {
+  const local = new Date(now.getTime() + COLOMBO_OFFSET_MS);
+  const hour = local.getUTCHours();
+  if (hour >= QUIET_UNTIL && hour < QUIET_FROM) return null;
+  const day = local.getUTCDate() + (hour >= QUIET_FROM ? 1 : 0);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), day, QUIET_UNTIL) - COLOMBO_OFFSET_MS);
 }
 
 type FlushStats = { sent: number; retried: number; failed: number; skipped: number };
@@ -57,6 +77,19 @@ export class EmailService {
     } catch (err) {
       this.logger.error(`Email enqueue failed (${kind} ${idemKey}): ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /** A new or changed address: forget its confirmation and bounce, and send the welcome email (once per address). */
+  async addressChanged(userId: string, email: string): Promise<void> {
+    const clean = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(clean)) return;
+    try {
+      await this.store.resetAddressState(userId);
+    } catch (err) {
+      this.logger.error(`Email address reset failed for ${emailHash(clean)}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    await this.enqueue(userId, 'welcome', {}, `welcome/${userId}/${emailHash(clean)}`);
   }
 
   @Cron('30 * * * * *')
@@ -97,6 +130,30 @@ export class EmailService {
       return 'skipped';
     }
 
+    if (to.bouncedAt) {
+      await this.store.markFinal(row.id, 'skipped', attempts, 'bounced');
+      return 'skipped';
+    }
+    const category = MARKETING_CATEGORY[row.kind];
+    if (category) {
+      const hold = quietUntil(now);
+      if (hold) {
+        await this.store.markRetry(row.id, row.attempts, hold, 'quiet hours', row.keyVersion);
+        return 'retried';
+      }
+      const reason = !to.confirmedAt
+        ? 'not confirmed'
+        : (await this.store.isUnsubscribed(row.userId, category))
+          ? 'unsubscribed'
+          : (await this.store.marketingSentSince(row.userId, new Date(now.getTime() - MARKETING_WINDOW_MS))) >= MARKETING_CAP
+            ? 'marketing cap'
+            : null;
+      if (reason) {
+        await this.store.markFinal(row.id, 'skipped', attempts, reason);
+        return 'skipped';
+      }
+    }
+
     const isReceipt = RECEIPT_KINDS.includes(row.kind);
     if (isReceipt && !this.settings.header) {
       warnHeader();
@@ -104,7 +161,7 @@ export class EmailService {
       return 'retried';
     }
 
-    const built = await this.build(row, to);
+    const built = await this.build(row, to, now);
     if ('error' in built) {
       await this.store.markFinal(row.id, 'failed', attempts, built.error);
       return 'failed';
@@ -112,7 +169,7 @@ export class EmailService {
 
     const { subject, html, text } = renderEmail(built.ctx, { webOrigin: this.settings.webOrigin, header: this.settings.header });
     const idempotencyKey = row.keyVersion > 0 ? `${row.idemKey}#v${row.keyVersion}` : row.idemKey;
-    const result = await this.sender.send({ to: to.email, subject, html, text, idempotencyKey, attachments: built.attachments });
+    const result = await this.sender.send({ to: to.email, subject, html, text, idempotencyKey, headers: built.headers, attachments: built.attachments });
     const who = emailHash(to.email);
 
     if (result.ok) {
@@ -147,10 +204,33 @@ export class EmailService {
     return 'retried';
   }
 
-  private async build(row: OutboxRow, to: Recipient): Promise<{ ctx: EmailCtx; attachments?: EmailAttachment[] } | { error: string }> {
+  private link(path: 'confirm' | 'unsubscribe', token: string): string {
+    return `${this.settings.apiOrigin}/v1/email/${path}?token=${encodeURIComponent(token)}`;
+  }
+
+  private async build(
+    row: OutboxRow,
+    to: Recipient,
+    now: Date,
+  ): Promise<{ ctx: EmailCtx; attachments?: EmailAttachment[]; headers?: Record<string, string> } | { error: string }> {
     const p = row.payload as Record<string, any>;
     const name = to.name?.split(/\s+/)[0] || null;
+    const category = MARKETING_CATEGORY[row.kind];
+    // Unsubscribe links never expire: an old email's link must still work.
+    const unsubscribeUrl = category ? this.link('unsubscribe', signToken(this.settings.linkSecret, { u: row.userId, p: 'unsub', c: category })) : '';
+    const headers = category ? { 'List-Unsubscribe': `<${unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined;
     switch (row.kind) {
+      case 'welcome': {
+        const exp = Math.floor((now.getTime() + CONFIRM_LINK_MS) / 1000);
+        const token = signToken(this.settings.linkSecret, { u: row.userId, p: 'confirm', h: emailHash(to.email!), exp });
+        return { ctx: { kind: 'welcome', name, confirmUrl: this.link('confirm', token) } };
+      }
+      case 'weekly_report':
+        return { ctx: { kind: 'weekly_report', name, days: Number(p.days) || 0, minutes: Number(p.minutes) || 0, xp: Number(p.xp) || 0, unsubscribeUrl }, headers };
+      case 'week_away':
+        return { ctx: { kind: 'week_away', name, streak: Number(p.streak) || 0, unsubscribeUrl }, headers };
+      case 'something_new':
+        return { ctx: { kind: 'something_new', name, unsubscribeUrl }, headers };
       case 'premium_welcome':
       case 'receipt': {
         const invoice = await this.store.invoice(String(p.invoiceNo ?? ''));

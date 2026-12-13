@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createClient } from '@supabase/supabase-js';
@@ -10,6 +11,7 @@ import { FakeEmailSender } from './fake-email.sender.js';
 import { ResendEmailSender } from './resend-email.sender.js';
 import { RECEIPT_SWEEP_SETTINGS, ReceiptSweep, type ReceiptSweepSettings } from './receipt-sweep.js';
 
+const DEFAULT_API_ORIGIN = 'https://api.speakwithmaya.com';
 const DEFAULT_WEB_ORIGIN = 'https://app.speakwithmaya.com';
 
 /** Real email only with EMAIL_SENDER=resend plus RESEND_API_KEY and EMAIL_FROM; everything else gets the fake sender. */
@@ -44,7 +46,17 @@ export function createEmailSettings(config: ConfigService): EmailSettings {
     webOrigin: (config.get<string>('NOTIFICATIONS_WEB_ORIGIN') || DEFAULT_WEB_ORIGIN).replace(/\/+$/, ''),
     header: companyName && postalAddress && supportEmail ? { companyName, postalAddress, supportEmail } : null,
     workerEnabled: config.get<string>('EMAIL_WORKER') !== 'off',
+    apiOrigin: (config.get<string>('PUBLIC_API_URL') || DEFAULT_API_ORIGIN).replace(/\/+$/, ''),
+    linkSecret: linkSecretFrom(config),
   };
+}
+
+/** EMAIL_LINK_SECRET, or one derived from the Supabase key so links work without another setting. */
+function linkSecretFrom(config: ConfigService): string {
+  const own = config.get<string>('EMAIL_LINK_SECRET')?.trim();
+  if (own) return own;
+  const base = config.get<string>('SUPABASE_SECRET_KEY') || config.get<string>('SUPABASE_SERVICE_ROLE_KEY') || 'placeholder-key';
+  return createHash('sha256').update(`maya-email-links:${base}`).digest('hex');
 }
 
 /** The receipt sweep only runs once RECEIPTS_SINCE (an ISO time) is set, so a deploy never mails old payments. */

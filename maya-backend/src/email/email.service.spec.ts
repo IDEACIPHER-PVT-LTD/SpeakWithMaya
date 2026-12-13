@@ -3,10 +3,11 @@ import { EmailService, emailHash, type EmailSettings } from './email.service.js'
 import { MemoryEmailStore } from './email-store.memory.js';
 import type { InvoiceRow } from './email-store.js';
 import type { EmailMessage, EmailSender, SendResult } from './email-sender.js';
+import { verifyToken } from './link-token.js';
 
 const t0 = new Date('2026-12-13T10:00:00Z');
 const header = { companyName: 'Idea Cipher (Pvt) Ltd', postalAddress: '12 Galle Road, Colombo 03', supportEmail: 'help@example.com' };
-const settings: EmailSettings = { webOrigin: 'https://app.example.com', header };
+const settings: EmailSettings = { webOrigin: 'https://app.example.com', apiOrigin: 'https://api.example.com', linkSecret: 'test-secret', header };
 
 const invoice: InvoiceRow = {
   userId: 'u1',
@@ -180,5 +181,116 @@ describe('EmailService', () => {
   it('hashes addresses for logs', () => {
     expect(emailHash('Learner@Example.com')).toBe(emailHash('learner@example.com'));
     expect(emailHash('learner@example.com')).toMatch(/^[0-9a-f]{12}$/);
+  });
+});
+
+describe('EmailService address rules', () => {
+  const confirmed = { email: 'learner@example.com', name: 'Tharindu', phone: null, confirmedAt: t0, bouncedAt: null };
+  const weekly = { days: 4, minutes: 23, xp: 120 };
+
+  it('sends the welcome email to an unconfirmed address with a 30-day confirm link', async () => {
+    const { sender, svc } = setup();
+    await svc.enqueue('u1', 'welcome', {}, 'welcome/u1/x');
+    expect(await svc.flush(t0)).toMatchObject({ sent: 1 });
+    const m = /href="https:\/\/api\.example\.com\/v1\/email\/confirm\?token=([^"]+)"/.exec(sender.sent[0].html);
+    expect(m).not.toBeNull();
+    const tok = verifyToken('test-secret', decodeURIComponent(m![1]), t0);
+    expect(tok).toMatchObject({ u: 'u1', p: 'confirm', h: emailHash('learner@example.com') });
+    expect(tok!.exp! * 1000).toBe(t0.getTime() + 30 * 86_400_000);
+    expect(sender.sent[0].headers?.['List-Unsubscribe']).toBeUndefined();
+  });
+
+  it('skips marketing email to an unconfirmed address', async () => {
+    const { store, sender, svc } = setup();
+    await svc.enqueue('u1', 'weekly_report', weekly, 'w');
+    expect(await svc.flush(t0)).toMatchObject({ skipped: 1 });
+    expect(sender.sent).toHaveLength(0);
+    expect(store.outbox[0]).toMatchObject({ status: 'skipped', lastError: 'not confirmed' });
+  });
+
+  it('sends marketing email to a confirmed address with one-click unsubscribe headers', async () => {
+    const { store, sender, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.enqueue('u1', 'weekly_report', weekly, 'w');
+    expect(await svc.flush(t0)).toMatchObject({ sent: 1 });
+    const h = sender.sent[0].headers!;
+    expect(h['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    const m = /^<https:\/\/api\.example\.com\/v1\/email\/unsubscribe\?token=([^>]+)>$/.exec(h['List-Unsubscribe']);
+    expect(m).not.toBeNull();
+    expect(verifyToken('test-secret', decodeURIComponent(m![1]), t0)).toEqual({ u: 'u1', p: 'unsub', c: 'progress' });
+    expect(sender.sent[0].html).toContain(`href="https://api.example.com/v1/email/unsubscribe?token=${m![1]}"`);
+  });
+
+  it('a week away unsubscribes from reminders', async () => {
+    const { store, sender, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.enqueue('u1', 'week_away', { streak: 3 }, 'a');
+    await svc.flush(t0);
+    const m = /token=([^>]+)>$/.exec(sender.sent[0].headers!['List-Unsubscribe'])!;
+    expect(verifyToken('test-secret', decodeURIComponent(m[1]), t0)).toMatchObject({ c: 'reminders' });
+  });
+
+  it('sends nothing at all to a bounced address, billing included', async () => {
+    const { store, sender, svc } = setup();
+    store.recipients.set('u1', { ...confirmed, bouncedAt: t0 });
+    await svc.enqueue('u1', 'payment_failed', { amount: 1990, triedOn: '2026-12-13' }, 'pf');
+    await svc.enqueue('u1', 'welcome', {}, 'wel');
+    expect(await svc.flush(t0)).toMatchObject({ skipped: 2 });
+    expect(sender.sent).toHaveLength(0);
+    expect(store.outbox[0].lastError).toBe('bounced');
+  });
+
+  it('skips a category the learner unsubscribed from', async () => {
+    const { store, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await store.unsubscribe('u1', 'progress');
+    await svc.enqueue('u1', 'weekly_report', weekly, 'w');
+    await svc.enqueue('u1', 'week_away', { streak: 0 }, 'a');
+    expect(await svc.flush(t0)).toMatchObject({ skipped: 1, sent: 1 });
+    expect(store.outbox[0].lastError).toBe('unsubscribed');
+  });
+
+  it('allows at most 2 marketing emails in 7 days', async () => {
+    const { store, sender, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.enqueue('u1', 'weekly_report', weekly, 'w1');
+    await svc.enqueue('u1', 'week_away', { streak: 0 }, 'a1');
+    await svc.flush(t0);
+    await svc.enqueue('u1', 'something_new', {}, 's1');
+    await svc.enqueue('u1', 'payment_failed', { amount: 1990, triedOn: '2026-12-13' }, 'pf');
+    expect(await svc.flush(new Date(t0.getTime() + 86_400_000))).toMatchObject({ skipped: 1, sent: 1 });
+    expect(store.outbox.find((r) => r.idemKey === 's1')).toMatchObject({ status: 'skipped', lastError: 'marketing cap' });
+    expect(sender.sent.map((m) => m.idempotencyKey)).toEqual(['w1', 'a1', 'pf']);
+  });
+
+  it('holds marketing email during quiet hours until 08:00 Colombo, without counting a try', async () => {
+    const { store, sender, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.enqueue('u1', 'week_away', { streak: 0 }, 'a');
+    const late = new Date('2026-12-13T21:30:00+05:30');
+    expect(await svc.flush(late)).toMatchObject({ retried: 1 });
+    expect(sender.sent).toHaveLength(0);
+    expect(store.outbox[0]).toMatchObject({ attempts: 0, lastError: 'quiet hours' });
+    expect(store.outbox[0].nextAttemptAt.toISOString()).toBe(new Date('2026-12-14T08:00:00+05:30').toISOString());
+    const early = new Date('2026-12-14T07:10:00+05:30');
+    store.outbox[0].nextAttemptAt = early;
+    await svc.flush(early);
+    expect(store.outbox[0].nextAttemptAt.toISOString()).toBe(new Date('2026-12-14T08:00:00+05:30').toISOString());
+  });
+
+  it('billing email is not held by quiet hours', async () => {
+    const { sender, svc } = setup();
+    await svc.enqueue('u1', 'payment_failed', { amount: 1990, triedOn: '2026-12-13' }, 'pf');
+    await svc.flush(new Date('2026-12-13T23:00:00+05:30'));
+    expect(sender.sent).toHaveLength(1);
+  });
+
+  it('addressChanged resets the address state and queues the welcome email once per address', async () => {
+    const { store, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.addressChanged('u1', 'Learner@Example.com');
+    await svc.addressChanged('u1', 'learner@example.com');
+    expect((await store.recipient('u1')).confirmedAt).toBeNull();
+    expect(store.outbox.map((r) => [r.kind, r.idemKey])).toEqual([['welcome', `welcome/u1/${emailHash('learner@example.com')}`]]);
   });
 });

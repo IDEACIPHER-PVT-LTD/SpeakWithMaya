@@ -53,6 +53,21 @@ describe('createEmailSettings', () => {
   });
 });
 
+describe('email link settings', () => {
+  it('uses PUBLIC_API_URL for links, defaulting to the production API', () => {
+    expect(createEmailSettings(cfg({})).apiOrigin).toBe('https://api.speakwithmaya.com');
+    expect(createEmailSettings(cfg({ PUBLIC_API_URL: 'https://api.x.y/' })).apiOrigin).toBe('https://api.x.y');
+  });
+
+  it('signs links with EMAIL_LINK_SECRET, else a secret derived from the Supabase key', () => {
+    expect(createEmailSettings(cfg({ EMAIL_LINK_SECRET: 'abc' })).linkSecret).toBe('abc');
+    const derived = createEmailSettings(cfg({ SUPABASE_SECRET_KEY: 'k1' })).linkSecret;
+    expect(derived).toMatch(/^[0-9a-f]{64}$/);
+    expect(derived).not.toContain('k1');
+    expect(createEmailSettings(cfg({ SUPABASE_SECRET_KEY: 'k2' })).linkSecret).not.toBe(derived);
+  });
+});
+
 describe('createReceiptSweepSettings', () => {
   it('is off without a valid RECEIPTS_SINCE', () => {
     expect(createReceiptSweepSettings(cfg({})).since).toBeNull();
