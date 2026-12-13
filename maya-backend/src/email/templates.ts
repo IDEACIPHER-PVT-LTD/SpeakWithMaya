@@ -1,0 +1,232 @@
+import type { EmailKind, InvoiceRow } from './email-store.js';
+import { formatDay } from './invoice-builder.js';
+import { cardLabel, colomboDayLabel, formatLkr, type InvoiceHeader } from './invoice-pdf.js';
+
+/**
+ * Billing email templates, from the canvas boards EmailPremium, EmailReceipt and EmailBilling.
+ * Table layout with inline styles so Gmail and Outlook render it. English, like the invoice.
+ * intro_ending and cancelled have no board: their copy is a draft in the same layout.
+ */
+
+export type EmailCtx =
+  | { kind: 'premium_welcome'; name: string | null; invoice: InvoiceRow }
+  | { kind: 'receipt'; name: string | null; invoice: InvoiceRow }
+  | { kind: 'payment_failed'; name: string | null; amount: number; triedOn: string }
+  | { kind: 'intro_ending'; name: string | null; chargeOn: string; fullPrice: number }
+  | { kind: 'cancelled'; name: string | null; endsOn: string };
+
+export interface SiteInfo {
+  webOrigin: string;
+  header: InvoiceHeader | null;
+}
+
+export interface RenderedEmail {
+  subject: string;
+  html: string;
+  text: string;
+}
+
+const _kindCheck: Record<EmailKind, true> = { premium_welcome: true, receipt: true, payment_failed: true, intro_ending: true, cancelled: true };
+void _kindCheck;
+
+export function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+const FONT = "Inter,'Segoe UI',Helvetica,Arial,sans-serif";
+const HEAD_FONT = "Outfit,Inter,'Segoe UI',Helvetica,Arial,sans-serif";
+
+// ── Building blocks (each returns [html, text]) ────────────────────────────────────────────
+type Part = [string, string];
+
+const heading = (s: string): Part => [
+  `<tr><td style="padding:0 0 16px;font-family:${HEAD_FONT};font-weight:700;font-size:26px;line-height:32px;color:#0C1B33">${esc(s)}</td></tr>`,
+  s,
+];
+
+const para = (s: string, color = '#475569', size = 15): Part => [
+  `<tr><td style="padding:0 0 16px;font-family:${FONT};font-size:${size}px;line-height:24px;color:${color}">${esc(s)}</td></tr>`,
+  s,
+];
+
+const subheading = (s: string): Part => [
+  `<tr><td style="padding:6px 0 12px;font-family:${HEAD_FONT};font-weight:700;font-size:16px;color:#0C1B33">${esc(s)}</td></tr>`,
+  s,
+];
+
+function button(label: string, href: string, color: string): Part {
+  return [
+    `<tr><td style="padding:0 0 16px"><a href="${esc(href)}" style="display:inline-block;padding:15px 30px;border-radius:16px;background:${color};color:#ffffff;font-family:${HEAD_FONT};font-weight:600;font-size:16px;text-decoration:none">${esc(label)}</a></td></tr>`,
+    `${label}: ${href}`,
+  ];
+}
+
+function checks(lines: string[]): Part {
+  const rows = lines
+    .map(
+      (l) =>
+        `<tr><td width="30" valign="top" style="padding:0 0 10px"><span style="display:inline-block;width:20px;height:20px;border-radius:10px;background:#E6EDFF;color:#0D4EFD;font-size:12px;line-height:20px;text-align:center;font-weight:700">&#10003;</span></td><td style="padding:0 0 10px;font-family:${FONT};font-size:14.5px;line-height:21px;color:#0C1B33">${esc(l)}</td></tr>`,
+    )
+    .join('');
+  return [`<tr><td style="padding:0 0 16px"><table role="presentation" cellpadding="0" cellspacing="0" border="0">${rows}</table></td></tr>`, lines.map((l) => `• ${l}`).join('\n')];
+}
+
+function facts(rows: [string, string][], total?: string): Part {
+  const cell = (k: string, v: string, first: boolean) =>
+    `<tr><td style="padding:12px 16px;${first ? '' : 'border-top:1px solid #e2e8f0;'}font-family:${FONT};font-size:14px;color:#64748b">${esc(k)}</td><td align="right" style="padding:12px 16px;${first ? '' : 'border-top:1px solid #e2e8f0;'}font-family:${FONT};font-size:14px;font-weight:600;color:#0f172a">${esc(v)}</td></tr>`;
+  let html = rows.map(([k, v], i) => cell(k, v, i === 0)).join('');
+  if (total) {
+    html += `<tr><td style="padding:14px 16px;border-top:1px solid #e2e8f0;background:#F8FAFC;font-family:${FONT};font-size:14px;font-weight:700;color:#0f172a">Total paid</td><td align="right" style="padding:14px 16px;border-top:1px solid #e2e8f0;background:#F8FAFC;font-family:${HEAD_FONT};font-size:16px;font-weight:700;color:#0D4EFD">${esc(total)}</td></tr>`;
+  }
+  const text = rows.map(([k, v]) => `${k}: ${v}`).concat(total ? [`Total paid: ${total}`] : []).join('\n');
+  return [
+    `<tr><td style="padding:0 0 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e2e8f0;border-radius:16px;border-collapse:separate">${html}</table></td></tr>`,
+    text,
+  ];
+}
+
+function pdfChip(filename: string): Part {
+  return [
+    `<tr><td style="padding:0 0 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e2e8f0;border-radius:14px;border-collapse:separate"><tr><td width="48" style="padding:12px 0 12px 14px"><span style="display:inline-block;width:36px;height:44px;border-radius:6px;background:#FEF2F2;border:1px solid #FECACA;font-family:${FONT};font-weight:800;font-size:9px;line-height:70px;text-align:center;color:#DC2626">PDF</span></td><td style="padding:12px 14px 12px 0;font-family:${FONT}"><div style="font-weight:600;font-size:14px;color:#0f172a">${esc(filename)}</div><div style="font-size:12px;color:#64748b">Attached to this email</div></td></tr></table></td></tr>`,
+    `Attached: ${filename}`,
+  ];
+}
+
+function badge(label: string): Part {
+  return [
+    `<tr><td style="padding:0 0 16px"><span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#FEF2F2;border:1px solid #FECACA;font-family:${FONT};font-weight:700;font-size:12px;color:#DC2626">&#9679; ${esc(label)}</span></td></tr>`,
+    label,
+  ];
+}
+
+function linkLine(before: string, label: string, href: string): Part {
+  return [
+    `<tr><td style="padding:0;font-family:${FONT};font-size:14px;color:#64748b">${esc(before)} <a href="${esc(href)}" style="color:#0D4EFD;font-weight:600;text-decoration:none">${esc(label)}</a></td></tr>`,
+    `${before} ${label}: ${href}`,
+  ];
+}
+
+function shell(site: SiteInfo, hero: { image: string; height: number }, parts: Part[], footer: string[]): { html: string; text: string } {
+  const company = site.header ? `${site.header.companyName}, ${site.header.postalAddress}` : null;
+  const footLines = company ? [...footer, company] : footer;
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>SpeakwithMaya</title></head>
+<body style="margin:0;padding:0;background:#F6F7FC">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F6F7FC"><tr><td align="center" style="padding:36px 16px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px">
+<tr><td style="padding:0 8px 18px;font-family:${HEAD_FONT};font-weight:800;font-size:22px;color:#0f172a">Speakwith<span style="color:#0052FF">Maya</span></td></tr>
+<tr><td style="background:#ffffff;border:1px solid #e2e8f0;border-radius:24px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td align="center" valign="bottom" style="background:#EFF6FF;border-radius:24px 24px 0 0;padding-top:16px;line-height:0"><img src="${esc(`${site.webOrigin}/email/${hero.image}`)}" alt="" height="${hero.height}" style="display:block;height:${hero.height}px;width:auto;border:0"></td></tr>
+<tr><td style="padding:32px 36px 36px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+${parts.map((p) => p[0]).join('\n')}
+</table></td></tr>
+</table></td></tr>
+${footLines.map((l) => `<tr><td style="padding:${l === footLines[0] ? '22px' : '8px'} 8px 0;font-family:${FONT};font-size:12.5px;line-height:19px;color:#64748b">${esc(l)}</td></tr>`).join('\n')}
+</table>
+</td></tr></table>
+</body></html>`;
+  const text = [...parts.map((p) => p[1]), '', ...footLines].join('\n\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  return { html, text };
+}
+
+function receiptRows(inv: InvoiceRow): Part {
+  const item = inv.items[0];
+  const rows: [string, string][] = [
+    ['Receipt no.', inv.invoiceNo],
+    ['Date', colomboDayLabel(inv.paidAt)],
+    ['Item', item?.label ?? ''],
+  ];
+  if (item?.period) rows.push(['Period', item.period]);
+  rows.push(['Paid with', cardLabel(inv)]);
+  if (inv.nextPayment) rows.push(['Next payment', formatDay(inv.nextPayment)]);
+  return facts(rows, formatLkr(inv.amount));
+}
+
+const BILLING_LINE = 'This is a billing email about your account, so it is always sent.';
+
+export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
+  const origin = site.webOrigin.replace(/\/+$/, '');
+  const s: SiteInfo = { ...site, webOrigin: origin };
+  const support = site.header?.supportEmail;
+
+  switch (ctx.kind) {
+    case 'premium_welcome': {
+      const title = ctx.name ? `You're on Premium, ${ctx.name}! 🎉` : `You're on Premium! 🎉`;
+      const { html, text } = shell(
+        s,
+        { image: 'celebrate.png', height: 204 },
+        [
+          heading(title),
+          para('Thank you. Your Premium plan is active now, so you can go straight back to practising.'),
+          checks(['Unlimited talk time with Maya', 'All conversations unlocked, including Workplace, Travel and IELTS', 'A fresh set of hints every month']),
+          button('Start practising', `${origin}/dashboard`, '#0D4EFD'),
+          subheading('Your receipt'),
+          receiptRows(ctx.invoice),
+          pdfChip(`Invoice-${ctx.invoice.invoiceNo}.pdf`),
+        ],
+        [`${BILLING_LINE} Your PDF invoice is attached. To stop renewing, go to Account › Plan in the app.`],
+      );
+      return { subject: "You're on Premium 🎉", html, text };
+    }
+    case 'receipt': {
+      const parts: Part[] = [
+        heading('Payment received'),
+        para(ctx.name ? `Thanks, ${ctx.name}. Here's your receipt for this payment.` : `Thanks. Here's your receipt for this payment.`),
+        receiptRows(ctx.invoice),
+        pdfChip(`Invoice-${ctx.invoice.invoiceNo}.pdf`),
+      ];
+      if (support) parts.push(linkLine('Something wrong with this payment?', 'Contact us', `mailto:${support}`));
+      const { html, text } = shell(s, { image: 'thumb.png', height: 154 }, parts, [`${BILLING_LINE} Your PDF invoice is attached.`]);
+      return { subject: `Your Maya receipt ${ctx.invoice.invoiceNo}`, html, text };
+    }
+    case 'payment_failed': {
+      const { html, text } = shell(
+        s,
+        { image: 'payment.png', height: 184 },
+        [
+          badge('Payment failed'),
+          heading("We couldn't renew your Premium"),
+          para('Your bank declined the payment for your Premium plan. Pay now to keep practising without a break.'),
+          facts([
+            ['Plan', 'Premium, monthly'],
+            ['Amount', formatLkr(ctx.amount)],
+            ['Tried on', formatDay(ctx.triedOn)],
+          ]),
+          button('Pay now', `${origin}/account`, '#EF4444'),
+          linkLine('Card changed?', 'Update your card', `${origin}/account`),
+        ],
+        [BILLING_LINE],
+      );
+      return { subject: "Payment failed: we couldn't renew your Premium", html, text };
+    }
+    case 'intro_ending': {
+      const day = formatDay(ctx.chargeOn);
+      const { html, text } = shell(
+        s,
+        { image: 'thumb.png', height: 154 },
+        [
+          heading('Your intro price ends soon'),
+          para(`From ${day}, Premium is ${formatLkr(ctx.fullPrice)} a month. You don't need to do anything to keep practising.`),
+          button('See my plan', `${origin}/account`, '#0D4EFD'),
+        ],
+        [`${BILLING_LINE} To stop renewing, go to Account › Plan in the app.`],
+      );
+      return { subject: `Your Premium price changes on ${day}`, html, text };
+    }
+    case 'cancelled': {
+      const day = formatDay(ctx.endsOn);
+      const { html, text } = shell(
+        s,
+        { image: 'thumb.png', height: 154 },
+        [
+          heading('Your Premium is cancelled'),
+          para(`You keep Premium until ${day}. After that you're on Starter, and you can still practise with Maya every day.`),
+          button('See my plan', `${origin}/account`, '#0D4EFD'),
+        ],
+        [BILLING_LINE],
+      );
+      return { subject: 'Your Premium is cancelled', html, text };
+    }
+  }
+}
