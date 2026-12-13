@@ -19,7 +19,24 @@ const WAVING: InboxVisual = { image: require('@/assets/images/maya-waving.png'),
 export function visualFor(type: string): InboxVisual {
   switch (type) {
     case 'daily_reminder':
+    case 'minutes_back':
+    case 'premium_ending':
+    case 'intro_ending':
       return CLOCK;
+    case 'first_call_done':
+    case 'daily_goal_done':
+    case 'upgrade_minutes':
+    case 'upgrade_intro':
+      return THUMB;
+    case 'xp_level_up':
+    case 'level2_preview':
+    case 'welcome_premium':
+    case 'new_conversations':
+      return CELEBRATE;
+    case 'out_of_hints':
+      return BULB;
+    case 'week_away':
+      return MISSED;
     case 'streak_risk':
     case 'streak_milestone':
       return FIRE;

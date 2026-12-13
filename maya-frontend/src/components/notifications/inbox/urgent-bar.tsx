@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
 import { useInbox } from '@/services/notifications/inbox-store';
 import { stripItems } from '@/services/notifications/inbox-model';
-import { runInboxAction } from './run-action';
+import { runInboxAction, runSecondaryAction, secondaryAction } from './run-action';
 
 const COLORS = {
   red: { bg: '#FEF2F2', border: '#FECACA', iconBg: '#FEE2E2', icon: '#DC2626', strong: '#B91C1C', text: '#7F1D1D', button: '#EF4444' },
@@ -17,6 +17,7 @@ export function UrgentBar() {
   const { items } = useInbox();
   const item = stripItems(items, new Date()).find((i) => i.surface === 'urgent');
   if (!item) return null;
+  const second = secondaryAction(item);
   const c = item.type === 'payment_failed' ? COLORS.red : item.type === 'maintenance' ? COLORS.orange : COLORS.blue;
   return (
     <View style={[styles.bar, { backgroundColor: c.bg, borderBottomColor: c.border }]} accessibilityRole="alert">
@@ -26,6 +27,11 @@ export function UrgentBar() {
       <Text style={[styles.text, { color: c.text }]}>
         <Text style={[styles.strong, { color: c.strong }]}>{item.title}</Text> {item.body}
       </Text>
+      {second ? (
+        <Pressable onPress={() => runSecondaryAction(item)} accessibilityRole="button" style={[styles.button, styles.secondary, { borderColor: c.border }]}>
+          <Text style={[styles.buttonText, { color: c.strong }]}>{second.label}</Text>
+        </Pressable>
+      ) : null}
       {item.cta ? (
         <Pressable onPress={() => runInboxAction(item)} accessibilityRole="button" style={[styles.button, { backgroundColor: c.button }]}>
           <Text style={styles.buttonText}>{item.cta}</Text>
@@ -41,5 +47,6 @@ const styles = StyleSheet.create({
   text: { flex: 1, ...fontStyle('inter', 'regular'), fontSize: 14 },
   strong: { ...fontStyle('inter', 'bold') },
   button: { height: 36, paddingHorizontal: 18, borderRadius: 12, justifyContent: 'center' },
+  secondary: { backgroundColor: '#FFFFFF', borderWidth: 1.5 },
   buttonText: { ...fontStyle('inter', 'bold'), fontSize: 13.5, color: '#FFFFFF' },
 });

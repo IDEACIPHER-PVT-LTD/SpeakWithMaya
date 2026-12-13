@@ -4,7 +4,7 @@
  */
 
 export type Surface = 'urgent' | 'foryou' | 'toast' | 'bell';
-export type InboxActionKind = 'week' | 'premium' | 'hint_packs' | 'route';
+export type InboxActionKind = 'week' | 'premium' | 'hint_packs' | 'route' | 'pay' | 'change_card';
 
 export interface InboxAction {
   kind: InboxActionKind;

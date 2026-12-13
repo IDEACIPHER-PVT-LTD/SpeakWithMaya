@@ -11,7 +11,24 @@ vi.mock('@/services/notifications/inbox-store', () => ({
   YourWeekStore: { open: vi.fn((i: { id: string }) => calls.push(`week:${i.id}`)) },
 }));
 
-import { runInboxAction } from './run-action';
+let retryResult: 'ok' | 'fail' = 'ok';
+vi.mock('@/services/payment/payment-api', () => ({
+  paymentApi: {
+    retryMySubscription: vi.fn(async () => {
+      calls.push('retry');
+      if (retryResult === 'fail') throw new Error('Card declined');
+      return { success: true, msg: 'Paid' };
+    }),
+  },
+}));
+vi.mock('@/components/ui/alert-modal', () => ({
+  mayaAlert: {
+    success: vi.fn(async (m: string) => void calls.push(`success:${m}`)),
+    error: vi.fn(async (m: string) => void calls.push(`error:${m}`)),
+  },
+}));
+
+import { runInboxAction, runSecondaryAction } from './run-action';
 import type { InboxItem } from '@/services/notifications/inbox-model';
 
 const item = (action: InboxItem['action'], id = 'i1'): InboxItem => ({
@@ -66,5 +83,30 @@ describe('runInboxAction', () => {
       runInboxAction(item(a, 'z'));
       expect(calls[0]).toBe('read:z');
     }
+  });
+});
+
+describe('pay and change card', () => {
+  it('pay charges the saved card and says so', async () => {
+    retryResult = 'ok';
+    await runInboxAction(item({ kind: 'pay' }));
+    expect(calls).toEqual(['read:i1', 'retry', 'success:Paid']);
+  });
+
+  it('a failed pay explains and opens Account to change the card', async () => {
+    retryResult = 'fail';
+    await runInboxAction(item({ kind: 'pay' }));
+    expect(calls).toEqual(['read:i1', 'retry', 'error:Card declined', 'push:/(tabs)/account']);
+  });
+
+  it('change card opens Account', async () => {
+    await runInboxAction(item({ kind: 'change_card' }));
+    expect(calls).toEqual(['read:i1', 'push:/(tabs)/account']);
+  });
+
+  it('the secondary button runs the payload action', async () => {
+    const i = { ...item({ kind: 'pay' }), payload: { secondary: { kind: 'change_card', label: 'Change card' } } };
+    await runSecondaryAction(i);
+    expect(calls).toEqual(['read:i1', 'push:/(tabs)/account']);
   });
 });
