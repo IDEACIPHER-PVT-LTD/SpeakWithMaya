@@ -5,6 +5,7 @@ import {
   type AdminSendRow,
   type NotificationAdminStore,
   type PlanFilter,
+  type RecurringRow,
   type SendStats,
   type SendTarget,
   type TargetStatus,
@@ -30,12 +31,55 @@ function toSend(r: any): AdminSendRow {
     audience: r.audience,
     learners: r.learners ?? 0,
     createdAt: new Date(r.created_at),
+    recurringId: r.recurring_id ?? null,
+  };
+}
+
+const RECURRING = 'notification_admin_recurring';
+
+function toRecurring(r: any): RecurringRow {
+  return {
+    id: r.id,
+    name: r.name,
+    si: { title: r.si_title, body: r.si_body },
+    en: { title: r.en_title, body: r.en_body },
+    link: r.link ?? null,
+    kind: r.kind,
+    audience: r.audience,
+    frequency: r.frequency,
+    hour: r.hour,
+    weekday: r.weekday ?? null,
+    monthDay: r.month_day ?? null,
+    enabled: !!r.enabled,
+    lastRunOn: r.last_run_on ?? null,
+    createdAt: new Date(r.created_at),
+    updatedAt: new Date(r.updated_at),
+  };
+}
+
+function recurringColumns(row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdAt' | 'updatedAt'>, by: string, now: Date) {
+  return {
+    name: row.name,
+    si_title: row.si.title,
+    si_body: row.si.body,
+    en_title: row.en.title,
+    en_body: row.en.body,
+    link: row.link,
+    kind: row.kind,
+    audience: row.audience,
+    frequency: row.frequency,
+    hour: row.hour,
+    weekday: row.weekday,
+    month_day: row.monthDay,
+    enabled: row.enabled,
+    updated_at: now.toISOString(),
+    updated_by: by,
   };
 }
 const text = (title: string | null, body: string | null) => (title !== null && body !== null ? { title, body } : null);
 
 // title/body hold the Sinhala text (migration 042); en_title/en_body the English (migration 043).
-const SEND_COLUMNS = 'id, title, body, en_title, en_body, link, kind, audience, learners, created_at';
+const SEND_COLUMNS = 'id, title, body, en_title, en_body, link, kind, audience, learners, created_at, recurring_id';
 
 /** NotificationAdminStore on notification_texts and notification_admin_sends (migration 042). */
 export class SupabaseNotificationAdminStore implements NotificationAdminStore {
@@ -108,6 +152,7 @@ export class SupabaseNotificationAdminStore implements NotificationAdminStore {
         body: row.si?.body ?? null,
         en_title: row.en?.title ?? null,
         en_body: row.en?.body ?? null,
+        recurring_id: row.recurringId ?? null,
         link: row.link,
         kind: row.kind,
         audience: row.audience,
@@ -220,5 +265,45 @@ export class SupabaseNotificationAdminStore implements NotificationAdminStore {
       }
     }
     return out;
+  }
+
+  async listRecurring(): Promise<RecurringRow[]> {
+    const { data, error } = await this.db.from(RECURRING).select('*').order('created_at');
+    this.check('listRecurring', error);
+    return ((data as any[]) ?? []).map(toRecurring);
+  }
+
+  async insertRecurring(row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdAt' | 'updatedAt'>, by: string, now: Date): Promise<string> {
+    const { data, error } = await this.db
+      .from(RECURRING)
+      .insert({ ...recurringColumns(row, by, now), created_at: now.toISOString() })
+      .select('id')
+      .single();
+    this.check('insertRecurring', error);
+    return (data as { id: string }).id;
+  }
+
+  async updateRecurring(id: string, row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdAt' | 'updatedAt'>, by: string, now: Date): Promise<boolean> {
+    const { data, error } = await this.db.from(RECURRING).update(recurringColumns(row, by, now)).eq('id', id).select('id');
+    this.check('updateRecurring', error);
+    return ((data as unknown[]) ?? []).length > 0;
+  }
+
+  async deleteRecurring(id: string): Promise<boolean> {
+    const { data, error } = await this.db.from(RECURRING).delete().eq('id', id).select('id');
+    this.check('deleteRecurring', error);
+    return ((data as unknown[]) ?? []).length > 0;
+  }
+
+  /** One UPDATE that only matches if the day isn't taken yet, so two servers can't both run it. */
+  async claimRecurringRun(id: string, date: string): Promise<boolean> {
+    const { data, error } = await this.db
+      .from(RECURRING)
+      .update({ last_run_on: date })
+      .eq('id', id)
+      .or(`last_run_on.is.null,last_run_on.neq.${date}`)
+      .select('id');
+    this.check('claimRecurringRun', error);
+    return ((data as unknown[]) ?? []).length > 0;
   }
 }

@@ -6,9 +6,19 @@ import type { Audience } from './notification-admin-store.js';
 import { NotificationTextsService } from './notification-texts.service.js';
 import { NotificationsService } from './notifications.service.js';
 import { NOTIFICATIONS_VALIDATION } from './notifications.controller.js';
-import { AdminAudienceDto, AdminAudiencePreviewDto, AdminCustomSendDto, SetLanguageModeDto, TextKeyParam, UpdateNotificationTextDto, type CustomTextDto } from './dto/admin-notifications.dto.js';
+import {
+  AdminAudienceDto,
+  AdminAudiencePreviewDto,
+  AdminCustomSendDto,
+  RecurringIdParam,
+  RecurringMessageDto,
+  SetLanguageModeDto,
+  TextKeyParam,
+  UpdateNotificationTextDto,
+} from './dto/admin-notifications.dto.js';
+import { RecurringMessagesService, type RecurringInput } from './recurring-messages.service.js';
+import type { RecurringRow } from './notification-admin-store.js';
 import type { LanguageMode } from './notification-language.js';
-import type { Text } from './notification-texts.js';
 
 const BY = 'admin';
 
@@ -22,6 +32,7 @@ export class NotificationsAdminController {
     private readonly sends: AdminSendsService,
     private readonly notifications: NotificationsService,
     private readonly authService: AuthService,
+    private readonly recurring: RecurringMessagesService,
   ) {}
 
   @Get('overview')
@@ -66,7 +77,51 @@ export class NotificationsAdminController {
   @HttpCode(200)
   async send(@Body() dto: AdminCustomSendDto): Promise<{ id: string; learners: number }> {
     const audience = await this.audience(dto.audience);
-    return this.sends.send({ si: written(dto.si, 'Sinhala'), en: written(dto.en, 'English'), link: dto.link || null, kind: dto.kind, audience }, BY);
+    // One text, as typed: everyone gets it whatever the language setting.
+    return this.sends.send({ si: { title: dto.title.trim(), body: dto.body.trim() }, en: null, link: dto.link || null, kind: dto.kind, audience }, BY);
+  }
+
+  /** The admin's own automatic messages, oldest first. */
+  @Get('recurring')
+  listRecurring(): Promise<RecurringRow[]> {
+    return this.recurring.list();
+  }
+
+  @Post('recurring')
+  @HttpCode(200)
+  async createRecurring(@Body() dto: RecurringMessageDto): Promise<{ id: string }> {
+    return this.recurring.create(await this.recurringInput(dto), BY);
+  }
+
+  @Put('recurring/:id')
+  async updateRecurring(@Param() p: RecurringIdParam, @Body() dto: RecurringMessageDto): Promise<{ ok: true }> {
+    await this.recurring.update(p.id, await this.recurringInput(dto), BY);
+    return { ok: true };
+  }
+
+  @Delete('recurring/:id')
+  @HttpCode(204)
+  async deleteRecurring(@Param() p: RecurringIdParam): Promise<void> {
+    await this.recurring.remove(p.id);
+  }
+
+  private async recurringInput(dto: RecurringMessageDto): Promise<RecurringInput> {
+    if (dto.audience.kind === 'user') throw new BadRequestException('An automatic message can’t go to one learner. Send that one as a message instead.');
+    const audience = (await this.audience(dto.audience)) as RecurringInput['audience'];
+    const trim = (t: { title: string; body: string }) => ({ title: t.title.trim(), body: t.body.trim() });
+    return {
+      name: dto.name.trim(),
+      si: trim(dto.si),
+      en: trim(dto.en),
+      link: dto.link || null,
+      kind: dto.kind,
+      audience,
+      frequency: dto.frequency,
+      hour: dto.hour,
+      weekday: dto.weekday ?? null,
+      monthDay: dto.monthDay ?? null,
+      enabled: dto.enabled,
+    };
   }
 
   @Get('custom')
@@ -86,11 +141,3 @@ export class NotificationsAdminController {
   }
 }
 
-/** The trimmed text of one language, null when left blank; half-written text is refused. */
-function written(t: CustomTextDto | null | undefined, name: string): Text | null {
-  const title = t?.title.trim() ?? '';
-  const body = t?.body.trim() ?? '';
-  if (!title && !body) return null;
-  if (!title || !body) throw new BadRequestException(`Write both a title and a message in ${name}, or leave both empty.`);
-  return { title, body };
-}

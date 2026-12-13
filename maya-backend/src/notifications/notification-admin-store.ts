@@ -1,4 +1,5 @@
 import type { Text, TextOverride } from './notification-texts.js';
+import type { Schedule } from './recurring-schedule.js';
 
 /** Who a custom message goes to. Plans: 'premium' is every paid tier. */
 export type PlanFilter = 'all' | 'starter' | 'premium';
@@ -12,7 +13,10 @@ export type SendKind = 'news' | 'offer';
 
 export interface AdminSendRow {
   id: string;
-  /** The Sinhala and English text; at least one is set. Each learner gets theirs, or the other one. */
+  /**
+   * The text: `si` is the Sinhala text (or, for a one-off send, the text as typed) and `en` the
+   * English one; at least one is set. Each learner gets their language, or the other one.
+   */
   si: Text | null;
   en: Text | null;
   link: string | null;
@@ -20,6 +24,25 @@ export interface AdminSendRow {
   audience: Audience;
   learners: number;
   createdAt: Date;
+  /** Set when an admin's own automatic message made this send. */
+  recurringId?: string | null;
+}
+
+/** An admin's own automatic message: Sinhala and English text, sent on a schedule to a group. */
+export interface RecurringRow extends Schedule {
+  id: string;
+  name: string;
+  si: Text;
+  en: Text;
+  link: string | null;
+  kind: SendKind;
+  /** Re-read at every run. Never one learner. */
+  audience: Exclude<Audience, { kind: 'user' }>;
+  enabled: boolean;
+  /** Colombo date of the last run. */
+  lastRunOn: string | null;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 /**
@@ -64,6 +87,14 @@ export interface NotificationAdminStore {
   /** Learners a stopped server left in 'sending' since before `before` go back to waiting; returns how many. */
   releaseStaleTargets(before: Date): Promise<number>;
   sendStats(ids: string[]): Promise<Map<string, SendStats>>;
+  /** Oldest first. */
+  listRecurring(): Promise<RecurringRow[]>;
+  insertRecurring(row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdAt' | 'updatedAt'>, by: string, now: Date): Promise<string>;
+  /** False when there is no such message. */
+  updateRecurring(id: string, row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdAt' | 'updatedAt'>, by: string, now: Date): Promise<boolean>;
+  deleteRecurring(id: string): Promise<boolean>;
+  /** Marks the message as run on `date`; false if it already ran that day (another server got it). */
+  claimRecurringRun(id: string, date: string): Promise<boolean>;
 }
 
 export const NOTIFICATION_ADMIN_STORE = Symbol('NOTIFICATION_ADMIN_STORE');

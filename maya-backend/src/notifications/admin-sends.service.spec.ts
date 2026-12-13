@@ -1,4 +1,3 @@
-import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { AdminSendsService } from './admin-sends.service.js';
 import { MemoryNotificationAdminStore } from './notification-admin-store.memory.js';
@@ -245,14 +244,13 @@ describe('AdminSendsService languages', () => {
     expect(inboxStore.rows[0].title).toBe('සුබ දවසක්');
   });
 
-  it('refuses a message missing a language the setting sends', async () => {
-    const { svc, store } = setup();
-    const to = { kind: 'user' as const, userId: 'starter-away' };
-    await expect(svc.send({ si: null, en: both.en, link: null, kind: 'news', audience: to }, 'admin')).rejects.toThrow(/Sinhala/);
-    store.languageMode = 'en';
-    await expect(svc.send({ si: both.si, en: null, link: null, kind: 'news', audience: to }, 'admin')).rejects.toThrow(/English/);
+  it('a message with one text reaches everyone as typed, whatever the language setting', async () => {
+    const { svc, store, inboxStore } = setup();
     store.languageMode = 'country';
-    await expect(svc.send({ si: both.si, en: null, link: null, kind: 'news', audience: to }, 'admin')).rejects.toBeInstanceOf(BadRequestException);
-    await expect(svc.send({ ...both, audience: to }, 'admin')).resolves.toMatchObject({ learners: 1 });
+    store.phones.set('starter-active', '+94771111111');
+    store.phones.set('premium-active', '+447700900123');
+    await svc.send({ si: { title: 'Hello all', body: 'Same for everyone' }, en: null, link: null, kind: 'news', audience: { kind: 'active', days: 7, plan: 'all' } }, 'admin');
+    await svc.processQueue();
+    expect(inboxStore.rows.map((r) => r.title)).toEqual(['Hello all', 'Hello all']);
   });
 });

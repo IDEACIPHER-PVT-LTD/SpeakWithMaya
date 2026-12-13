@@ -17,6 +17,7 @@ import { NotificationTriggers } from './notification-triggers.js';
 import { NotificationsAdminController } from './notifications-admin.controller.js';
 import { NotificationTextsService } from './notification-texts.service.js';
 import { AdminSendsService } from './admin-sends.service.js';
+import { RecurringMessagesService } from './recurring-messages.service.js';
 import { NOTIFICATION_ADMIN_STORE } from './notification-admin-store.js';
 import { SupabaseNotificationAdminStore } from './notification-admin-store.supabase.js';
 import { PUSH_SENDER, type PushSender } from './senders/push-sender.js';
@@ -67,6 +68,7 @@ export function createPushSender(config: ConfigService): PushSender {
     InboxService,
     NotificationTextsService,
     AdminSendsService,
+    RecurringMessagesService,
   ],
   exports: [NotificationsService, InboxService, NotificationTriggers],
 })

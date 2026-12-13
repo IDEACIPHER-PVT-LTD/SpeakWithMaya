@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import { LANGUAGE_MODES, type LanguageMode } from '../notification-language.js';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { FIRST_HOUR, FREQUENCIES, LAST_HOUR, LAST_MONTH_DAY, type Frequency } from '../recurring-schedule.js';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 
 /** App path only (same rule as the test push): "/x", never another site. */
 const APP_PATH = /^\/(?![/\\])[^\s\\]*$/;
@@ -59,10 +60,10 @@ export class AdminAudiencePreviewDto {
   audience!: AdminAudienceDto;
 }
 
-/** One language of a custom message; both blank means not written in that language. */
-export class CustomTextDto {
-  @IsString() @MaxLength(80) title!: string;
-  @IsString() @MaxLength(200) body!: string;
+/** One language of an admin's own automatic message. */
+export class RecurringTextDto {
+  @IsString() @MinLength(1) @MaxLength(80) title!: string;
+  @IsString() @MinLength(1) @MaxLength(200) body!: string;
 }
 
 export class SetLanguageModeDto {
@@ -70,16 +71,10 @@ export class SetLanguageModeDto {
   mode!: LanguageMode;
 }
 
+/** A one-off message: one title and message, sent as typed in whatever language it is written. */
 export class AdminCustomSendDto extends AdminAudiencePreviewDto {
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => CustomTextDto)
-  si?: CustomTextDto | null;
-
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => CustomTextDto)
-  en?: CustomTextDto | null;
+  @IsString() @MinLength(1) @MaxLength(80) title!: string;
+  @IsString() @MinLength(1) @MaxLength(200) body!: string;
 
   @IsOptional()
   @IsString()
@@ -89,4 +84,47 @@ export class AdminCustomSendDto extends AdminAudiencePreviewDto {
 
   @IsIn(['news', 'offer'])
   kind!: 'news' | 'offer';
+}
+
+export class RecurringIdParam {
+  @IsUUID('all', { message: 'Unknown automatic message.' })
+  id!: string;
+}
+
+/** An admin's own automatic message: Sinhala and English text, a schedule and who gets it. */
+export class RecurringMessageDto {
+  @IsString() @MinLength(1) @MaxLength(60) name!: string;
+
+  @ValidateNested()
+  @Type(() => RecurringTextDto)
+  si!: RecurringTextDto;
+
+  @ValidateNested()
+  @Type(() => RecurringTextDto)
+  en!: RecurringTextDto;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  @Matches(APP_PATH)
+  link?: string;
+
+  @IsIn(['news', 'offer'])
+  kind!: 'news' | 'offer';
+
+  @ValidateNested()
+  @Type(() => AdminAudienceDto)
+  audience!: AdminAudienceDto;
+
+  @IsIn(FREQUENCIES)
+  frequency!: Frequency;
+
+  @IsInt() @Min(FIRST_HOUR) @Max(LAST_HOUR) hour!: number;
+
+  @IsOptional() @IsInt() @Min(0) @Max(6) weekday?: number | null;
+
+  @IsOptional() @IsInt() @Min(1) @Max(LAST_MONTH_DAY) monthDay?: number | null;
+
+  @IsBoolean()
+  enabled!: boolean;
 }

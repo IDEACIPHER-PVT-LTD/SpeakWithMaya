@@ -1,4 +1,4 @@
-import type { AdminSendRow, NotificationAdminStore, PlanFilter, SendStats, SendTarget, TargetStatus } from './notification-admin-store.js';
+import type { AdminSendRow, NotificationAdminStore, PlanFilter, RecurringRow, SendStats, SendTarget, TargetStatus } from './notification-admin-store.js';
 import type { TextOverride } from './notification-texts.js';
 
 export interface MemoryLearner {
@@ -16,6 +16,7 @@ export class MemoryNotificationAdminStore implements NotificationAdminStore {
   /** Pushed and opened numbers a test sets (the Supabase store reads them from notification_log). */
   stats = new Map<string, Pick<SendStats, 'pushed' | 'opened'>>();
   readonly targets: (SendTarget & { status: TargetStatus; claimedAt: Date | null })[] = [];
+  readonly recurring: RecurringRow[] = [];
   private nextId = 1;
 
   async listTextOverrides(): Promise<TextOverride[]> {
@@ -98,5 +99,37 @@ export class MemoryNotificationAdminStore implements NotificationAdminStore {
         },
       ]),
     );
+  }
+
+  async listRecurring(): Promise<RecurringRow[]> {
+    return this.recurring.map((r) => ({ ...r }));
+  }
+
+  async insertRecurring(row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdAt' | 'updatedAt'>, _by: string, now: Date): Promise<string> {
+    const id = `rec-${this.nextId++}`;
+    this.recurring.push({ ...row, id, lastRunOn: null, createdAt: now, updatedAt: now });
+    return id;
+  }
+
+  async updateRecurring(id: string, row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdAt' | 'updatedAt'>, _by: string, now: Date): Promise<boolean> {
+    const i = this.recurring.findIndex((r) => r.id === id);
+    if (i < 0) return false;
+    this.recurring[i] = { ...this.recurring[i], ...row, updatedAt: now };
+    return true;
+  }
+
+  async deleteRecurring(id: string): Promise<boolean> {
+    const i = this.recurring.findIndex((r) => r.id === id);
+    if (i < 0) return false;
+    this.recurring.splice(i, 1);
+    return true;
+  }
+
+  // No await before the change, so two callers can't both claim the same day (as the SQL update can't).
+  async claimRecurringRun(id: string, date: string): Promise<boolean> {
+    const r = this.recurring.find((x) => x.id === id);
+    if (!r || r.lastRunOn === date) return false;
+    r.lastRunOn = date;
+    return true;
   }
 }
