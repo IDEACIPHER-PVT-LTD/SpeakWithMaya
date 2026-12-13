@@ -21,7 +21,7 @@ import { AdminTopBar } from '@/components/admin/AdminTopBar';
 import { AdminAuthStore } from '@/services/store/admin-auth-store';
 import { mayaAlert } from '@/components/ui/alert-modal';
 import { SmsCampaignReport } from '@/components/admin/SmsCampaignReport';
-import { LearnerNoticeCard } from '@/components/admin/LearnerNoticeCard';
+import { MaintenanceWarningCard } from '@/components/admin/notifications/MaintenanceWarningCard';
 import { renderSmsTemplate, smsSegments as countSmsSegments } from '@/utils/sms-template';
 
 type MainSectionTab = 'maintenance' | 'sms';
@@ -668,7 +668,6 @@ export default function AdminMaintenanceScreen() {
             {/* TAB 1: APP MAINTENANCE MODE */}
             {activeTab === 'maintenance' && (
               <View style={styles.tabContentWrap}>
-                <LearnerNoticeCard />
                 {/* 1. Live Status Hero Card */}
                 <View
                   style={[
@@ -872,6 +871,9 @@ export default function AdminMaintenanceScreen() {
                     </View>
                   </View>
                 </View>
+
+                {/* 3. Heads-up before planned downtime (push and Home) */}
+                <MaintenanceWarningCard stacked={isPhone} />
               </View>
             )}
 

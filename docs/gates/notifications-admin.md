@@ -46,10 +46,19 @@
 
 streak_milestone, level_complete, payment_failed, premium_ending, intro_ending, first_call_nudge, day2_nudge, day3_nudge, minutes_back, week_away, upgrade_minutes, upgrade_intro (in `maya-backend/src/notifications/catalogue.ts`; also shown and editable in Admin › Notifications).
 
+## Your own automatic messages, Send message button, duplicates removed (added after)
+
+- **Send message** is a button at the top of the page (a pop-up), not a tab. One title and one message, sent exactly as typed to everyone, whatever the language setting.
+- **Your automatic messages** (Automatic messages tab, above the built-in ones): name, Sinhala and English text, daily / weekly (a weekday) / monthly (day 1–28) at a whole hour 8 AM–8 PM Colombo, to everyone, active or away learners by plan, with link, type and on/off. Each run is an ordinary custom send: same queue, each learner's language from the setting, listed under Sent with an "Automatic" tag. A run missed at its hour (server down) still goes later the same day; one run per day, claimed with a single UPDATE so two servers never both send it.
+- **Duplicates removed:** the Maintenance & SMS page already sent the maintenance notice and the new-conversations message (`LearnerNoticeCard`); the copies added to Notifications › System messages were removed, and so was the page's new-conversations option (the same as Send message). The downtime heads-up now sits after the maintenance screen text and preview on that page. System messages is a read-only list. The sidebar entry reads "Maintenance & SMS".
+- Migration 044 run twice on the local database; store checked against the real table: 10 of 10 (save, change, a day claimed once by three at once, the next day, the table refusing weekly without a day, sends keeping and then losing the link when the message is deleted).
+- Checks: backend 877 passed (4 skipped); frontend 84 passed; tsc clean; eslint clean on the changed files (maintenance page: 6 old errors, was 7).
+- Not done: neither page was opened in a browser.
+
 ## Limits
 
 - None known beyond "Not done" above.
 
 ## Before deploy
 
-- Run migration **042**, then **043**, on production after 035–041, before deploying the backend. Until 043 runs, the backend reads the language as Sinhala, but custom messages can't be saved.
+- Run migrations **042**, **043** and **044**, in order, on production after 035–041, before deploying the backend. Until 043 runs, the backend reads the language as Sinhala, but custom messages can't be saved.

@@ -47,8 +47,11 @@ export type StoredAudience =
 
 export interface SendHistoryItem {
   id: string;
+  /** The text (as typed, or the Sinhala of an automatic message) and, for automatic messages, the English. */
   si: Text | null;
   en: Text | null;
+  /** Set when one of your automatic messages made this send. */
+  recurringId?: string | null;
   link: string | null;
   kind: 'news' | 'offer';
   audience: StoredAudience;
@@ -135,23 +138,6 @@ export function textCounts(items: AdminTextItem[]): TextCounts {
   return { total: items.length, on: items.length - off, edited, off, byCategory };
 }
 
-/**
- * The texts of a custom message, trimmed, with a blank language left out; or what to fix: every
- * language the setting sends must be written.
- */
-export function customTexts(mode: LanguageMode, si: Text, en: Text): { si: Text | null; en: Text | null } | string {
-  const out: Record<Lang, Text | null> = { si: null, en: null };
-  for (const [lang, t] of [['si', si], ['en', en]] as const) {
-    const title = t.title.trim();
-    const body = t.body.trim();
-    if (!title && !body) continue;
-    if (!title || !body) return `Write both the ${LANG_NAME[lang]} title and message, or leave both empty.`;
-    out[lang] = { title, body };
-  }
-  const missing = languagesSent(mode).find((l) => !out[l]);
-  return missing ? `Write the ${LANG_NAME[missing]} title and message.` : out;
-}
-
 /** Where a system message shows up. */
 export type SystemChannel = 'push_inapp' | 'inapp' | 'email';
 
@@ -162,8 +148,6 @@ export interface SystemMessage {
   when: string;
   /** Why it isn't in the editor. */
   why: string;
-  /** Sent from this page, with text typed each time. */
-  send?: 'maintenance' | 'announce';
 }
 
 /** Messages the editor can't change, so the page can show all of them. */
@@ -172,17 +156,8 @@ export const SYSTEM_MESSAGES: SystemMessage[] = [
     key: 'maintenance',
     label: 'Maintenance notice',
     channel: 'push_inapp',
-    when: 'Learners active today. Stays at the top of Home until the downtime ends, with a push for learners not in the app.',
-    why: 'You write it each time you send it.',
-    send: 'maintenance',
-  },
-  {
-    key: 'new_conversations',
-    label: 'New conversations',
-    channel: 'push_inapp',
-    when: 'Learners active in the last 14 days. Shows under For you on Home, with a push for learners not in the app.',
-    why: 'You write it each time you send it.',
-    send: 'announce',
+    when: 'Before planned downtime: learners active today get it at the top of Home, with a push for learners not in the app.',
+    why: 'Written each time, on Maintenance & SMS next to the maintenance screen.',
   },
   { key: 'weekly_card', label: 'Weekly report card', channel: 'inapp', when: 'Sunday, on Home: the week’s days, minutes and XP.', why: 'Built from the learner’s numbers, in English for everyone. Its push is in Automatic messages.' },
   { key: 'premium_offer', label: 'After-chat Premium offer', channel: 'inapp', when: 'Starter learners after a chat. Rests for 14 days after it is closed 3 times in a row.', why: 'A screen in the app, not a message.' },
@@ -218,4 +193,66 @@ export function maintenanceWindow(start: string, end: string): { startsAt: strin
   if (!endsAt) return 'Write the end as YYYY-MM-DD HH:MM, for example 2026-12-20 22:00.';
   if (Date.parse(endsAt) <= Date.parse(startsAt)) return 'The end must be after the start.';
   return { startsAt, endsAt };
+}
+
+export type Frequency = 'daily' | 'weekly' | 'monthly';
+
+export interface Schedule {
+  frequency: Frequency;
+  /** 8 to 20, Colombo time. */
+  hour: number;
+  /** Weekly: 0 Sunday … 6 Saturday. */
+  weekday: number | null;
+  /** Monthly: 1 to 28. */
+  monthDay: number | null;
+}
+
+/** An admin's own automatic message, as the backend returns it. */
+export interface RecurringMessage extends Schedule {
+  id: string;
+  name: string;
+  si: Text;
+  en: Text;
+  link: string | null;
+  kind: 'news' | 'offer';
+  audience: Exclude<StoredAudience, { kind: 'user' }>;
+  enabled: boolean;
+  lastRunOn: string | null;
+}
+
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** Whole hours a run can be set for (pushes at night would only wait until 8 AM). */
+export const HOURS = Array.from({ length: 13 }, (_, i) => i + 8);
+
+export function hourLabel(h: number): string {
+  const twelve = h % 12 === 0 ? 12 : h % 12;
+  return `${twelve} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+const ordinal = (n: number) => {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th'}`;
+};
+
+/** "Every Monday at 6 PM" */
+export function scheduleSummary(s: Schedule): string {
+  const at = `at ${hourLabel(s.hour)}`;
+  if (s.frequency === 'weekly') return `Every ${WEEKDAYS[s.weekday ?? 0]} ${at}`;
+  if (s.frequency === 'monthly') return `Every month on the ${ordinal(s.monthDay ?? 1)} ${at}`;
+  return `Every day ${at}`;
+}
+
+/** What to fix in the automatic message form, or null. */
+export function recurringProblem(f: { name: string; si: Text; en: Text; frequency: Frequency; weekday: number | null; monthDay: string }): string | null {
+  if (!f.name.trim()) return 'Give it a name, so you can find it in the list.';
+  for (const [lang, t] of [['si', f.si], ['en', f.en]] as const) {
+    if (!t.title.trim() || !t.body.trim()) return `Write the ${LANG_NAME[lang]} title and message.`;
+  }
+  if (f.frequency === 'weekly' && f.weekday === null) return 'Pick the day of the week.';
+  if (f.frequency === 'monthly') {
+    const d = Number(f.monthDay.trim());
+    if (!/^\d+$/.test(f.monthDay.trim()) || d < 1 || d > 28) return 'Pick a day of the month from 1 to 28.';
+  }
+  return null;
 }

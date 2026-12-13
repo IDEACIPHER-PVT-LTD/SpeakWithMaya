@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SYSTEM_MESSAGES, maintenanceWindow, audienceSummary, buildAudience, customTexts, languagesSent, progressLine, textCounts, textStatus, unknownPlaceholders, type AdminTextItem } from './notifications-admin';
+import { SYSTEM_MESSAGES, maintenanceWindow, audienceSummary, buildAudience, hourLabel, recurringProblem, scheduleSummary, languagesSent, progressLine, textCounts, textStatus, unknownPlaceholders, type AdminTextItem } from './notifications-admin';
 
 const item = (o: Partial<AdminTextItem> = {}): AdminTextItem => ({
   key: 'streak_risk',
@@ -78,26 +78,6 @@ describe('languagesSent', () => {
   });
 });
 
-describe('customTexts', () => {
-  const si = { title: ' සුබ ', body: ' දවසක් ' };
-  const en = { title: ' Hi ', body: ' There ' };
-  const blank = { title: '', body: '  ' };
-
-  it('trims, and leaves a blank language out', () => {
-    expect(customTexts('si', si, blank)).toEqual({ si: { title: 'සුබ', body: 'දවසක්' }, en: null });
-  });
-
-  it('asks for every language the setting sends', () => {
-    expect(customTexts('si', blank, en)).toBe('Write the Sinhala title and message.');
-    expect(customTexts('en', si, blank)).toBe('Write the English title and message.');
-    expect(customTexts('country', si, blank)).toBe('Write the English title and message.');
-    expect(customTexts('country', si, en)).toEqual({ si: { title: 'සුබ', body: 'දවසක්' }, en: { title: 'Hi', body: 'There' } });
-  });
-
-  it('refuses a title without a message (or the other way round)', () => {
-    expect(customTexts('si', si, { title: 'Hi', body: '' })).toBe('Write both the English title and message, or leave both empty.');
-  });
-});
 
 describe('maintenanceWindow', () => {
   it('reads Colombo times and gives the start and end with the +05:30 offset', () => {
@@ -113,10 +93,46 @@ describe('maintenanceWindow', () => {
 });
 
 describe('SYSTEM_MESSAGES', () => {
-  it('lists each message once, and only the two typed each time can be sent from the page', () => {
+  it('lists each message once, each with why it is not edited here', () => {
     const keys = SYSTEM_MESSAGES.map((m) => m.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(SYSTEM_MESSAGES.filter((m) => m.send).map((m) => m.send)).toEqual(['maintenance', 'announce']);
     for (const m of SYSTEM_MESSAGES) expect(m.why, m.key).toBeTruthy();
+    expect(keys).not.toContain('new_conversations'); // the same as Send message
+    expect(SYSTEM_MESSAGES.find((m) => m.key === 'maintenance')?.why).toContain('Maintenance & SMS');
+  });
+});
+
+describe('scheduleSummary and hourLabel', () => {
+  it('says when it goes in plain words', () => {
+    expect(hourLabel(8)).toBe('8 AM');
+    expect(hourLabel(12)).toBe('12 PM');
+    expect(hourLabel(18)).toBe('6 PM');
+    expect(scheduleSummary({ frequency: 'daily', hour: 18, weekday: null, monthDay: null })).toBe('Every day at 6 PM');
+    expect(scheduleSummary({ frequency: 'weekly', hour: 9, weekday: 1, monthDay: null })).toBe('Every Monday at 9 AM');
+    expect(scheduleSummary({ frequency: 'monthly', hour: 10, weekday: null, monthDay: 1 })).toBe('Every month on the 1st at 10 AM');
+    expect(scheduleSummary({ frequency: 'monthly', hour: 10, weekday: null, monthDay: 22 })).toBe('Every month on the 22nd at 10 AM');
+    expect(scheduleSummary({ frequency: 'monthly', hour: 10, weekday: null, monthDay: 13 })).toBe('Every month on the 13th at 10 AM');
+  });
+});
+
+describe('recurringProblem', () => {
+  const ok = {
+    name: 'Evening',
+    si: { title: 'අද', body: 'chat' },
+    en: { title: 'Today', body: 'chat' },
+    frequency: 'weekly' as const,
+    weekday: 1 as number | null,
+    monthDay: '' as string,
+  };
+  it('is null when everything is filled in', () => {
+    expect(recurringProblem(ok)).toBeNull();
+  });
+  it('says what is missing', () => {
+    expect(recurringProblem({ ...ok, name: ' ' })).toBe('Give it a name, so you can find it in the list.');
+    expect(recurringProblem({ ...ok, si: { title: '', body: 'x' } })).toBe('Write the Sinhala title and message.');
+    expect(recurringProblem({ ...ok, en: { title: 'x', body: ' ' } })).toBe('Write the English title and message.');
+    expect(recurringProblem({ ...ok, weekday: null })).toBe('Pick the day of the week.');
+    expect(recurringProblem({ ...ok, frequency: 'monthly', monthDay: '31' })).toBe('Pick a day of the month from 1 to 28.');
+    expect(recurringProblem({ ...ok, frequency: 'monthly', monthDay: '15' })).toBeNull();
   });
 });

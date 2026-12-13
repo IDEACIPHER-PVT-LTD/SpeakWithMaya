@@ -1,5 +1,6 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
 
 /**
@@ -141,7 +142,38 @@ export function CardHeader({ title, sub, right }: { title: string; sub?: string;
   );
 }
 
+/** A centred pop-up for admin forms; the backdrop and ✕ close it. */
+export function AdminModal({ visible, title, sub, onClose, children, width = 760 }: { visible: boolean; title: string; sub?: string; onClose: () => void; children: React.ReactNode; width?: number }) {
+  return (
+    <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
+      <View style={adminStyles.modalBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
+        <View style={[adminStyles.modalCard, { maxWidth: width }]}>
+          <View style={adminStyles.modalHead}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={adminStyles.modalTitle}>{title}</Text>
+              {!!sub && <Text style={adminStyles.cardSub}>{sub}</Text>}
+            </View>
+            <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close" style={({ pressed }) => [adminStyles.modalClose, pressed && { opacity: 0.6 }]}>
+              <Feather name="x" size={18} color="#475569" />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={adminStyles.modalBody} keyboardShouldPersistTaps="handled">
+            {children}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 export const adminStyles = StyleSheet.create({
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)', alignItems: 'center', justifyContent: 'center', padding: 16 },
+  modalCard: { width: '100%', maxHeight: '92%', backgroundColor: '#fff', borderRadius: 18, overflow: 'hidden' },
+  modalHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 22, paddingTop: 20, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  modalTitle: { ...fontStyle('inter', 'bold'), fontSize: 18, color: '#0f172a' },
+  modalClose: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#f1f5f9', alignItems: 'center', justifyContent: 'center' },
+  modalBody: { padding: 22, gap: 18 },
   card: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#e2e8f0', padding: 20, gap: 16 },
   cardHeader: { flexDirection: 'row', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 },
   cardTitle: { ...fontStyle('inter', 'bold'), fontSize: 16, color: '#0f172a' },

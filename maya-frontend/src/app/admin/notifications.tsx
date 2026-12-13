@@ -7,16 +7,17 @@ import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import { AdminTopBar } from '@/components/admin/AdminTopBar';
 import { SettingsCard } from '@/components/admin/notifications/SettingsCard';
-import { SendMessageCard } from '@/components/admin/notifications/SendMessageCard';
+import { SendMessageModal } from '@/components/admin/notifications/SendMessageModal';
+import { RecurringMessagesCard } from '@/components/admin/notifications/RecurringMessagesCard';
 import { AutoMessagesCard } from '@/components/admin/notifications/AutoMessagesCard';
 import { SystemMessagesCard } from '@/components/admin/notifications/SystemMessagesCard';
 import { CardHeader, Segmented, TEAL, TEAL_DARK, Tag, adminStyles as s } from '@/components/admin/notifications/shared';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
-import { LANG_NAME, SYSTEM_MESSAGES, audienceSummary, progressLine, textCounts, type AdminTextItem, type LanguageMode, type SendHistoryItem } from '@/services/admin/notifications-admin';
+import { LANG_NAME, SYSTEM_MESSAGES, audienceSummary, progressLine, textCounts, type AdminTextItem, type LanguageMode, type RecurringMessage, type SendHistoryItem } from '@/services/admin/notifications-admin';
 
 const ROUTE = '/admin/notifications';
 
-type Tab = 'auto' | 'system' | 'send' | 'sent';
+type Tab = 'auto' | 'system' | 'sent';
 
 const colomboTime = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Colombo', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -25,12 +26,18 @@ interface Data {
   killSwitch: boolean;
   languageMode: LanguageMode;
   texts: AdminTextItem[];
+  recurring: RecurringMessage[];
   history: SendHistoryItem[];
 }
 
 const loadAll = async (): Promise<Data> => {
-  const [o, texts, history] = await Promise.all([notificationsAdminApi.overview(), notificationsAdminApi.texts(), notificationsAdminApi.history()]);
-  return { killSwitch: o.killSwitch, languageMode: o.languageMode, texts, history };
+  const [o, texts, recurring, history] = await Promise.all([
+    notificationsAdminApi.overview(),
+    notificationsAdminApi.texts(),
+    notificationsAdminApi.recurring(),
+    notificationsAdminApi.history(),
+  ]);
+  return { killSwitch: o.killSwitch, languageMode: o.languageMode, texts, recurring, history };
 };
 
 export default function AdminNotificationsScreen() {
@@ -39,6 +46,7 @@ export default function AdminNotificationsScreen() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<Tab>('auto');
+  const [sending, setSending] = useState(false);
   // Side-by-side columns need the room of a desktop with the sidebar open, or a tablet without it.
   const stacked = isPhone || (!isDesktop && sidebarOpen);
 
@@ -75,10 +83,16 @@ export default function AdminNotificationsScreen() {
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
             rightElement={
-              <Pressable onPress={reload} accessibilityRole="button" style={({ pressed }) => [styles.refreshBtn, pressed && { opacity: 0.8 }]}>
-                <Feather name="refresh-cw" size={14} color={TEAL} />
-                {!isPhone && <Text style={styles.refreshBtnText}>Reload</Text>}
-              </Pressable>
+              <View style={styles.topActions}>
+                <Pressable onPress={reload} accessibilityRole="button" accessibilityLabel="Reload" style={({ pressed }) => [styles.refreshBtn, pressed && { opacity: 0.8 }]}>
+                  <Feather name="refresh-cw" size={14} color={TEAL} />
+                  {!isPhone && <Text style={styles.refreshBtnText}>Reload</Text>}
+                </Pressable>
+                <Pressable onPress={() => setSending(true)} accessibilityRole="button" style={({ pressed }) => [styles.sendBtn, pressed && { opacity: 0.85 }]}>
+                  <Feather name="send" size={14} color="#fff" />
+                  <Text style={styles.sendBtnText}>{isPhone ? 'Send' : 'Send message'}</Text>
+                </Pressable>
+              </View>
             }
           />
           <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.body, isPhone && styles.bodyPhone]}>
@@ -98,6 +112,7 @@ export default function AdminNotificationsScreen() {
               <>
                 <View style={styles.stats}>
                   <Stat label="Automatic messages" value={counts.total} icon="layers" />
+                  <Stat label="Yours, on a schedule" value={data.recurring.length} icon="calendar" muted={data.recurring.length === 0} />
                   <Stat label="System messages" value={SYSTEM_MESSAGES.length} icon="lock" />
                   <Stat label="On" value={counts.on} icon="check-circle" />
                   <Stat label="Edited" value={counts.edited} icon="edit-3" />
@@ -109,28 +124,32 @@ export default function AdminNotificationsScreen() {
 
                 <Segmented
                   options={[
-                    { value: 'auto' as const, label: 'Automatic messages', count: counts.total },
+                    { value: 'auto' as const, label: 'Automatic messages', count: counts.total + data.recurring.length },
                     { value: 'system' as const, label: 'System messages', count: SYSTEM_MESSAGES.length },
-                    { value: 'send' as const, label: 'Send a message' },
                     { value: 'sent' as const, label: 'Sent', count: data.history.length },
                   ]}
                   value={tab}
                   onChange={setTab}
                 />
 
-                {tab === 'auto' && <AutoMessagesCard items={data.texts} languageMode={data.languageMode} stacked={stacked} onChanged={reload} />}
-                {tab === 'system' && <SystemMessagesCard stacked={stacked} />}
-                {tab === 'send' && (
-                  <SendMessageCard
-                    languageMode={data.languageMode}
-                    stacked={stacked}
-                    onSent={async () => {
-                      await reload();
-                      setTab('sent');
-                    }}
-                  />
+                {tab === 'auto' && (
+                  <>
+                    <RecurringMessagesCard items={data.recurring} languageMode={data.languageMode} stacked={stacked} onChanged={reload} />
+                    <AutoMessagesCard items={data.texts} languageMode={data.languageMode} stacked={stacked} onChanged={reload} />
+                  </>
                 )}
-                {tab === 'sent' && <SentCard history={data.history} />}
+                {tab === 'system' && <SystemMessagesCard />}
+                {tab === 'sent' && <SentCard history={data.history} recurring={data.recurring} />}
+                <SendMessageModal
+                  visible={sending}
+                  stacked={stacked}
+                  onClose={() => setSending(false)}
+                  onSent={async () => {
+                    setSending(false);
+                    await reload();
+                    setTab('sent');
+                  }}
+                />
               </>
             )}
           </ScrollView>
@@ -154,7 +173,8 @@ function Stat({ label, value, icon, muted }: { label: string; value: number | st
   );
 }
 
-function SentCard({ history }: { history: SendHistoryItem[] }) {
+function SentCard({ history, recurring }: { history: SendHistoryItem[]; recurring: RecurringMessage[] }) {
+  const names = new Map(recurring.map((r) => [r.id, r.name]));
   return (
     <View style={s.card}>
       <CardHeader
@@ -171,8 +191,8 @@ function SentCard({ history }: { history: SendHistoryItem[] }) {
               <View style={styles.sentHead}>
                 <Text style={[s.rowTitle, { flexShrink: 1 }]}>{text?.title}</Text>
                 <Tag label={h.kind === 'offer' ? 'Offer' : 'News'} tone={h.kind === 'offer' ? 'amber' : 'neutral'} />
-                {h.si && <Tag label="Sinhala" />}
-                {h.en && <Tag label="English" />}
+                {h.recurringId !== undefined && h.recurringId !== null && <Tag label={`Automatic: ${names.get(h.recurringId) ?? 'deleted'}`} tone="teal" />}
+                {h.en && <Tag label="Sinhala and English" />}
               </View>
               <Text style={[s.rowMeta, { color: '#334155' }]}>{text?.body}</Text>
               <Text style={s.rowMeta}>
@@ -197,6 +217,9 @@ const styles = StyleSheet.create({
   body: { padding: 28, maxWidth: 1120, alignSelf: 'center', width: '100%', gap: 20 },
   bodyPhone: { padding: 14, gap: 14 },
   refreshBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: '#99f6e4', backgroundColor: '#f0fdfa' },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sendBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 14, borderRadius: 10, backgroundColor: TEAL },
+  sendBtnText: { ...fontStyle('inter', 'bold'), fontSize: 13, color: '#fff' },
   refreshBtnText: { ...fontStyle('inter', 'semiBold'), fontSize: 13, color: TEAL },
   errorBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca' },
   errorBannerText: { flex: 1, ...fontStyle('inter', 'medium'), fontSize: 13, color: '#b91c1c' },
