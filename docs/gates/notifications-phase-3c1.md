@@ -10,7 +10,7 @@
 | Item | What it does |
 |---|---|
 | Resend sender | Sends through Resend's HTTP API (`api.resend.com/emails`) with your API key. Each email carries an Idempotency-Key, so Resend won't send the same email twice. |
-| Fake sender | Used until real sending is switched on. Sends nothing. Outside production it writes each email (HTML + PDF) to `maya-backend/.tmp/emails/` so you can open it. |
+| Fake sender | Used until real sending is switched on. Sends nothing. With `EMAIL_PREVIEW=on` it writes each email (HTML + PDF) to `maya-backend/.tmp/emails/` so you can open it. |
 | Email outbox (migration 040) | Every email is first saved as a row, then a worker sends due rows every minute. Rate limits and provider errors are retried with growing waits; a used-up daily quota waits until 00:00 UTC (05:30 Sri Lanka). Wrong key or unverified domain fails at once. Gives up after 8 tries. |
 | Invoices (migration 040) | One row per PayHere payment. The invoice number is the order id. Written once per order, never twice. |
 | Receipt sweep | Every minute, finds completed PayHere payments with no invoice, writes the invoice and queues the email. One place catches all 14 places where payments complete (checkout, saved-card charges, renewals, retries, reconciliation). |
@@ -47,7 +47,10 @@ Subjects for the three emails with boards (the boards show no subject):
 | `SUPPORT_EMAIL` | Shown on the invoice and used for "Contact us". |
 | `RECEIPTS_SINCE` | ISO time, e.g. `2026-12-20T00:00:00+05:30`. Payments before it never get a receipt. **Until it is set, no receipts are made.** |
 | `EMAIL_WORKER` | `off` stops the email worker and the receipt sweep. |
+| `EMAIL_PREVIEW` | `on` (local only) saves each fake-sent email to `.tmp/emails/`. Leave unset on servers: previews hold learners' addresses and invoices. |
 | `NOTIFICATIONS_WEB_ORIGIN` | Already used by push. Links and pictures in email use it. Default `https://app.speakwithmaya.com`. |
+
+Emails "sent" by the fake sender are marked sent and never re-sent. So switch on Resend in the same deploy that runs migration 040, or set `EMAIL_WORKER=off` until you do.
 
 While any of the three invoice header settings is missing, receipts wait in the outbox and the log warns every minute. Payment-failed, intro-ending and cancelled emails still go out.
 
@@ -73,9 +76,16 @@ While any of the three invoice header settings is missing, receipts wait in the 
 - **The invoice download route is registered in the payments module**, which already has sign-in, so the email module stays free of the auth module.
 - **Formatting:** the new files follow the style of the code around them. The backend has no ESLint config, and Prettier already flags 47 existing files in notifications and payments.
 
+## Fixed in the final self-review
+
+- **PayHere-managed renewals had no receipts.** The webhook's renewal order is saved without an order id, and the sweep skipped such rows. They now get invoice number `PH-<PayHere payment id>`. Test: `email-store.supabase.spec` "gives a PayHere-managed renewal… a PH-<payment id> number", RED → GREEN.
+- **Email previews on disk were on whenever `NODE_ENV` was not `production`.** On a server without that setting, learners' emails and invoices would have piled up in `.tmp/emails/`. They are now opt-in with `EMAIL_PREVIEW=on`. Test: `email.module.spec` "are off unless EMAIL_PREVIEW=on", RED → GREEN.
+
+The final review was a self-review by the author, not a fresh reviewer.
+
 ## Checks
 
-- Backend vitest: **701 passed, 4 skipped** (73 files). Of these, 111 tests are new in `src/email` and the payment hooks.
+- Backend vitest: **708 passed, 4 skipped** (74 files).
 - `tsc --noEmit`: no new errors. The old errors in `src/live` and `src/sessions` specs remain.
 - Boot check: the backend started on port 3999 with `.env.localdb`, the fake senders and `EMAIL_WORKER=off`. The email module loaded with the fake sender. `GET /v1/billing/invoices/X.pdf` without sign-in → 401. The process was stopped afterwards.
 - Visual checks:

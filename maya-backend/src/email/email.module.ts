@@ -15,7 +15,8 @@ const DEFAULT_WEB_ORIGIN = 'https://app.speakwithmaya.com';
 /** Real email only with EMAIL_SENDER=resend plus RESEND_API_KEY and EMAIL_FROM; everything else gets the fake sender. */
 export function createEmailSender(config: ConfigService): EmailSender {
   const logger = new Logger('EmailModule');
-  const previewDir = config.get<string>('NODE_ENV') === 'production' ? null : join(process.cwd(), '.tmp', 'emails');
+  // Previews hold learners' addresses and invoices, so they are written only when asked for.
+  const previewDir = config.get<string>('EMAIL_PREVIEW') === 'on' ? join(process.cwd(), '.tmp', 'emails') : null;
   if (config.get<string>('EMAIL_SENDER') !== 'resend') {
     logger.log('Email sender: fake (set EMAIL_SENDER=resend, RESEND_API_KEY and EMAIL_FROM to send real email)');
     return new FakeEmailSender(previewDir);

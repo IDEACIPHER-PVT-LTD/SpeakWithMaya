@@ -21,6 +21,14 @@ describe('createEmailSender', () => {
   });
 });
 
+describe('email previews on disk', () => {
+  it('are off unless EMAIL_PREVIEW=on, so learner emails never pile up on a server', () => {
+    expect((createEmailSender(cfg({})) as FakeEmailSender).previewDir).toBeNull();
+    expect((createEmailSender(cfg({ NODE_ENV: 'development' })) as FakeEmailSender).previewDir).toBeNull();
+    expect((createEmailSender(cfg({ EMAIL_PREVIEW: 'on' })) as FakeEmailSender).previewDir).toMatch(/\.tmp[\\/]emails$/);
+  });
+});
+
 describe('createEmailSettings', () => {
   it('needs all three invoice header settings', () => {
     expect(createEmailSettings(cfg({ INVOICE_COMPANY_NAME: 'Co', INVOICE_POSTAL_ADDRESS: 'Addr' })).header).toBeNull();

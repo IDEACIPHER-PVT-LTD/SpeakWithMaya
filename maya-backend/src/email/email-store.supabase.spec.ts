@@ -112,6 +112,22 @@ describe('SupabaseEmailStore', () => {
     ]);
   });
 
+  it('uninvoicedOrders gives a PayHere-managed renewal with no order id a PH-<payment id> number', async () => {
+    const { db, calls } = fakeDb(
+      {
+        data: [
+          { user_id: 'u1', gateway_payment_id: null, order_type: 'subscription_renewal', payment_gateway: 'payhere', status: 'completed', amount_lkr: 1990, hints_credited: 0, minutes_credited: 0, subscription_id: 's1', created_at: now.toISOString(), payhere_payment_id: '320099', raw_payload: {} },
+          { user_id: 'u1', gateway_payment_id: null, order_type: 'subscription_renewal', payment_gateway: 'payhere', status: 'completed', amount_lkr: 1990, hints_credited: 0, minutes_credited: 0, subscription_id: 's1', created_at: now.toISOString(), payhere_payment_id: null, raw_payload: {} },
+        ],
+        error: null,
+      },
+      { data: [], error: null },
+    );
+    const orders = await new SupabaseEmailStore(db).uninvoicedOrders(now, 50);
+    expect(calls).toContainEqual(['in', ['order_id', ['PH-320099']]]);
+    expect(orders.map((o) => o.orderId)).toEqual(['PH-320099']);
+  });
+
   it('recipient reads the profile', async () => {
     const { db, calls } = fakeDb({ data: { email: 'a@b.c', display_name: 'Tharindu', phone_number: '+9477' }, error: null });
     expect(await new SupabaseEmailStore(db).recipient('u1')).toEqual({ email: 'a@b.c', name: 'Tharindu', phone: '+9477' });

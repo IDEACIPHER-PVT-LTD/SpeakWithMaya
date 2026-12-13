@@ -125,19 +125,22 @@ export class SupabaseEmailStore implements EmailStore {
       .order('created_at', { ascending: true })
       .limit(limit);
     if (error) fail('orders read', error);
-    const rows = (data ?? []).filter((r: any) => r.gateway_payment_id);
+    // Renewals that PayHere charges on its own schedule are stored without gateway_payment_id;
+    // their invoice number is the PayHere payment id.
+    const orderIdOf = (r: any): string | null => r.gateway_payment_id || (r.payhere_payment_id ? `PH-${r.payhere_payment_id}` : null);
+    const rows = (data ?? []).filter((r: any) => orderIdOf(r));
     if (!rows.length) return [];
 
-    const ids = rows.map((r: any) => r.gateway_payment_id as string);
+    const ids = rows.map((r: any) => orderIdOf(r) as string);
     const { data: done, error: invErr } = await this.db.from('invoices').select('order_id').in('order_id', ids);
     if (invErr) fail('invoices read', invErr);
     const invoiced = new Set((done ?? []).map((d: any) => d.order_id));
 
     return rows
-      .filter((r: any) => !invoiced.has(r.gateway_payment_id))
+      .filter((r: any) => !invoiced.has(orderIdOf(r)))
       .map((r: any) => ({
         userId: r.user_id,
-        orderId: r.gateway_payment_id,
+        orderId: orderIdOf(r) as string,
         orderType: r.order_type ?? '',
         gateway: r.payment_gateway ?? '',
         status: r.status,
