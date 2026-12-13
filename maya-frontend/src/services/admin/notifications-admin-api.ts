@@ -1,5 +1,6 @@
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
 import { AdminAuthStore } from '@/services/store/admin-auth-store';
+import type { Engagement, EngagementPeriod } from './notification-engagement';
 import type { AdminTextItem, AudienceInput, Frequency, LanguageMode, RecurringMessage, SendHistoryItem, Text, TextOverride } from './notifications-admin';
 
 export interface RecurringBody {
@@ -32,6 +33,7 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 }
 
 export const notificationsAdminApi = {
+  engagement: (days: EngagementPeriod) => call<Engagement>(`/engagement?days=${days}`),
   overview: () => call<{ killSwitch: boolean; languageMode: LanguageMode }>('/overview'),
   setLanguage: (mode: LanguageMode) => call<{ languageMode: LanguageMode }>('/language', { method: 'PUT', body: { mode } }),
   setKillSwitch: (on: boolean) => call<{ killSwitch: boolean }>('/kill-switch', { method: 'PUT', body: { on } }),

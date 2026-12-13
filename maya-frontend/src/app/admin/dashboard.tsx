@@ -16,6 +16,7 @@ import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import { AdminTopBar } from '@/components/admin/AdminTopBar';
+import { NotificationEngagement } from '@/components/admin/NotificationEngagement';
 import { AdminAuthStore } from '@/services/store/admin-auth-store';
 
 /* -------------------------------------------------------------------------- */
@@ -90,7 +91,7 @@ interface OverviewData {
   };
 }
 
-type TabKey = 'overview' | 'learners' | 'revenue';
+type TabKey = 'overview' | 'learners' | 'revenue' | 'notifications';
 type RangeKey = 7 | 14;
 type ChartMode = 'bars' | 'line';
 
@@ -1036,6 +1037,7 @@ export default function AdminDashboardScreen() {
               { key: 'overview', label: 'Overview', icon: 'grid' },
               { key: 'learners', label: 'Learners', icon: 'users' },
               { key: 'revenue', label: 'Cost & Plans', icon: 'credit-card' },
+              { key: 'notifications', label: 'Notifications', icon: 'bell' },
             ] as Array<{ key: TabKey; label: string; icon: string }>).map((t) => {
               const active = tab === t.key;
               return (
@@ -1058,9 +1060,11 @@ export default function AdminDashboardScreen() {
               </View>
             ) : null}
 
-            {isLoading && !data ? <Skeleton /> : null}
+            {tab === 'notifications' ? <NotificationEngagement /> : null}
 
-            {data ? (
+            {tab !== 'notifications' && isLoading && !data ? <Skeleton /> : null}
+
+            {data && tab !== 'notifications' ? (
               <View style={isLoading ? { opacity: 0.6 } : undefined}>
                 {tab === 'overview' && renderOverview()}
                 {tab === 'learners' && renderLearners()}
