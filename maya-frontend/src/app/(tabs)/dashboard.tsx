@@ -28,6 +28,11 @@ import {
 import { DesktopSidebar, DashboardTab } from '@/components/navigation/desktop-sidebar';
 import { MobileTopBar } from '@/components/navigation/mobile-top-bar';
 import { DesktopTopBar } from '@/components/navigation/desktop-top-bar';
+import { MessageStrip } from '@/components/notifications/inbox/message-strip';
+import { UrgentBar } from '@/components/notifications/inbox/urgent-bar';
+import { ForYouCard, forYouItems } from '@/components/notifications/inbox/for-you-card';
+import { PracticeIntent, useInbox } from '@/services/notifications/inbox-store';
+import { stripItems } from '@/services/notifications/inbox-model';
 import { CommonPopup, PopupPreset } from '@/components/ui/common-popup';
 import { CreateSessionModal, CreateSessionConfig } from '@/components/call/create-session-modal';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
@@ -320,8 +325,12 @@ function DashboardScreen() {
   const totalMinutes = stats.totalMinutes;
   const resetsInText = stats.resetsInText;
 
-  const { isPhone } = useBreakpoint();
+  const { isPhone, isDesktop: isWideDesktop } = useBreakpoint();
   const isDesktop = !isPhone;
+  const inbox = useInbox();
+  // Desktop (>= 1024) shows For-you beside the hero; phone and tablet show the strip instead.
+  const showForYou = isWideDesktop && forYouItems(inbox.items, new Date()).length > 0;
+  const showStrip = !isWideDesktop && stripItems(inbox.items, new Date()).length > 0;
   const { height: windowHeight } = useWindowDimensions();
 
   useEffect(() => {
@@ -640,6 +649,20 @@ function DashboardScreen() {
     }
   };
 
+  // "Your week" asks to start or resume practice exactly like the hero's main button.
+  const resumeRef = useRef(handleResumeTalking);
+  useEffect(() => {
+    resumeRef.current = handleResumeTalking;
+  });
+  useEffect(() => {
+    if (!dashboardFocused) return;
+    const run = () => {
+      if (PracticeIntent.take()) resumeRef.current();
+    };
+    run();
+    return PracticeIntent.subscribe(run);
+  }, [dashboardFocused]);
+
   const handleSelectTab = (tab: DashboardTab) => {
     const navParams = params.name ? { name: params.name } : undefined;
     if (tab === 'roadmap') {
@@ -757,6 +780,9 @@ function DashboardScreen() {
             onLevelPress={() => setActivePopup('level-up')}
           />
 
+          {/* DESKTOP URGENT MESSAGE (payment failed, maintenance): full width under the header */}
+          {isWideDesktop && <UrgentBar />}
+
           {/* ==================================================================== */}
           {/* MAIN SCROLLABLE CONTENT */}
           {/* ==================================================================== */}
@@ -809,7 +835,15 @@ function DashboardScreen() {
                 </View>
               )}
 
-              {/* HERO BANNER: "Start a conversation" OR "Resume Practice" */}
+              {/* PHONE / TABLET: in-app messages in one slim strip */}
+              {showStrip && (
+                <View style={styles.messageStrip}>
+                  <MessageStrip />
+                </View>
+              )}
+
+              {/* HERO BANNER: "Start a conversation" OR "Resume Practice" (with For you beside it on desktop) */}
+              <View style={showForYou ? [styles.heroRow, { marginTop: desktopHeroMarginTop }] : undefined}>
               <View style={[
                 styles.heroCard,
                 isDesktop && [
@@ -819,6 +853,7 @@ function DashboardScreen() {
                     paddingVertical: desktopHeroPaddingV,
                     marginTop: desktopHeroMarginTop,
                   },
+                  showForYou && styles.heroCardBesideForYou,
                 ],
               ]}>
                 <View style={[styles.heroLeft, isDesktop && styles.heroLeftDesktop]}>
@@ -834,6 +869,7 @@ function DashboardScreen() {
                       <Text maxFontSizeMultiplier={1.2} style={[
                         styles.heroTitle,
                         isDesktop && styles.heroTitleDesktop,
+                        showForYou && styles.heroTitleBesideForYou,
                       ]}>
                         Start a{isDesktop ? ' ' : '\n'}
                         <Text style={styles.heroTitleHighlight}>conversation</Text>
@@ -898,6 +934,7 @@ function DashboardScreen() {
                       <Text maxFontSizeMultiplier={1.2} style={[
                         styles.heroTitle,
                         isDesktop && styles.heroTitleDesktop,
+                        showForYou && styles.heroTitleBesideForYou,
                       ]}>
                         Start a{' '}
                         <Text style={styles.heroTitleHighlight}>conversation</Text>
@@ -937,8 +974,8 @@ function DashboardScreen() {
                       isDesktop && [
                         styles.mayaWavingImgDesktop,
                         {
-                          height: desktopMayaImgHeight,
-                          width: Math.round(desktopMayaImgHeight * 1.18),
+                          height: showForYou ? Math.min(desktopMayaImgHeight, 200) : desktopMayaImgHeight,
+                          width: Math.round((showForYou ? Math.min(desktopMayaImgHeight, 200) : desktopMayaImgHeight) * 1.18),
                         },
                       ],
                     ]}
@@ -947,6 +984,8 @@ function DashboardScreen() {
                     accessibilityLabel="Maya waving"
                   />
                 </View>
+              </View>
+              {showForYou && <ForYouCard style={styles.forYouCard} />}
               </View>
             </View>
 
@@ -1436,6 +1475,25 @@ const styles = StyleSheet.create({
     width: '100%',
     flexGrow: 1,
     justifyContent: 'space-between',
+  },
+  messageStrip: {
+    marginBottom: 16,
+  },
+  heroRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 20,
+  },
+  heroCardBesideForYou: {
+    flex: 2,
+    marginTop: 0,
+  },
+  heroTitleBesideForYou: {
+    fontSize: 27,
+  },
+  forYouCard: {
+    flex: 1,
+    maxWidth: 380,
   },
   desktopTopGroup: {
     gap: 0,

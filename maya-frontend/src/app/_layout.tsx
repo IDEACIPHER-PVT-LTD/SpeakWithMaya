@@ -34,6 +34,8 @@ import { AlertHost } from '@/components/ui/alert-modal';
 import { TourProvider } from '@/components/tour/tour-provider';
 import { MaintenanceOverlay } from '@/components/ui/MaintenanceOverlay';
 import { PlanPopupsHost } from '@/components/premium/plan-popups-host';
+import { GlassToastHost } from '@/components/notifications/inbox/glass-toast-host';
+import { YourWeekHost } from '@/components/notifications/inbox/your-week';
 import { useAppEvents } from '@/services/realtime/app-events';
 import { Ionicons, Feather, MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouteGuard } from '@/hooks/useRouteGuard';
@@ -386,6 +388,8 @@ export default function RootLayout() {
         </TourProvider>
       <MaintenanceOverlay />
       <PlanPopupsHost />
+      <YourWeekHost />
+      <GlassToastHost />
       <NotificationPopupsHost />
       <AlertHost />
       </NativeAnimatedSplash>
