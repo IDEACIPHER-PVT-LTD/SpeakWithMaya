@@ -1,19 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { formatHour, reminderHourOrDefault, reminderTimeOptions } from './reminder-time';
+import { USUAL_TIME_LABEL, describeReminderTime, formatHour, reminderTimeOptions } from './reminder-time';
 
 describe('reminder time', () => {
-  it('uses 6 PM when the learner never chose a time (backend sends null)', () => {
-    expect(reminderHourOrDefault(null)).toBe(18);
-    expect(reminderHourOrDefault(undefined)).toBe(18);
-    expect(reminderHourOrDefault(20)).toBe(20);
-  });
-
-  it('offers the four standard times when there is no saved time, never a midnight pill', () => {
-    expect(reminderTimeOptions(null).map((o) => o.hour)).toEqual([8, 12, 18, 20]);
+  it('offers "My usual time" first, then the four standard times', () => {
+    const options = reminderTimeOptions(null);
+    expect(options.map((o) => o.hour)).toEqual([null, 8, 12, 18, 20]);
+    expect(options[0].label).toBe('My usual time');
+    expect(USUAL_TIME_LABEL).toBe('My usual time');
   });
 
   it('adds a saved time that is not one of the four', () => {
-    expect(reminderTimeOptions(15).map((o) => o.hour)).toEqual([8, 12, 18, 20, 15]);
+    expect(reminderTimeOptions(15).map((o) => o.hour)).toEqual([null, 8, 12, 18, 20, 15]);
+  });
+
+  it('describes the reminder time for the confirmation text', () => {
+    expect(describeReminderTime(null)).toBe('the time you usually practise');
+    expect(describeReminderTime(18)).toBe('6 PM');
   });
 
   it('formats hours', () => {

@@ -110,6 +110,11 @@ email of any kind; new notification types; Tamil.
 - `PremiumStore.openQueuedAfterCall` asks the offer endpoint before opening the sheet; closes report
   `dismissed`, "Go Premium" reports `clicked`. If the request fails, the offer is **not** shown
   (fail quiet, never nag).
+- Reminder time choice (user-approved 2026-12-13): the reminder popup and Account › Notifications offer
+  **"My usual time"** first, selected by default, then the four fixed times. It saves no fixed time
+  (`reminderHour: null`), so the usual-hour rule applies. Confirmation text: "Every day around the time you
+  usually practise, unless you have already practised." Before this, the popup always saved 6 PM as a pick,
+  which would have stopped the usual-hour rule for almost everyone.
 - No other screen changes.
 
 ### Maya's voice (applies to every notification, in every language, now and in Phase 3)

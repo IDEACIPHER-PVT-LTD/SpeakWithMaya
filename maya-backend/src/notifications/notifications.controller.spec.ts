@@ -128,6 +128,13 @@ describe('Notifications DTO validation', () => {
     }
   });
 
+  it('accepts reminderHour null ("My usual time") and saves it as null', async () => {
+    await expect(validate(UpdatePreferencesDto, { reminderHour: null })).resolves.toBeTruthy();
+    const { controller, service } = setup();
+    await controller.updatePreferences({ reminderHour: null } as unknown as UpdatePreferencesDto, 'Bearer good');
+    expect(service.updatePreferences).toHaveBeenCalledWith('user-1', { reminderHour: null }, 'settings');
+  });
+
   it('controller accepts dismissed events', async () => {
     await expect(validate(NotificationEventDto, { logId: LOG_ID, event: 'dismissed' })).resolves.toBeTruthy();
     const { controller, service } = setup();

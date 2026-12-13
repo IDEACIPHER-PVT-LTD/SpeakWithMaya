@@ -145,6 +145,8 @@ Phone check (local database, scratch scheduler with a fake clock):
 - The Pixel was in deep sleep (Doze, screen off) at the time, so the push had not appeared after 2 minutes. A plain push with no expiry or tag was held the same way, so the delay comes from the phone, not from this change. **Still to confirm on the phone:** the notification "ඔයාගේ දවස් 2 streak එක! 🔥".
 - The test rows (the log row and the seeded session) were deleted afterwards.
 
+- Reminder time choice: "My usual time" is now the first option, selected by default, in the reminder popup and in Account › Notifications. It saves no fixed time, so reminders follow the learner's usual hour. Wording approved by the user.
+
 Sinhala texts are the user's own; native check done by the user.
 
 Follow-up for the user to decide: Firebase's docs disagree on the default Android priority for notification messages. Setting `android.priority: "high"` would wake a sleeping phone for reminders, at some battery cost. Not changed here.

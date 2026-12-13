@@ -4,7 +4,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { fontStyle } from '@/theme/fonts';
 import { formatHour, reminderTimeOptions } from './reminder-time';
 
-export { REMINDER_TIMES, DEFAULT_REMINDER_HOUR, formatHour } from './reminder-time';
+export { REMINDER_TIMES, USUAL_TIME_LABEL, describeReminderTime, formatHour } from './reminder-time';
 
 /** Big two-line options (popup) or compact pills (settings). */
 export function ReminderTimePicker({
@@ -12,8 +12,9 @@ export function ReminderTimePicker({
   onChange,
   variant,
 }: {
-  value: number;
-  onChange: (hour: number) => void;
+  /** null = "My usual time". */
+  value: number | null;
+  onChange: (hour: number | null) => void;
   variant: 'cards' | 'pills';
 }) {
   const options = reminderTimeOptions(value);
@@ -21,30 +22,46 @@ export function ReminderTimePicker({
     <View accessibilityRole="radiogroup" style={variant === 'cards' ? styles.cardGrid : styles.pillRow}>
       {options.map((o) => {
         const selected = o.hour === value;
+        const key = o.hour ?? 'usual';
         if (variant === 'pills') {
           return (
             <Pressable
-              key={o.hour}
+              key={key}
               onPress={() => onChange(o.hour)}
               accessibilityRole="radio"
               accessibilityState={{ checked: selected }}
               style={({ pressed }) => [styles.pill, selected && styles.pillOn, pressed && { opacity: 0.8 }]}
             >
-              <Text style={[styles.pillText, selected && styles.pillTextOn]}>{formatHour(o.hour)}</Text>
+              <Text style={[styles.pillText, selected && styles.pillTextOn]}>{o.hour === null ? o.label : formatHour(o.hour)}</Text>
             </Pressable>
           );
         }
+        if (o.hour === null) {
+          return (
+            <Pressable
+              key={key}
+              onPress={() => onChange(null)}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              accessibilityLabel={o.label}
+              style={({ pressed }) => [styles.timeCard, styles.timeCardWide, selected && styles.timeCardOn, pressed && { opacity: 0.85 }]}
+            >
+              <Text style={styles.timeLabel}>{o.label}</Text>
+            </Pressable>
+          );
+        }
+        const hour = o.hour;
         return (
           <Pressable
-            key={o.hour}
-            onPress={() => onChange(o.hour)}
+            key={key}
+            onPress={() => onChange(hour)}
             accessibilityRole="radio"
             accessibilityState={{ checked: selected }}
-            accessibilityLabel={`${o.label ?? ''} ${formatHour(o.hour)}`.trim()}
+            accessibilityLabel={`${o.label ?? ''} ${formatHour(hour)}`.trim()}
             style={({ pressed }) => [styles.timeCard, selected && styles.timeCardOn, pressed && { opacity: 0.85 }]}
           >
             <Text style={styles.timeLabel}>{o.label ?? 'Your time'}</Text>
-            <Text style={styles.timeValue}>{formatHour(o.hour)}</Text>
+            <Text style={styles.timeValue}>{formatHour(hour)}</Text>
           </Pressable>
         );
       })}
@@ -132,6 +149,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     margin: 1,
   },
+  /** "My usual time" takes the whole first row above the four times. */
+  timeCardWide: { flexBasis: '100%' },
   timeCardOn: { borderWidth: 2, borderColor: '#0D4EFD', backgroundColor: '#EFF6FF', margin: 0 },
   timeLabel: { ...fontStyle('inter', 'semiBold'), fontSize: 14, color: '#0C1B33' },
   timeValue: { ...fontStyle('inter', 'regular'), fontSize: 12, color: '#64748B', marginTop: 2 },

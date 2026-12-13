@@ -9,11 +9,10 @@ import { updatePreferences } from '@/services/notifications/notifications-api';
 import { ReminderAsk } from '@/services/notifications/reminder-ask';
 import {
   CheckLine,
-  DEFAULT_REMINDER_HOUR,
   NumberedStep,
   ReminderTimePicker,
   canOpenSystemSettings,
-  formatHour,
+  describeReminderTime,
   openSystemSettings,
   unblockSteps,
 } from './notification-ui';
@@ -29,7 +28,8 @@ const COPY: Record<Stage, { title: string; subtitle: (time: string) => string }>
 /** The "soft ask": explains reminders before the system permission prompt, which only shows after "Yes". */
 export function ReminderAskModal({ visible }: { visible: boolean }) {
   const [stage, setStage] = useState<Stage>('ask');
-  const [hour, setHour] = useState(DEFAULT_REMINDER_HOUR);
+  /** null = "My usual time" (the default): Maya follows when the learner usually practises. */
+  const [hour, setHour] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Back to the first step once the sheet has slid away, ready for the next time.
@@ -70,7 +70,7 @@ export function ReminderAskModal({ visible }: { visible: boolean }) {
 
   const copy = COPY[stage];
   return (
-    <PlanSplitLayout visible={visible} onClose={close} art="clock" title={copy.title} subtitle={copy.subtitle(formatHour(hour))}>
+    <PlanSplitLayout visible={visible} onClose={close} art="clock" title={copy.title} subtitle={copy.subtitle(describeReminderTime(hour))}>
       {stage === 'ask' && (
         <>
           <Text style={styles.label}>When should Maya remind you?</Text>
@@ -91,7 +91,7 @@ export function ReminderAskModal({ visible }: { visible: boolean }) {
         <>
           <View style={styles.infoBox}>
             <Text style={styles.infoTitle}>Your reminder</Text>
-            <Text style={styles.infoText}>Every day around {formatHour(hour)}, unless you have already practised.</Text>
+            <Text style={styles.infoText}>Every day around {describeReminderTime(hour)}, unless you have already practised.</Text>
             <Text style={styles.infoFine}>Change the time or turn it off in Account › Notifications.</Text>
           </View>
           <MayaPrimaryButton label="Done" onPress={close} showArrow={false} height={54} borderRadius={16} />

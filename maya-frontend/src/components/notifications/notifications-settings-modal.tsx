@@ -17,7 +17,6 @@ import {
   type NotificationPreferences,
 } from '@/services/notifications/notifications-api';
 import { ReminderAsk } from '@/services/notifications/reminder-ask';
-import { reminderHourOrDefault } from './reminder-time';
 import { MayaSwitch, ReminderTimePicker, canOpenSystemSettings, openSystemSettings } from './notification-ui';
 
 type Device = 'on' | 'off' | 'blocked' | 'iphone' | 'unsupported';
@@ -176,7 +175,7 @@ export function NotificationsSettingsModal({ visible }: { visible: boolean }) {
               {prefs.reminders && (
                 <View style={styles.timeArea}>
                   <Text style={styles.timeLabel}>Remind me around</Text>
-                  <ReminderTimePicker value={reminderHourOrDefault(prefs.reminderHour)} onChange={(h) => change({ reminderHour: h })} variant="pills" />
+                  <ReminderTimePicker value={prefs.reminderHour} onChange={(h) => change({ reminderHour: h })} variant="pills" />
                 </View>
               )}
             </View>

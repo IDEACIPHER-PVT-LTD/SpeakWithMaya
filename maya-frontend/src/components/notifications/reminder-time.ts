@@ -6,18 +6,25 @@ export const REMINDER_TIMES = [
   { hour: 20, label: 'Night' },
 ] as const;
 
-export const DEFAULT_REMINDER_HOUR = 18;
+/**
+ * No fixed time (saved as null): Maya reminds around the hour the learner usually practises
+ * (6 PM until there is practice to go by). The default in both the popup and settings.
+ */
+export const USUAL_TIME_LABEL = 'My usual time';
 
-/** The backend sends null until the learner picks a time; the app shows (and sends) 6 PM then. */
-export function reminderHourOrDefault(hour: number | null | undefined): number {
-  return typeof hour === 'number' ? hour : DEFAULT_REMINDER_HOUR;
-}
+/** `hour: null` is "My usual time". */
+export type ReminderTimeOption = { hour: number | null; label?: string };
 
-/** The standard times, plus the saved one if it is not among them. */
-export function reminderTimeOptions(saved: number | null): { hour: number; label?: string }[] {
-  const options: { hour: number; label?: string }[] = [...REMINDER_TIMES];
+/** "My usual time", the standard times, plus the saved one if it is not among them. */
+export function reminderTimeOptions(saved: number | null): ReminderTimeOption[] {
+  const options: ReminderTimeOption[] = [{ hour: null, label: USUAL_TIME_LABEL }, ...REMINDER_TIMES];
   if (saved !== null && !options.some((o) => o.hour === saved)) options.push({ hour: saved });
   return options;
+}
+
+/** For "Maya will remind you around …". */
+export function describeReminderTime(hour: number | null): string {
+  return hour === null ? 'the time you usually practise' : formatHour(hour);
 }
 
 export function formatHour(hour: number): string {
