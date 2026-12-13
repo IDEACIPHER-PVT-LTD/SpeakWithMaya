@@ -2,7 +2,7 @@ import type { Category } from './notification-policy.js';
 
 /** Where an in-app message shows: Home (urgent bar / strip / For-you card), a toast, or only the bell. */
 export type Surface = 'urgent' | 'foryou' | 'toast' | 'bell';
-export type InboxActionKind = 'week' | 'premium' | 'hint_packs' | 'route';
+export type InboxActionKind = 'week' | 'premium' | 'hint_packs' | 'route' | 'pay' | 'change_card';
 // The Your week view's button is not an inbox action: it uses PracticeIntent on the app side.
 export interface InboxAction {
   kind: InboxActionKind;

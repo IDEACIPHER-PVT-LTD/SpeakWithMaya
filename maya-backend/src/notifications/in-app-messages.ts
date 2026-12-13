@@ -1,5 +1,6 @@
 import type { InboxAction, Surface } from './inbox-store.js';
 import { nudgeMessage } from './messages.js';
+import type { CatalogueType } from './catalogue.js';
 
 /**
  * In-app message text. Sinhala for every learner (user decision, 2026-12-13), reusing the push
@@ -16,7 +17,7 @@ export interface WeekStats {
   to: string;
 }
 
-export type InAppType = 'daily_reminder' | 'streak_risk' | 'winback_3d' | 'weekly_report' | 'admin_test';
+export type InAppType = 'daily_reminder' | 'streak_risk' | 'winback_3d' | 'weekly_report' | 'admin_test' | CatalogueType;
 
 export interface InAppContent {
   surface: Surface;
@@ -33,7 +34,7 @@ const PRIORITY = { urgent: 100, weekly: 30, bell: 0 } as const;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function inAppMessage(type: InAppType, ctx: { streak: number; daysAway: number; week?: WeekStats }): InAppContent {
+export function inAppMessage(type: Exclude<InAppType, CatalogueType>, ctx: { streak: number; daysAway: number; week?: WeekStats }): InAppContent {
   switch (type) {
     case 'daily_reminder':
     case 'streak_risk':

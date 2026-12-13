@@ -570,3 +570,38 @@ describe('NotificationsService.notify review fixes', () => {
     expect(inboxStore.rows).toHaveLength(1);
   });
 });
+
+describe('NotificationsService.notifyCatalogue', () => {
+  it('offline with a device: sends the catalogue push and stores its item', async () => {
+    const { svc, sender, store, inboxStore } = setup();
+    const u = userNotHeldOut('streak_milestone');
+    await store.upsertDevice(u, 'web', 'tok-1');
+    const r = await svc.notifyCatalogue(u, 'streak_milestone', { streak: 7 }, { key: 'streak_milestone:7:2026-12-12' });
+    expect(r.push).toBe('sent');
+    expect(sender.calls[0].msg.title).toBe('දවස් 7ක streak එකක්! 🔥');
+    expect(store.log[0]).toMatchObject({ type: 'streak_milestone', category: 'progress' });
+    expect(inboxStore.rows[0]).toMatchObject({ type: 'streak_milestone', surface: 'toast', groupKey: 'maya-streak_milestone' });
+  });
+
+  it('an in-app-only type stores its item once per key, online or not', async () => {
+    const { svc, sender, inboxStore } = setup();
+    await svc.notifyCatalogue(U, 'first_call_done', {}, { key: 'first_call_done' });
+    await svc.notifyCatalogue(U, 'first_call_done', {}, { key: 'first_call_done' });
+    expect(sender.calls).toHaveLength(0);
+    expect(inboxStore.rows).toHaveLength(1);
+    expect(inboxStore.rows[0]).toMatchObject({ surface: 'toast', title: 'Your first chat is done! 🎉', category: 'progress' });
+  });
+
+  it('can send a toast type to the bell only', async () => {
+    const { svc, inboxStore } = setup(new ScriptedSender(), NOON, true);
+    await svc.notifyCatalogue(U, 'daily_goal_done', { goalMinutes: 5 }, { key: 'daily_goal_done:2026-12-12', surface: 'bell' });
+    expect(inboxStore.rows[0].surface).toBe('bell');
+  });
+
+  it('payment failed: an urgent item with no expiry, even with the kill switch on', async () => {
+    const { svc, store, inboxStore } = setup(new ScriptedSender(), NOON, true);
+    await store.setKillSwitch(true);
+    await svc.notifyCatalogue(U, 'payment_failed', {}, { key: 'payment_failed:sub-1' });
+    expect(inboxStore.rows[0]).toMatchObject({ surface: 'urgent', expiresAt: null, action: { kind: 'pay' } });
+  });
+});

@@ -6,6 +6,8 @@ import { EventsService } from '../realtime/events.service.js';
 import { InboxService } from './inbox.service.js';
 import { inAppMessage, type InAppType, type WeekStats } from './in-app-messages.js';
 import { expiryFor } from './messages.js';
+import { catalogueEntry, isCatalogueType, type CatalogueCtx, type CatalogueType } from './catalogue.js';
+import type { Surface } from './inbox-store.js';
 
 export const NOTIFICATIONS_CLOCK = Symbol('NOTIFICATIONS_CLOCK');
 
@@ -26,13 +28,17 @@ export interface OutgoingNotification {
 
 export interface NotifyInput {
   type: InAppType;
-  ctx: { streak: number; daysAway: number; week?: WeekStats };
+  ctx: { streak?: number; daysAway?: number; week?: WeekStats } & CatalogueCtx;
   /** The push sent when the learner is not in the app (null: in-app only). */
   push: OutgoingNotification | null;
+  /** Dedupe key for an in-app-only message (with a push, the push's key is used). */
+  dedupeKey?: string;
+  /** Shows the item somewhere else than its type's surface (e.g. a second toast after one call goes to the bell). */
+  surface?: Surface;
 }
 
-/** Category of in-app types that may come without a push. */
-const IN_APP_CATEGORY: Record<InAppType, Category> = {
+/** Category of Part A in-app types that may come without a push. */
+const IN_APP_CATEGORY: Record<Exclude<InAppType, CatalogueType>, Category> = {
   daily_reminder: 'reminders',
   streak_risk: 'reminders',
   winback_3d: 'reminders',
@@ -126,8 +132,12 @@ export class NotificationsService {
    */
   async notify(userId: string, input: NotifyInput): Promise<{ inboxId: string | null; push: string }> {
     const now = this.clock();
-    const content = inAppMessage(input.type, input.ctx);
-    const category = input.push?.category ?? IN_APP_CATEGORY[input.type];
+    const entry = isCatalogueType(input.type) ? catalogueEntry(input.type, input.ctx, now) : null;
+    const content = entry
+      ? entry.inApp
+      : inAppMessage(input.type as Exclude<InAppType, CatalogueType>, { streak: 0, daysAway: 0, ...input.ctx });
+    if (input.surface) content.surface = input.surface;
+    const category = input.push?.category ?? entry?.category ?? IN_APP_CATEGORY[input.type as Exclude<InAppType, CatalogueType>];
     // The kill switch stops every non-transactional message, in-app as well as push.
     const killed = category !== 'transactional' && (await this.store.getKillSwitch());
     let logId: string | null = null;
@@ -146,7 +156,7 @@ export class NotificationsService {
         deviceCount: 0,
         holdout: false,
         sentAt: now,
-        dedupeKey: input.push?.dedupeKey ?? null,
+        dedupeKey: input.push?.dedupeKey ?? input.dedupeKey ?? null,
       });
       push = logId ? 'in_app' : 'duplicate';
     } else if (input.push) {
@@ -163,12 +173,33 @@ export class NotificationsService {
       groupKey: `maya-${input.type}`,
       logId,
       createdAt: now,
-      expiresAt: input.push?.expiresAt ?? expiryFor(input.type, now),
+      expiresAt: entry ? entry.inboxExpiresAt : (input.push?.expiresAt ?? expiryFor(input.type, now)),
       // Pushes that free their key (transient skips, failed sends) are retried by the next run;
       // the inbox keeps its own key so those retries add no second item.
-      dedupeKey: input.push?.dedupeKey ? `${input.push.type}:${input.push.dedupeKey}` : null,
+      dedupeKey: input.push?.dedupeKey
+        ? `${input.push.type}:${input.push.dedupeKey}`
+        : input.dedupeKey
+          ? `${input.type}:${input.dedupeKey}`
+          : null,
     });
     return { inboxId: item?.id ?? null, push };
+  }
+
+  /**
+   * One catalogue message (Part B): its push (if the type has one) and in-app item come from
+   * catalogue.ts. `key` makes it happen once per learner, however many times the event fires.
+   */
+  async notifyCatalogue(
+    userId: string,
+    type: CatalogueType,
+    ctx: CatalogueCtx,
+    opts: { key: string; surface?: Surface },
+  ): Promise<{ inboxId: string | null; push: string }> {
+    const entry = catalogueEntry(type, ctx, this.clock());
+    const push: OutgoingNotification | null = entry.push
+      ? { type, category: entry.category, cooldownHours: 0, message: entry.push, dedupeKey: opts.key, expiresAt: entry.pushExpiresAt }
+      : null;
+    return this.notify(userId, { type, ctx, push, dedupeKey: opts.key, surface: opts.surface });
   }
 
   /**
