@@ -86,6 +86,12 @@ function Row({ item, onEdit }: { item: AdminTextItem; onEdit: () => void }) {
   );
 }
 
+/** English counts: {daysText} is "1 day" or "3 days", so the word always matches the number. */
+const countedHint = (placeholders: string[]) => {
+  const words = placeholders.filter((p) => p.endsWith('Text')).map((p) => `{${p}}`);
+  return words.length ? ` Use ${words.join(', ')} for a number with its word ("1 day", "3 days").` : '';
+};
+
 const same = (a: Copy, b: Copy | undefined) => !!b && a.title.trim() === b.title && a.body.trim() === b.body;
 
 function Editor({ item, onClose, onSaved }: { item: AdminTextItem; onClose: () => void; onSaved: () => void }) {
@@ -163,7 +169,7 @@ function Editor({ item, onClose, onSaved }: { item: AdminTextItem; onClose: () =
           <View style={s.formGrid}>
             <Field
               label={`${LANG_NAME[lang]} message`}
-              hint={`${texts[lang].body.length}/240${lang === 'en' ? ' · Push only, for learners whose first language is English or Tamil.' : ''}`}
+              hint={`${texts[lang].body.length}/240${lang === 'en' ? ` · Push only, for learners whose first language is English or Tamil.${countedHint(item.placeholders)}` : ''}`}
             >
               <TextInput style={[s.input, s.multi]} value={texts[lang].body} onChangeText={set(lang, 'body')} maxLength={240} multiline />
             </Field>

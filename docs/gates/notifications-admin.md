@@ -30,9 +30,11 @@
 - Scheduler runs, real and dry, now report messages turned off in Admin › Notifications under `turnedOff` (and in `skipped`), and a dry run leaves them out of `planned`, using the same check as the real send.
 - Not done: the page wasn't opened in a browser.
 
+- English counted words (added after): `{daysText}`, `{minutesText}`, `{daysAwayText}` and `{streakText}` bring their own word ("1 day", "3 days", "1 minute"). The English defaults in the editor use them, and the server refuses English like "{days} days" with the placeholder to use instead. Sinhala isn't checked: it uses the same word for any number. 842 backend tests passed.
+
 ## Limits
 
-- English placeholders aren't pluralised: "{days} days" reads "1 days" for one day.
+- None known beyond "Not done" above.
 
 ## Before deploy
 

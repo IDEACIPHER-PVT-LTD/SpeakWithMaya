@@ -74,7 +74,47 @@ const ABOUT: Record<string, { label: string; when: string }> = {
 // Values that stand in for each placeholder when the default text is built, then are swapped back.
 const NUM = { level: 9102, nextLevel: 9103, minutes: 9106, days: 9109 } as const;
 const STR = ['streak', 'nextLevelTitle', 'hintsLeft', 'goalMinutes', 'minutes', 'hintsPerMonth', 'price', 'introPrice', 'date', 'daysAway'] as const;
-const PLACEHOLDER_ORDER = ['streak', 'level', 'nextLevel', 'nextLevelTitle', 'hintsLeft', 'goalMinutes', 'minutes', 'hintsPerMonth', 'date', 'price', 'introPrice', 'daysAway', 'days'];
+/**
+ * Numbers that English counts with a word. Each gets a second placeholder that brings the word:
+ * {daysText} is "1 day" or "3 days". Sinhala uses the same word for any number, so needs none.
+ */
+const COUNTED: Record<string, string> = { streak: 'day', minutes: 'minute', daysAway: 'day', days: 'day' };
+const PLACEHOLDER_ORDER = [
+  'streak',
+  'streakText',
+  'level',
+  'nextLevel',
+  'nextLevelTitle',
+  'hintsLeft',
+  'goalMinutes',
+  'minutes',
+  'minutesText',
+  'hintsPerMonth',
+  'date',
+  'price',
+  'introPrice',
+  'daysAway',
+  'daysAwayText',
+  'days',
+  'daysText',
+];
+
+const COUNTED_RE = /\{(streak|minutes|daysAway|days)\}\s+(day|minute)(s?)\b/gi;
+
+/** English that writes the word after a counted number itself ("{days} days"), which reads "1 days" for one. */
+export function countedWordProblems(text: string): { wrote: string; use: string }[] {
+  return [...text.matchAll(COUNTED_RE)]
+    .filter((m) => m[2].toLowerCase() === COUNTED[m[1]])
+    .map((m) => ({ wrote: m[0], use: ph(`${m[1]}Text`) }));
+}
+
+/** The code's English with each "{n} days" turned into the placeholder that brings its own word. */
+function countedEnglish(t: Text): Text {
+  const swap = (x: string) => x.replace(COUNTED_RE, (all, name: string, word: string) => (word.toLowerCase() === COUNTED[name] ? ph(`${name}Text`) : all));
+  return { title: swap(t.title), body: swap(t.body) };
+}
+
+const counted = (n: number | undefined, word: string) => (n === undefined ? undefined : `${n} ${word}${n === 1 ? '' : 's'}`);
 
 const ph = (name: string) => `{${name}}`;
 
@@ -90,11 +130,11 @@ function defaultsFor(key: string, now: Date): { si: Text; en?: Text; category: C
   if ((NUDGES as readonly string[]).includes(key)) {
     const ctx = { streak: ph('streak'), daysAway: ph('daysAway') } as unknown as { streak: number; daysAway: number };
     const m = (lang: Lang) => nudgeMessage(key as (typeof NUDGES)[number], ctx, lang);
-    return { si: pick(m('si')), en: pick(m('en')), category: 'reminders' };
+    return { si: pick(m('si')), en: countedEnglish(pick(m('en'))), category: 'reminders' };
   }
   if ((WEEKLY as readonly string[]).includes(key)) {
     const week = key === 'weekly_summary' ? { minutes: NUM.minutes, days: NUM.days } : { minutes: 0, days: 0 };
-    return { si: unSentinel(pick(weeklySummaryMessage(week, 'si'))), en: unSentinel(pick(weeklySummaryMessage(week, 'en'))), category: 'progress' };
+    return { si: unSentinel(pick(weeklySummaryMessage(week, 'si'))), en: countedEnglish(unSentinel(pick(weeklySummaryMessage(week, 'en')))), category: 'progress' };
   }
   const ctx: Record<string, unknown> = { level: NUM.level };
   for (const s of STR) ctx[s] ??= ph(s);
@@ -143,9 +183,14 @@ export function textKeyFor(type: string, ctx: Ctx): string | null {
 /** The values placeholders are filled with, from the message context. */
 export function textVars(key: string, ctx: Ctx): Record<string, string | number | undefined> {
   if ((WEEKLY as readonly string[]).includes(key)) {
-    return { days: ctx.week?.days ?? 0, minutes: Math.floor(ctx.week?.minutes ?? 0) };
+    const days = ctx.week?.days ?? 0;
+    const minutes = Math.floor(ctx.week?.minutes ?? 0);
+    return { days, daysText: counted(days, 'day'), minutes, minutesText: counted(minutes, 'minute') };
   }
   return {
+    streakText: counted(ctx.streak, 'day'),
+    daysAwayText: counted(ctx.daysAway, 'day'),
+    minutesText: counted(ctx.minutes, 'minute'),
     streak: ctx.streak,
     level: ctx.level,
     nextLevel: ctx.level !== undefined ? ctx.level + 1 : undefined,

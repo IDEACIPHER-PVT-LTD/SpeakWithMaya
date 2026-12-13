@@ -53,6 +53,15 @@ describe('NotificationTextsService', () => {
     await expect(texts.save('streak_risk', { enabled: true, si: { title: 'x'.repeat(81), body: 'x' }, en: null }, 'a')).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('refuses English that would say "1 days", and says what to write instead', async () => {
+    const { texts } = setup();
+    await expect(texts.save('winback_3d', { enabled: true, si: null, en: { title: 'Hi', body: '{daysAway} days away' } }, 'a')).rejects.toThrow(
+      'Write {daysAwayText} instead of "{daysAway} days", so one reads "1 day" and more read "3 days".',
+    );
+    // Sinhala uses the same word for any number, so it's not checked.
+    await expect(texts.save('winback_3d', { enabled: true, si: { title: 'Hi', body: 'දවස් {daysAway}ක් days' }, en: null }, 'a')).resolves.not.toBeNull();
+  });
+
   it('refuses English for a message without an English push, and unknown keys', async () => {
     const { texts } = setup();
     await expect(texts.save('first_call_done', { enabled: true, si: null, en: { title: 'a', body: 'b' } }, 'a')).rejects.toBeInstanceOf(BadRequestException);

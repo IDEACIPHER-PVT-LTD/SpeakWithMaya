@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTextOverride, fillTemplate, textCatalogue, textKeyFor, unknownPlaceholders, type TextOverride } from './notification-texts.js';
+import { applyTextOverride, countedWordProblems, fillTemplate, textCatalogue, textKeyFor, textVars, unknownPlaceholders, type TextOverride } from './notification-texts.js';
 
 const NOW = new Date('2026-12-13T10:00:00Z');
 const info = (key: string) => textCatalogue(NOW).find((t) => t.key === key)!;
@@ -17,11 +17,11 @@ describe('textCatalogue', () => {
     const streak = info('streak_risk');
     expect(streak.defaults.si.title).toBe('ඔයාගේ දවස් {streak}ක streak එක නැති කරගන්න එපා! 🔥');
     expect(streak.defaults.en?.title).toBe("Don't lose your {streak}-day streak! 🔥");
-    expect(streak.placeholders).toEqual(['streak']);
+    expect(streak.placeholders).toEqual(['streak', 'streakText']);
     const level = info('level_complete');
     expect(level.defaults.si.body).toBe('නියම වැඩක්! දැන් Level {nextLevel} open, {nextLevelTitle} ගැන කතා කරමු.');
     expect(level.placeholders).toEqual(['level', 'nextLevel', 'nextLevelTitle']);
-    expect(info('weekly_summary').defaults.en?.body).toContain('{days} days, {minutes} minutes!');
+    expect(info('weekly_summary').defaults.en?.body).toContain('{daysText}, {minutesText}!');
     expect(info('intro_ending').placeholders).toEqual(['date', 'price']);
   });
 
@@ -80,5 +80,28 @@ describe('applyTextOverride', () => {
     const r = applyTextOverride('weekly_summary', ov({ key: 'weekly_summary', si: { title: 'week {days}', body: '{minutes}' } }), { days: 3, minutes: 40 }, content, push, 'si');
     expect(r.content).toEqual(content);
     expect(r.push?.title).toBe('week 3');
+  });
+});
+
+describe('English counted words', () => {
+  it('the English defaults use placeholders that bring their own word', () => {
+    expect(info('winback_3d').defaults.en?.body).toContain("It's been {daysAwayText} since we last chatted");
+    expect(info('streak_risk').defaults.en?.body).toContain('{streakText} of practice in a row!');
+    expect(info('weekly_summary').placeholders).toEqual(expect.arrayContaining(['days', 'daysText', 'minutes', 'minutesText']));
+  });
+
+  it('fills them as "1 day" and "3 days"', () => {
+    expect(fillTemplate('{daysText}, {minutesText}', textVars('weekly_summary', { week: { days: 1, minutes: 25, xp: 0, practisedDays: [], from: '', to: '' } }))).toBe('1 day, 25 minutes');
+    expect(fillTemplate('{daysAwayText} · {streakText}', textVars('winback_3d', { daysAway: 3, streak: 1 }))).toBe('3 days · 1 day');
+    expect(fillTemplate('{minutesText}', textVars('weekly_summary', { week: { days: 2, minutes: 1, xp: 0, practisedDays: [], from: '', to: '' } }))).toBe('1 minute');
+  });
+
+  it('finds English that writes the word after the number itself', () => {
+    expect(countedWordProblems('{days} days and {minutes} minute')).toEqual([
+      { wrote: '{days} days', use: '{daysText}' },
+      { wrote: '{minutes} minute', use: '{minutesText}' },
+    ]);
+    expect(countedWordProblems('{streak}-day streak, {daysText}')).toEqual([]);
+    expect(countedWordProblems('{daysAway} Days')).toEqual([{ wrote: '{daysAway} Days', use: '{daysAwayText}' }]);
   });
 });

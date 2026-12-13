@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { NOTIFICATION_ADMIN_STORE, type NotificationAdminStore } from './notification-admin-store.js';
-import { textCatalogue, unknownPlaceholders, type Text, type TextInfo, type TextOverride } from './notification-texts.js';
+import { countedWordProblems, textCatalogue, unknownPlaceholders, type Text, type TextInfo, type TextOverride } from './notification-texts.js';
 
 export const TEXT_TITLE_MAX = 80;
 export const TEXT_BODY_MAX = 240;
@@ -74,6 +74,10 @@ function clean(t: Text, allowed: string[], lang: string): Text {
   if (bad.length) {
     const can = allowed.length ? `It can use ${allowed.map((p) => `{${p}}`).join(', ')}.` : 'It has no numbers to fill in.';
     throw new BadRequestException(`${bad.map((p) => `{${p}}`).join(', ')} can't be filled in for this message. ${can}`);
+  }
+  if (lang === 'English') {
+    const [first] = countedWordProblems(`${title} ${body}`);
+    if (first) throw new BadRequestException(`Write ${first.use} instead of "${first.wrote}", so one reads "1 day" and more read "3 days".`);
   }
   return { title, body };
 }
