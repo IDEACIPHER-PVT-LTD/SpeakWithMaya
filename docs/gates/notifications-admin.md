@@ -55,10 +55,18 @@ streak_milestone, level_complete, payment_failed, premium_ending, intro_ending, 
 - Checks: backend 877 passed (4 skipped); frontend 84 passed; tsc clean; eslint clean on the changed files (maintenance page: 6 old errors, was 7).
 - Not done: neither page was opened in a browser.
 
+## Notification engagement (Analytics › Notifications)
+
+- New tab on the Analytics dashboard, 7 / 30 / 90 days. Counted separately: learners reached, learners who opened (push tapped or in-app message read), and learners who started a conversation within 24 hours of opening. Also: the effect against the 10% holdout, a funnel, day-by-day chart, push vs in-app, and every message ranked by how often it led to a conversation (fewer than 20 sends kept at the bottom).
+- Real learners only, same test-account rules as the rest of Analytics. Receipts and other must-send messages are left out.
+- Counted in the database by migration 045 (`admin_notification_engagement`); endpoint `GET /v1/admin/notifications/engagement?days=`. Until 045 runs, the tab says to run it.
+- Checks: function run on the local database with sample learners (test account, receipt, failed send and a 40-day-old send all left out; holdout counted; your own message grouped under its title). Endpoint called on the local backend. Backend 885 passed, frontend 91 passed, tsc and eslint clean on the new files.
+- Not done: the tab was not opened in a browser.
+
 ## Limits
 
 - None known beyond "Not done" above.
 
 ## Before deploy
 
-- Run migrations **042**, **043** and **044**, in order, on production after 035–041, before deploying the backend. Until 043 runs, the backend reads the language as Sinhala, but custom messages can't be saved.
+- Run migrations **042**, **043**, **044** and **045**, in order, on production after 035–041, before deploying the backend. Until 043 runs, the backend reads the language as Sinhala, but custom messages can't be saved.

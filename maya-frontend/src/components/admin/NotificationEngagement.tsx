@@ -147,7 +147,7 @@ export function NotificationEngagement() {
                   value={holdout ? `${holdout.points >= 0 ? '+' : ''}${holdout.points} pts` : 'Not yet'}
                   footer={
                     holdout
-                      ? `${holdout.withPct}% practised within 24h of a message, against ${holdout.withoutPct}% of learners held back from it`
+                      ? `${holdout.withPct}% of messages were followed by a conversation within 24h, against ${holdout.withoutPct}% when the message was held back`
                       : `Shows once ${MIN_SENDS} learners have been held back from a message (10% are, at random).`
                   }
                 />
