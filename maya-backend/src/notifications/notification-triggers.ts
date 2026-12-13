@@ -71,6 +71,17 @@ export class NotificationTriggers {
     });
   }
 
+  /** A roadmap level passed for the first time; after Level 1, Starter learners also see the Level 2 preview. */
+  async levelCompleted(userId: string, level: number, nextLevelTitle: string | null): Promise<void> {
+    await this.safely('levelCompleted', async () => {
+      const ctx = { level, nextLevelTitle: nextLevelTitle ?? undefined };
+      await this.notifications.notifyCatalogue(userId, 'level_complete', ctx, { key: `level_complete:${level}` });
+      if (level === 1 && (await this.store.planTier(userId)) === 'starter') {
+        await this.notifications.notifyCatalogue(userId, 'level2_preview', ctx, { key: 'level2_preview:once' });
+      }
+    });
+  }
+
   private async safely(what: string, run: () => Promise<void>): Promise<void> {
     try {
       await run();

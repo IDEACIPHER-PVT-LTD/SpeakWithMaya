@@ -88,3 +88,28 @@ describe('NotificationTriggers.callFinished', () => {
     await expect(triggers.callFinished(U, 60)).resolves.toBeUndefined();
   });
 });
+
+describe('NotificationTriggers.levelCompleted', () => {
+  it('Level 1 on Starter: level complete and the Level 2 preview', async () => {
+    const { store, triggers, types, inboxStore } = setup();
+    store.tiers.set(U, 'starter');
+    await triggers.levelCompleted(U, 1, 'office small talk');
+    expect(types()).toEqual(['level_complete:toast', 'level2_preview:foryou']);
+    expect(inboxStore.rows[0].body).toBe('නියම වැඩක්! දැන් Level 2 open, office small talk ගැන කතා කරමු.');
+  });
+
+  it('Level 1 on Premium: no preview', async () => {
+    const { store, triggers, types } = setup();
+    store.tiers.set(U, 'premium');
+    await triggers.levelCompleted(U, 1, 'office small talk');
+    expect(types()).toEqual(['level_complete:toast']);
+  });
+
+  it('the same level twice: one message', async () => {
+    const { store, triggers, inboxStore } = setup();
+    store.tiers.set(U, 'premium');
+    await triggers.levelCompleted(U, 2, null);
+    await triggers.levelCompleted(U, 2, null);
+    expect(inboxStore.rows).toHaveLength(1);
+  });
+});
