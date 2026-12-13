@@ -151,3 +151,71 @@ export function customTexts(mode: LanguageMode, si: Text, en: Text): { si: Text 
   const missing = languagesSent(mode).find((l) => !out[l]);
   return missing ? `Write the ${LANG_NAME[missing]} title and message.` : out;
 }
+
+/** Where a system message shows up. */
+export type SystemChannel = 'push_inapp' | 'inapp' | 'email';
+
+export interface SystemMessage {
+  key: string;
+  label: string;
+  channel: SystemChannel;
+  when: string;
+  /** Why it isn't in the editor. */
+  why: string;
+  /** Sent from this page, with text typed each time. */
+  send?: 'maintenance' | 'announce';
+}
+
+/** Messages the editor can't change, so the page can show all of them. */
+export const SYSTEM_MESSAGES: SystemMessage[] = [
+  {
+    key: 'maintenance',
+    label: 'Maintenance notice',
+    channel: 'push_inapp',
+    when: 'Learners active today. Stays at the top of Home until the downtime ends, with a push for learners not in the app.',
+    why: 'You write it each time you send it.',
+    send: 'maintenance',
+  },
+  {
+    key: 'new_conversations',
+    label: 'New conversations',
+    channel: 'push_inapp',
+    when: 'Learners active in the last 14 days. Shows under For you on Home, with a push for learners not in the app.',
+    why: 'You write it each time you send it.',
+    send: 'announce',
+  },
+  { key: 'weekly_card', label: 'Weekly report card', channel: 'inapp', when: 'Sunday, on Home: the week’s days, minutes and XP.', why: 'Built from the learner’s numbers, in English for everyone. Its push is in Automatic messages.' },
+  { key: 'premium_offer', label: 'After-chat Premium offer', channel: 'inapp', when: 'Starter learners after a chat. Rests for 14 days after it is closed 3 times in a row.', why: 'A screen in the app, not a message.' },
+  { key: 'admin_test', label: 'Test notification', channel: 'push_inapp', when: 'Sent to one learner when checking that notifications work: a toast in the app, or a push.', why: 'For testing only.' },
+  { key: 'email_welcome', label: 'Welcome email', channel: 'email', when: 'After sign-up. Learners outside Sri Lanka are asked to confirm their email.', why: 'Emails have their own text, in English.' },
+  { key: 'email_premium_welcome', label: 'Premium welcome and receipt', channel: 'email', when: 'After the first Premium payment, with the PDF invoice.', why: 'Emails have their own text, in English.' },
+  { key: 'email_receipt', label: 'Payment receipt', channel: 'email', when: 'Every later Premium payment, with the PDF invoice.', why: 'Emails have their own text, in English.' },
+  { key: 'email_payment_failed', label: 'Payment failed', channel: 'email', when: 'When a Premium charge fails.', why: 'Emails have their own text, in English.' },
+  { key: 'email_intro_ending', label: 'Intro price ending', channel: 'email', when: 'Before the first full-price charge.', why: 'Emails have their own text, in English.' },
+  { key: 'email_cancelled', label: 'Premium cancelled', channel: 'email', when: 'When a learner cancels Premium.', why: 'Emails have their own text, in English.' },
+  { key: 'email_weekly_report', label: 'Weekly report email', channel: 'email', when: 'Sunday, after a week with practice.', why: 'Emails have their own text, in English.' },
+  { key: 'email_week_away', label: 'A week away email', channel: 'email', when: '7 days after the last chat.', why: 'Emails have their own text, in English.' },
+  { key: 'email_something_new', label: 'Something new email', channel: 'email', when: '14 days after the last chat, at the learner’s reminder hour.', why: 'Emails have their own text, in English.' },
+];
+
+const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/;
+
+/** "2026-12-20 22:00" in Colombo time as an ISO time, or null when it isn't a real date and time. */
+function colomboIso(text: string): string | null {
+  const m = DATE_TIME.exec(text.trim());
+  if (!m) return null;
+  const [, y, mo, d, h, mi] = m.map(Number);
+  const probe = new Date(Date.UTC(y, mo - 1, d, h, mi));
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== mo - 1 || probe.getUTCDate() !== d || h > 23 || mi > 59) return null;
+  return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+05:30`;
+}
+
+/** The downtime window typed in Colombo time, or what to fix. */
+export function maintenanceWindow(start: string, end: string): { startsAt: string; endsAt: string } | string {
+  const startsAt = colomboIso(start);
+  if (!startsAt) return 'Write the start as YYYY-MM-DD HH:MM, for example 2026-12-20 22:00.';
+  const endsAt = colomboIso(end);
+  if (!endsAt) return 'Write the end as YYYY-MM-DD HH:MM, for example 2026-12-20 22:00.';
+  if (Date.parse(endsAt) <= Date.parse(startsAt)) return 'The end must be after the start.';
+  return { startsAt, endsAt };
+}

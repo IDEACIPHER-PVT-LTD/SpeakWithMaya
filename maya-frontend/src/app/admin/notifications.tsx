@@ -9,13 +9,14 @@ import { AdminTopBar } from '@/components/admin/AdminTopBar';
 import { SettingsCard } from '@/components/admin/notifications/SettingsCard';
 import { SendMessageCard } from '@/components/admin/notifications/SendMessageCard';
 import { AutoMessagesCard } from '@/components/admin/notifications/AutoMessagesCard';
+import { SystemMessagesCard } from '@/components/admin/notifications/SystemMessagesCard';
 import { CardHeader, Segmented, TEAL, TEAL_DARK, Tag, adminStyles as s } from '@/components/admin/notifications/shared';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
-import { LANG_NAME, audienceSummary, progressLine, textCounts, type AdminTextItem, type LanguageMode, type SendHistoryItem } from '@/services/admin/notifications-admin';
+import { LANG_NAME, SYSTEM_MESSAGES, audienceSummary, progressLine, textCounts, type AdminTextItem, type LanguageMode, type SendHistoryItem } from '@/services/admin/notifications-admin';
 
 const ROUTE = '/admin/notifications';
 
-type Tab = 'auto' | 'send' | 'sent';
+type Tab = 'auto' | 'system' | 'send' | 'sent';
 
 const colomboTime = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Colombo', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -97,6 +98,7 @@ export default function AdminNotificationsScreen() {
               <>
                 <View style={styles.stats}>
                   <Stat label="Automatic messages" value={counts.total} icon="layers" />
+                  <Stat label="System messages" value={SYSTEM_MESSAGES.length} icon="lock" />
                   <Stat label="On" value={counts.on} icon="check-circle" />
                   <Stat label="Edited" value={counts.edited} icon="edit-3" />
                   <Stat label="Turned off" value={counts.off} icon="slash" muted={counts.off === 0} />
@@ -108,6 +110,7 @@ export default function AdminNotificationsScreen() {
                 <Segmented
                   options={[
                     { value: 'auto' as const, label: 'Automatic messages', count: counts.total },
+                    { value: 'system' as const, label: 'System messages', count: SYSTEM_MESSAGES.length },
                     { value: 'send' as const, label: 'Send a message' },
                     { value: 'sent' as const, label: 'Sent', count: data.history.length },
                   ]}
@@ -116,6 +119,7 @@ export default function AdminNotificationsScreen() {
                 />
 
                 {tab === 'auto' && <AutoMessagesCard items={data.texts} languageMode={data.languageMode} stacked={stacked} onChanged={reload} />}
+                {tab === 'system' && <SystemMessagesCard stacked={stacked} />}
                 {tab === 'send' && (
                   <SendMessageCard
                     languageMode={data.languageMode}

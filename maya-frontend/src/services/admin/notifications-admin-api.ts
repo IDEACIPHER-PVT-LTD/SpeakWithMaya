@@ -29,4 +29,6 @@ export const notificationsAdminApi = {
   send: (m: { si: Text | null; en: Text | null; link?: string; kind: 'news' | 'offer'; audience: AudienceInput }) =>
     call<{ id: string; learners: number }>('/custom', { method: 'POST', body: m }),
   history: () => call<SendHistoryItem[]>('/custom'),
+  maintenance: (n: { title: string; body: string; startsAt: string; endsAt: string }) => call<{ learners: number }>('/maintenance', { method: 'POST', body: n }),
+  announce: (a: { title: string; body: string }) => call<{ learners: number }>('/announce', { method: 'POST', body: a }),
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { audienceSummary, buildAudience, customTexts, languagesSent, progressLine, textCounts, textStatus, unknownPlaceholders, type AdminTextItem } from './notifications-admin';
+import { SYSTEM_MESSAGES, maintenanceWindow, audienceSummary, buildAudience, customTexts, languagesSent, progressLine, textCounts, textStatus, unknownPlaceholders, type AdminTextItem } from './notifications-admin';
 
 const item = (o: Partial<AdminTextItem> = {}): AdminTextItem => ({
   key: 'streak_risk',
@@ -96,5 +96,27 @@ describe('customTexts', () => {
 
   it('refuses a title without a message (or the other way round)', () => {
     expect(customTexts('si', si, { title: 'Hi', body: '' })).toBe('Write both the English title and message, or leave both empty.');
+  });
+});
+
+describe('maintenanceWindow', () => {
+  it('reads Colombo times and gives the start and end with the +05:30 offset', () => {
+    expect(maintenanceWindow('2026-12-20 22:00', '2026-12-20 23:30')).toEqual({ startsAt: '2026-12-20T22:00:00+05:30', endsAt: '2026-12-20T23:30:00+05:30' });
+  });
+
+  it('says what to fix', () => {
+    expect(maintenanceWindow('20 Dec 10pm', '2026-12-20 23:30')).toBe('Write the start as YYYY-MM-DD HH:MM, for example 2026-12-20 22:00.');
+    expect(maintenanceWindow('2026-12-20 22:00', '')).toBe('Write the end as YYYY-MM-DD HH:MM, for example 2026-12-20 22:00.');
+    expect(maintenanceWindow('2026-12-20 22:00', '2026-12-20 21:00')).toBe('The end must be after the start.');
+    expect(maintenanceWindow('2026-02-30 22:00', '2026-03-01 01:00')).toBe('Write the start as YYYY-MM-DD HH:MM, for example 2026-12-20 22:00.');
+  });
+});
+
+describe('SYSTEM_MESSAGES', () => {
+  it('lists each message once, and only the two typed each time can be sent from the page', () => {
+    const keys = SYSTEM_MESSAGES.map((m) => m.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(SYSTEM_MESSAGES.filter((m) => m.send).map((m) => m.send)).toEqual(['maintenance', 'announce']);
+    for (const m of SYSTEM_MESSAGES) expect(m.why, m.key).toBeTruthy();
   });
 });
