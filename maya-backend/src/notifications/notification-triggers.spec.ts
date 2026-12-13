@@ -143,3 +143,38 @@ describe('NotificationTriggers hints', () => {
     expect(inboxStore.rows).toEqual([]);
   });
 });
+
+describe('NotificationTriggers payments', () => {
+  it('a failed charge: one urgent payment item per failure, however many retries fail', async () => {
+    const { triggers, inboxStore } = setup();
+    await triggers.paymentFailed(U, 'sub-1:2026-12-13');
+    await triggers.paymentFailed(U, 'sub-1:2026-12-13');
+    expect(inboxStore.rows.map((r) => [r.type, r.surface])).toEqual([['payment_failed', 'urgent']]);
+  });
+
+  it('a Premium payment resolves the payment item and every waiting upgrade item', async () => {
+    const { store, triggers, inboxStore } = setup();
+    store.tiers.set(U, 'starter');
+    await triggers.levelCompleted(U, 1, null); // level_complete + level2_preview
+    await triggers.hintRefused(U, true); // out_of_hints
+    await triggers.paymentFailed(U, 'sub-1:2026-12-13');
+    await triggers.premiumPaid(U, true);
+    const open = inboxStore.rows.filter((r) => !r.resolvedAt).map((r) => r.type);
+    expect(open).toEqual(['level_complete']);
+  });
+
+  it('moving onto Premium: a welcome item; a renewal: none', async () => {
+    const { triggers, inboxStore } = setup();
+    await triggers.premiumPaid(U, true);
+    expect(inboxStore.rows).toEqual([]);
+    await triggers.premiumPaid(U, false);
+    expect(inboxStore.rows.map((r) => [r.type, r.surface])).toEqual([['welcome_premium', 'foryou']]);
+  });
+
+  it('back on Starter: one card a day', async () => {
+    const { triggers, inboxStore } = setup();
+    await triggers.backOnStarter(U);
+    await triggers.backOnStarter(U);
+    expect(inboxStore.rows.map((r) => r.type)).toEqual(['back_on_starter']);
+  });
+});

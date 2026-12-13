@@ -4,9 +4,10 @@ import { BillingController } from './billing.controller.js';
 import { PayHereService } from './payhere.service.js';
 import { SubscriptionReconciliationService } from './subscription-reconciliation.service.js';
 import { AuthModule } from '../auth/auth.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, NotificationsModule],
   controllers: [PayHereController, BillingController],
   providers: [PayHereService, SubscriptionReconciliationService],
   exports: [PayHereService, SubscriptionReconciliationService],

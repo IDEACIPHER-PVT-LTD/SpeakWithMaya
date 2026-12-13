@@ -11,6 +11,8 @@ import { colomboDate, practiceDays, streakEndingYesterday } from './practice.js'
 export const STREAK_MILESTONES = new Set([3, 7, 14, 30, 50, 100]);
 const DEFAULT_GOAL_MINUTES = 5;
 const HINTS_LOW_AT = 5;
+/** Items that stop making sense the moment a learner pays for Premium. */
+const RESOLVED_ON_PREMIUM: CatalogueType[] = ['payment_failed', 'level2_preview', 'out_of_hints', 'upgrade_minutes', 'upgrade_intro', 'back_on_starter', 'premium_ending'];
 
 /** Monday (YYYY-MM-DD, Asia/Colombo) of the week that contains `now`. */
 function colomboWeek(now: Date): string {
@@ -109,6 +111,33 @@ export class NotificationTriggers {
       const cfg = await this.plans?.getPremiumConfig();
       if (!cfg) return; // no number to show
       await this.notifications.notifyCatalogue(userId, 'out_of_hints', { hintsPerMonth: cfg.hintsPerPeriod }, { key: `out_of_hints:${colomboDate(this.clock())}` });
+    });
+  }
+
+  /** A Premium charge failed. `episode` names this failure (subscription and period), so retries add nothing. */
+  async paymentFailed(userId: string, episode: string): Promise<void> {
+    await this.safely('paymentFailed', async () => {
+      await this.notifications.notifyCatalogue(userId, 'payment_failed', {}, { key: `payment_failed:${episode}` });
+    });
+  }
+
+  /**
+   * A Premium payment went through: the payment item leaves Home and every waiting upgrade item
+   * goes (never nudge a Premium learner). A learner who was not Premium gets the welcome card.
+   */
+  async premiumPaid(userId: string, wasPremium: boolean): Promise<void> {
+    await this.safely('premiumPaid', async () => {
+      for (const t of RESOLVED_ON_PREMIUM) await this.inbox.resolve(userId, `maya-${t}`);
+      if (!wasPremium) {
+        await this.notifications.notifyCatalogue(userId, 'welcome_premium', {}, { key: `welcome_premium:${colomboDate(this.clock())}` });
+      }
+    });
+  }
+
+  /** Premium (or a trial) ended and the learner is on Starter again. */
+  async backOnStarter(userId: string): Promise<void> {
+    await this.safely('backOnStarter', async () => {
+      await this.notifications.notifyCatalogue(userId, 'back_on_starter', {}, { key: `back_on_starter:${colomboDate(this.clock())}` });
     });
   }
 

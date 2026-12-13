@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { NotificationTriggers } from '../notifications/notification-triggers.js';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
@@ -38,6 +39,7 @@ export class SubscriptionReconciliationService {
   constructor(
     private readonly config: ConfigService,
     private readonly payhereService: PayHereService,
+    @Optional() private readonly triggers?: NotificationTriggers,
   ) {
     const supabaseUrl =
       this.config.get<string>('SUPABASE_URL') ||
@@ -343,6 +345,8 @@ export class SubscriptionReconciliationService {
             // Migration 032 missing: reset without hint columns
             await this.supabase.from('profiles').update(update).eq('id', p.id);
           }
+          // A cancelled Premium that just ended: the "You're on Starter now" card.
+          if (tier === 'starter' && p.plan_tier !== 'starter') void this.triggers?.backOnStarter(p.id);
 
           report.quotasReset++;
         } catch (resetErr: any) {
@@ -495,6 +499,7 @@ export class SubscriptionReconciliationService {
             next_retry_at: nextRetryAt,
             last_failure_reason: friendlyReason,
           });
+          this.payhereService.notifyPaymentFailed(userId, `${sub.id}:${sub.next_billing_date ?? ''}`);
 
           await this.supabase
             .from('profiles')

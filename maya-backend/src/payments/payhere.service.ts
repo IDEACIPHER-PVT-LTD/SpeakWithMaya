@@ -1,4 +1,6 @@
 import { paginateArray, type PageRequest } from '../common/pagination.js';
+import { NotificationTriggers } from '../notifications/notification-triggers.js';
+import { colomboDate } from '../notifications/practice.js';
 import {
   Injectable,
   Logger,
@@ -107,6 +109,8 @@ export class PayHereService {
     private readonly config: ConfigService,
     @Optional() private readonly telcoService?: TelcoSubscriptionService,
     @Optional() catalog?: PlanCatalogService,
+    /** Payment messages (payment failed, welcome to Premium); fire-and-forget. */
+    @Optional() private readonly triggers?: NotificationTriggers,
   ) {
     this.catalog = catalog ?? new PlanCatalogService(config);
     const supabaseUrl =
@@ -311,9 +315,11 @@ export class PayHereService {
     const cfg = await this.catalog.getPremiumConfig();
     const { data: prof } = await this.supabase
       .from('profiles')
-      .select('add_on_minutes_balance')
+      .select('add_on_minutes_balance, plan_tier, plan_status')
       .eq('id', userId)
       .maybeSingle();
+    // A renewal or a settled late payment, not a move onto Premium (no welcome card then).
+    const wasPremium = prof?.plan_tier === PREMIUM_TIER && ['active', 'past_due'].includes(String(prof?.plan_status));
     const nowIso = new Date().toISOString();
     const base = {
       plan_tier: PREMIUM_TIER,
@@ -337,7 +343,14 @@ export class PayHereService {
       await this.supabase.from('profiles').update(base).eq('id', userId);
     } else if (error) {
       this.logger.error(`[Premium] Could not apply Premium period for ${userId}: ${error.message}`);
+      return;
     }
+    void this.triggers?.premiumPaid(userId, wasPremium);
+  }
+
+  /** The payment failed message; `episode` keeps retries of the same charge to one message. */
+  notifyPaymentFailed(userId: string, episode: string): void {
+    void this.triggers?.paymentFailed(userId, episode);
   }
 
   /** Adds bought hints to the learner (atomic). Returns the new bought-hints balance. */
@@ -1337,6 +1350,7 @@ export class PayHereService {
           .from('profiles')
           .update({ plan_status: 'past_due', updated_at: new Date().toISOString() })
           .eq('id', userId);
+        this.notifyPaymentFailed(userId, `${payload.subscription_id}:${colomboDate(new Date()).slice(0, 7)}`);
 
         this.logger.log(`[PayHereWebhook] 💾 Marked subscription PAST_DUE in DB for user ${userId}`);
       }
@@ -1728,6 +1742,7 @@ export class PayHereService {
           next_retry_at: nextRetryAt,
           last_failure_reason: friendlyReason,
         });
+        this.notifyPaymentFailed(sub.user_id, `${sub.id}:${sub.next_billing_date ?? ''}`);
 
         await this.supabase.from('orders').insert({
           user_id: sub.user_id,
