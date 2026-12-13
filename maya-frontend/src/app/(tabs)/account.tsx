@@ -2962,7 +2962,6 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   planBottomBtnContainer: {
-    paddingHorizontal: 14,
     gap: 10,
   },
   planBottomBtnContainerPhone: {
