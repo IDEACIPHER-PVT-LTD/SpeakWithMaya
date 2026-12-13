@@ -130,7 +130,45 @@ describe('SupabaseEmailStore', () => {
 
   it('recipient reads the profile', async () => {
     const { db, calls } = fakeDb({ data: { email: 'a@b.c', display_name: 'Tharindu', phone_number: '+9477' }, error: null });
-    expect(await new SupabaseEmailStore(db).recipient('u1')).toEqual({ email: 'a@b.c', name: 'Tharindu', phone: '+9477' });
+    expect(await new SupabaseEmailStore(db).recipient('u1')).toEqual({ email: 'a@b.c', name: 'Tharindu', phone: '+9477', confirmedAt: null, bouncedAt: null });
     expect(calls).toContainEqual(['from', ['profiles']]);
+  });
+});
+
+describe('SupabaseEmailStore address state', () => {
+  it('recipient reads confirmed and bounced times', async () => {
+    const { db } = fakeDb({ data: { email: 'a@b.c', display_name: 'T', phone_number: null, email_confirmed_at: now.toISOString(), email_bounced_at: null }, error: null });
+    expect(await new SupabaseEmailStore(db).recipient('u1')).toEqual({ email: 'a@b.c', name: 'T', phone: null, confirmedAt: now, bouncedAt: null });
+  });
+
+  it('recipient copes with migration 041 not run yet', async () => {
+    const { db } = fakeDb({ data: null, error: { code: '42703', message: 'column profiles.email_confirmed_at does not exist' } }, { data: { email: 'a@b.c', display_name: 'T', phone_number: null }, error: null });
+    expect(await new SupabaseEmailStore(db).recipient('u1')).toEqual({ email: 'a@b.c', name: 'T', phone: null, confirmedAt: null, bouncedAt: null });
+  });
+
+  it('unsubscribe upserts and ignores duplicates', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseEmailStore(db).unsubscribe('u1', 'progress');
+    expect(calls).toContainEqual(['from', ['email_unsubscribes']]);
+    expect(calls).toContainEqual(['upsert', [{ user_id: 'u1', category: 'progress' }, { onConflict: 'user_id,category', ignoreDuplicates: true }]]);
+  });
+
+  it('isUnsubscribed checks the row', async () => {
+    const { db, calls } = fakeDb({ data: { user_id: 'u1' }, error: null });
+    expect(await new SupabaseEmailStore(db).isUnsubscribed('u1', 'reminders')).toBe(true);
+    expect(calls).toContainEqual(['eq', ['category', 'reminders']]);
+  });
+
+  it('marketingSentSince counts sent marketing rows', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null, count: 2 } as any);
+    expect(await new SupabaseEmailStore(db).marketingSentSince('u1', now)).toBe(2);
+    expect(calls).toContainEqual(['in', ['kind', ['weekly_report', 'week_away', 'something_new']]]);
+    expect(calls).toContainEqual(['gte', ['sent_at', now.toISOString()]]);
+  });
+
+  it('markBounced matches the address without case', async () => {
+    const { db, calls } = fakeDb({ data: [{ id: 'u1' }], error: null });
+    expect(await new SupabaseEmailStore(db).markBounced('A@B.co')).toBe(1);
+    expect(calls).toContainEqual(['ilike', ['email', 'a@b.co']]);
   });
 });

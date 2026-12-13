@@ -89,3 +89,53 @@ describe('MemoryEmailStore', () => {
     expect((await s.uninvoicedOrders(t0, 10)).map((o) => o.orderId)).toEqual(['A']);
   });
 });
+
+describe('MemoryEmailStore address state', () => {
+  it('unsubscribe is per category and idempotent', async () => {
+    const s = new MemoryEmailStore(() => t0);
+    await s.unsubscribe('u1', 'progress');
+    await s.unsubscribe('u1', 'progress');
+    expect(await s.isUnsubscribed('u1', 'progress')).toBe(true);
+    expect(await s.isUnsubscribed('u1', 'reminders')).toBe(false);
+  });
+
+  it('counts marketing emails sent since a time', async () => {
+    const s = new MemoryEmailStore(() => t0);
+    await s.enqueue({ userId: 'u1', kind: 'weekly_report', idemKey: 'a', payload: {} });
+    await s.enqueue({ userId: 'u1', kind: 'week_away', idemKey: 'b', payload: {} });
+    await s.enqueue({ userId: 'u1', kind: 'receipt', idemKey: 'c', payload: {} });
+    await s.enqueue({ userId: 'u1', kind: 'something_new', idemKey: 'd', payload: {} });
+    const [a, b, c] = s.outbox;
+    await s.markSent(a.id, 'x', new Date(t0.getTime() - 8 * 86_400_000));
+    await s.markSent(b.id, 'x', t0);
+    await s.markSent(c.id, 'x', t0);
+    expect(await s.marketingSentSince('u1', new Date(t0.getTime() - 7 * 86_400_000))).toBe(1);
+  });
+
+  it('confirms only the address the token was made for', async () => {
+    const s = new MemoryEmailStore(() => t0);
+    s.recipients.set('u1', { email: 'New@Example.com', name: null, phone: null, confirmedAt: null, bouncedAt: null });
+    expect(await s.confirmEmail('u1', 'wrong-hash')).toBe(false);
+    expect((await s.recipient('u1')).confirmedAt).toBeNull();
+    const { emailHash } = await import('./email.service.js');
+    expect(await s.confirmEmail('u1', emailHash('new@example.com'))).toBe(true);
+    expect((await s.recipient('u1')).confirmedAt).toEqual(t0);
+  });
+
+  it('marks every profile with the address bounced, ignoring case', async () => {
+    const s = new MemoryEmailStore(() => t0);
+    s.recipients.set('u1', { email: 'A@b.co', name: null, phone: null, confirmedAt: null, bouncedAt: null });
+    s.recipients.set('u2', { email: 'z@b.co', name: null, phone: null, confirmedAt: null, bouncedAt: null });
+    expect(await s.markBounced('a@B.co')).toBe(1);
+    expect((await s.recipient('u1')).bouncedAt).toEqual(t0);
+    expect((await s.recipient('u2')).bouncedAt).toBeNull();
+  });
+
+  it('finds learners by address and resets address state', async () => {
+    const s = new MemoryEmailStore(() => t0);
+    s.recipients.set('u1', { email: 'a@b.co', name: null, phone: null, confirmedAt: t0, bouncedAt: t0 });
+    expect(await s.usersWithEmail('A@B.co')).toEqual(['u1']);
+    await s.resetAddressState('u1');
+    expect(await s.recipient('u1')).toMatchObject({ confirmedAt: null, bouncedAt: null });
+  });
+});

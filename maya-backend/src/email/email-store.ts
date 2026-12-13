@@ -1,4 +1,24 @@
-export type EmailKind = 'premium_welcome' | 'receipt' | 'payment_failed' | 'intro_ending' | 'cancelled';
+export type EmailKind =
+  | 'premium_welcome'
+  | 'receipt'
+  | 'payment_failed'
+  | 'intro_ending'
+  | 'cancelled'
+  | 'welcome'
+  | 'weekly_report'
+  | 'week_away'
+  | 'something_new';
+
+/** Email categories a learner can unsubscribe from. Billing and welcome email have none. */
+export type EmailCategory = 'progress' | 'reminders';
+
+/** Marketing kinds and their unsubscribe category: confirmed addresses only, capped, quiet hours. */
+export const MARKETING_CATEGORY: Partial<Record<EmailKind, EmailCategory>> = {
+  weekly_report: 'progress',
+  week_away: 'reminders',
+  something_new: 'reminders',
+};
+export const MARKETING_KINDS = Object.keys(MARKETING_CATEGORY) as EmailKind[];
 export type OutboxStatus = 'queued' | 'sent' | 'failed' | 'skipped';
 
 /** Kinds that carry the PDF invoice and need the invoice header settings. */
@@ -68,6 +88,8 @@ export interface Recipient {
   email: string | null;
   name: string | null;
   phone: string | null;
+  confirmedAt?: Date | null;
+  bouncedAt?: Date | null;
 }
 
 export interface NewOutboxRow {
@@ -92,6 +114,18 @@ export interface EmailStore {
   /** Completed orders created at or after `since` that have no invoice yet. */
   uninvoicedOrders(since: Date, limit: number): Promise<OrderFacts[]>;
   subscriptionFacts(subscriptionId: string | null, userId: string): Promise<SubFacts | null>;
+  isUnsubscribed(userId: string, category: EmailCategory): Promise<boolean>;
+  /** Idempotent. */
+  unsubscribe(userId: string, category: EmailCategory): Promise<void>;
+  /** Marketing emails sent to the learner at or after `since`. */
+  marketingSentSince(userId: string, since: Date): Promise<number>;
+  /** Confirms the address only if the learner's current email hashes to `emailHash`. */
+  confirmEmail(userId: string, emailHash: string): Promise<boolean>;
+  /** Marks every profile with this address (any case) bounced; returns how many. */
+  markBounced(email: string): Promise<number>;
+  usersWithEmail(email: string): Promise<string[]>;
+  /** Clears confirmed and bounced, after the learner changes their address. */
+  resetAddressState(userId: string): Promise<void>;
 }
 
 export const EMAIL_STORE = Symbol('EMAIL_STORE');

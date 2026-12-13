@@ -1,5 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { EmailKind, EmailStore, InvoiceRow, NewOutboxRow, OrderFacts, OutboxRow, Recipient, SubFacts } from './email-store.js';
+import { createHash } from 'node:crypto';
+import { MARKETING_KINDS, type EmailCategory, type EmailKind, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type Recipient, type SubFacts } from './email-store.js';
+
+const MISSING_COLUMN = /42703|PGRST204|column/i;
+/** Escapes % and _ so an address is matched literally by ILIKE. */
+const likeLiteral = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+const hashOf = (email: string) => createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 12);
 
 const UNIQUE_VIOLATION = '23505';
 
@@ -103,14 +109,78 @@ export class SupabaseEmailStore implements EmailStore {
   }
 
   async recipient(userId: string): Promise<Recipient> {
-    const { data, error } = await this.db
+    let { data, error } = await this.db
       .from('profiles')
-      .select('email, display_name, phone_number')
+      .select('email, display_name, phone_number, email_confirmed_at, email_bounced_at')
       .eq('id', userId)
       .maybeSingle();
+    if (error && MISSING_COLUMN.test(`${error.code} ${error.message}`)) {
+      // Migration 041 not run yet: billing email still works; nothing counts as confirmed.
+      ({ data, error } = await this.db.from('profiles').select('email, display_name, phone_number').eq('id', userId).maybeSingle());
+    }
     if (error) fail('profiles read', error);
     const r: any = data ?? {};
-    return { email: r.email?.trim() || null, name: r.display_name?.trim() || null, phone: r.phone_number || null };
+    return {
+      email: r.email?.trim() || null,
+      name: r.display_name?.trim() || null,
+      phone: r.phone_number || null,
+      confirmedAt: r.email_confirmed_at ? new Date(r.email_confirmed_at) : null,
+      bouncedAt: r.email_bounced_at ? new Date(r.email_bounced_at) : null,
+    };
+  }
+
+  async isUnsubscribed(userId: string, category: EmailCategory): Promise<boolean> {
+    const { data, error } = await this.db.from('email_unsubscribes').select('user_id').eq('user_id', userId).eq('category', category).maybeSingle();
+    if (error) fail('email_unsubscribes read', error);
+    return Boolean(data);
+  }
+
+  async unsubscribe(userId: string, category: EmailCategory): Promise<void> {
+    const { error } = await this.db
+      .from('email_unsubscribes')
+      .upsert({ user_id: userId, category }, { onConflict: 'user_id,category', ignoreDuplicates: true });
+    if (error) fail('email_unsubscribes write', error);
+  }
+
+  async marketingSentSince(userId: string, since: Date): Promise<number> {
+    const { count, error } = await this.db
+      .from('email_outbox')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .eq('status', 'sent')
+      .in('kind', MARKETING_KINDS)
+      .gte('sent_at', since.toISOString());
+    if (error) fail('email_outbox count', error);
+    return count ?? 0;
+  }
+
+  async confirmEmail(userId: string, emailHash: string): Promise<boolean> {
+    const { email } = await this.recipient(userId);
+    if (!email || hashOf(email) !== emailHash) return false;
+    const { error } = await this.db.from('profiles').update({ email_confirmed_at: new Date().toISOString() }).eq('id', userId);
+    if (error) fail('profiles confirm', error);
+    return true;
+  }
+
+  async markBounced(email: string): Promise<number> {
+    const { data, error } = await this.db
+      .from('profiles')
+      .update({ email_bounced_at: new Date().toISOString() })
+      .ilike('email', likeLiteral(email.trim().toLowerCase()))
+      .select('id');
+    if (error) fail('profiles bounce', error);
+    return (data ?? []).length;
+  }
+
+  async usersWithEmail(email: string): Promise<string[]> {
+    const { data, error } = await this.db.from('profiles').select('id').ilike('email', likeLiteral(email.trim().toLowerCase()));
+    if (error) fail('profiles read', error);
+    return (data ?? []).map((r: any) => r.id);
+  }
+
+  async resetAddressState(userId: string): Promise<void> {
+    const { error } = await this.db.from('profiles').update({ email_confirmed_at: null, email_bounced_at: null }).eq('id', userId);
+    if (error && !MISSING_COLUMN.test(`${error.code} ${error.message}`)) fail('profiles reset', error);
   }
 
   async uninvoicedOrders(since: Date, limit: number): Promise<OrderFacts[]> {

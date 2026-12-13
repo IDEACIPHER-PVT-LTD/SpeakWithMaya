@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { EmailStore, InvoiceRow, NewOutboxRow, OrderFacts, OutboxRow, Recipient, SubFacts } from './email-store.js';
+import { createHash } from 'node:crypto';
+import { MARKETING_KINDS, type EmailCategory, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type Recipient, type SubFacts } from './email-store.js';
+
+const hashOf = (email: string) => createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 12);
 
 type MemOutboxRow = OutboxRow & { createdAt: Date; providerId: string | null; lastError: string | null; sentAt: Date | null };
 
@@ -10,6 +13,7 @@ export class MemoryEmailStore implements EmailStore {
   readonly orders: OrderFacts[] = [];
   readonly recipients = new Map<string, Recipient>();
   readonly subs = new Map<string, SubFacts>();
+  readonly unsubscribes = new Set<string>();
 
   constructor(private readonly clock: () => Date = () => new Date()) {}
 
@@ -68,7 +72,43 @@ export class MemoryEmailStore implements EmailStore {
   }
 
   async recipient(userId: string): Promise<Recipient> {
-    return this.recipients.get(userId) ?? { email: null, name: null, phone: null };
+    const r = this.recipients.get(userId);
+    return r ? { confirmedAt: null, bouncedAt: null, ...r } : { email: null, name: null, phone: null, confirmedAt: null, bouncedAt: null };
+  }
+
+  async isUnsubscribed(userId: string, category: EmailCategory): Promise<boolean> {
+    return this.unsubscribes.has(`${userId}:${category}`);
+  }
+
+  async unsubscribe(userId: string, category: EmailCategory): Promise<void> {
+    this.unsubscribes.add(`${userId}:${category}`);
+  }
+
+  async marketingSentSince(userId: string, since: Date): Promise<number> {
+    return this.outbox.filter((r) => r.userId === userId && r.status === 'sent' && MARKETING_KINDS.includes(r.kind) && r.sentAt && r.sentAt >= since).length;
+  }
+
+  async confirmEmail(userId: string, emailHash: string): Promise<boolean> {
+    const r = this.recipients.get(userId);
+    if (!r?.email || hashOf(r.email) !== emailHash) return false;
+    r.confirmedAt = this.clock();
+    return true;
+  }
+
+  async markBounced(email: string): Promise<number> {
+    const ids = await this.usersWithEmail(email);
+    for (const id of ids) this.recipients.get(id)!.bouncedAt = this.clock();
+    return ids.length;
+  }
+
+  async usersWithEmail(email: string): Promise<string[]> {
+    const want = email.trim().toLowerCase();
+    return [...this.recipients].filter(([, r]) => r.email?.trim().toLowerCase() === want).map(([id]) => id);
+  }
+
+  async resetAddressState(userId: string): Promise<void> {
+    const r = this.recipients.get(userId);
+    if (r) Object.assign(r, { confirmedAt: null, bouncedAt: null });
   }
 
   async uninvoicedOrders(since: Date, limit: number): Promise<OrderFacts[]> {
