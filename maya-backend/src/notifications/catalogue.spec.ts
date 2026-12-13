@@ -101,4 +101,13 @@ describe('catalogueEntry', () => {
       ['back_on_starter', 'daily_goal_done', 'first_call_done', 'hints_low', 'level2_preview', 'out_of_hints', 'welcome_premium', 'xp_level_up'].sort(),
     );
   });
+
+  it('every tap and push link is a real app screen', () => {
+    const screens = ['/dashboard', '/history', '/roadmap', '/account'];
+    for (const t of CATALOGUE_TYPES) {
+      const e = catalogueEntry(t, ctx, NOW);
+      if (e.inApp.action?.kind === 'route') expect(screens, t).toContain(e.inApp.action.target);
+      if (e.push) expect(screens, t).toContain(e.push.link);
+    }
+  });
 });

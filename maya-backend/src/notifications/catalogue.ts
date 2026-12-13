@@ -208,7 +208,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
     case 'week_away':
       return { category: 'reminders', push: p('සතියක් ගෙවිලා ගියා නේද? 🌱', 'මායා තාමත් ඔයා එනකම් බලාගෙන ඉන්නවා. අද විනාඩි 5ක chat එකකින් ආයෙත් පටන් ගමුද?'), surface: 'bell', priority: 0, action: route('/dashboard'), expires: after(now, 3 * DAY) };
     case 'new_conversations':
-      return { category: 'progress', push: p(c.title ?? '', c.body ?? '', '/roleplays'), surface: 'foryou', priority: 10, cta: 'Try one now', action: route('/roleplays'), expires: after(now, 7 * DAY) };
+      return { category: 'progress', push: p(c.title ?? '', c.body ?? '', '/roadmap'), surface: 'foryou', priority: 10, cta: 'Try one now', action: route('/roadmap'), expires: after(now, 7 * DAY) };
     case 'maintenance':
       return { category: 'transactional', push: p(c.title ?? '', c.body ?? ''), surface: 'urgent', priority: 90, action: null, expires: c.endsAt ? new Date(c.endsAt) : after(now, DAY) };
     case 'upgrade_minutes':
