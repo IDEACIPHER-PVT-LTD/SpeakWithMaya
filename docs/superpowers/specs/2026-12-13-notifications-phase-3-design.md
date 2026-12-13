@@ -170,10 +170,18 @@ Each row of the approved doc becomes a `type` in `messages.ts`, with Sinhala and
 | Roadmap | level complete; after Level 1, the Level 2 preview nudge (Starter only) |
 | Hints | hints low (≤ 5), out of hints in a call |
 | PayHere webhook (payments service) | welcome to Premium, receipt, payment failed (resolved when the next payment succeeds), cancelled, back on Starter |
+| Sessions, weekly pass | repeated mistake: the same corrected mistake in 3+ sessions, at most weekly (push) |
 | Scheduler | Day 2 and Day 3 nudges; first week (day 7, 3+ active days); minutes are back (08:00); weekly report (Sunday 18:00: email + For-you item, replacing the Phase 2 weekly push for learners with an inbox); missed you (3 d, existing), a week away (7 d email, plus push if allowed), something new (14 d email); intro price ending (5 days before first full-price charge); Premium ending (2 days before) |
 | Admin | "new conversations" announce (in-app; push to learners active in the last 14 days); maintenance (existing admin page) sets an urgent item with `resolved_at` = end of window |
 
 **Upgrade nudges**
+- The doc's moments:
+  - minutes ran out during a call (in-app card)
+  - used all minutes on 3 of the last 5 days (push)
+  - out of hints in a call (in-app)
+  - finished Level 1 (in-app, push if away)
+  - viewed the intro offer without buying (push 3 days later)
+  - 7-day streak on Starter (the popup)
 - Starter only.
 - Every waiting nudge is cancelled the moment a learner becomes Premium.
 - Prices come from the plan catalogue at render time.
@@ -230,4 +238,9 @@ Every template has HTML and plain-text parts, in the learner's language.
 2. **Bounces.** These depend on the SMTP provider: a webhook or a bounce mailbox. Decided when the SMTP details arrive. Until then, only hard SMTP rejects at send time mark an address bounced.
 3. **Sinhala copy** for every new type and email.
 4. **Invoice header details:** company name, postal address, support email. The invoice is English only unless the user asks for Sinhala.
-5. **Placeholders still on the boards:** Premium minutes and prices come from the plan catalogue.
+5. **Screens the doc names that don't exist:**
+   - "streak screen": the milestone push will open Home, where the toast and the bell show it
+   - "3-minute drill": the repeated-mistake push will open a casual conversation with the mistake as its topic
+
+   Confirm this, or drop the repeated-mistake push.
+6. **Placeholders still on the boards:** Premium minutes and prices come from the plan catalogue.
