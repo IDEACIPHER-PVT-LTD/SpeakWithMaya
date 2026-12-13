@@ -41,7 +41,7 @@ export function nudgeMessage(type: NudgeType, ctx: { streak: number; daysAway: n
       case 'winback_3d':
         return {
           title: 'මායාට ඔයාව මතක් වුණා 🥺',
-          body: `අපි අන්තිමට chat කරලා දවස් ${daysAway}ක් නේද? අද විනාඩි 2කින් ආයෙත් පටන් ගමුද? ❤️`,
+          body: `අපි chat කරලා දැන් දවස් ${daysAway}ක් වෙනවා නේද? අද විනාඩි 2ක පොඩි chat එකකින් ආයෙත් පටන් ගමුද? ❤️`,
           link,
         };
     }
@@ -86,8 +86,8 @@ export function weeklySummaryMessage(week: { minutes: number; days: number }, la
   }
   return lang === 'si'
     ? {
-        title: 'මේ සතියේ ඔයා නියමයි! 🎉',
-        body: `දවස් ${days}ක්, විනාඩි ${minutes}ක්! ඔයා මේ සතියේ හොඳට practice කළා. ලබන සතියෙත් මේ ගමන යමු! 💪`,
+        title: 'මේ සතියේ ඔයා නියමෙට practice කළා! 🎉',
+        body: `දවස් ${days}ක්, විනාඩි ${minutes}ක්! ලබන සතියෙත් මේ විදියටම යමු! 💪`,
         link: '/history',
       }
     : {

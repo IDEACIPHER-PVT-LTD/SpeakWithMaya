@@ -127,8 +127,8 @@ describe('NotificationScheduler weekly summary', () => {
     const r = await run(SUN_1800);
     expect(r.sent).toBe(1);
     expect(sender.calls[0].msg).toMatchObject({
-      title: 'මේ සතියේ ඔයා නියමයි! 🎉',
-      body: 'දවස් 3ක්, විනාඩි 15ක්! ඔයා මේ සතියේ හොඳට practice කළා. ලබන සතියෙත් මේ ගමන යමු! 💪',
+      title: 'මේ සතියේ ඔයා නියමෙට practice කළා! 🎉',
+      body: 'දවස් 3ක්, විනාඩි 15ක්! ලබන සතියෙත් මේ විදියටම යමු! 💪',
       tag: 'maya-weekly_summary',
     });
   });

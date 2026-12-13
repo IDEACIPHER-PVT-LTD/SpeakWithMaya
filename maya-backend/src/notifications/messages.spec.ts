@@ -14,6 +14,12 @@ describe('languageOf', () => {
 });
 
 describe('nudgeMessage', () => {
+  it('Sinhala missed-you fills the days away', () => {
+    expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 3 }, 'si').body).toBe(
+      'අපි chat කරලා දැන් දවස් 3ක් වෙනවා නේද? අද විනාඩි 2ක පොඩි chat එකකින් ආයෙත් පටන් ගමුද? ❤️',
+    );
+  });
+
   it('Sinhala daily reminder is the user text', () => {
     expect(nudgeMessage('daily_reminder', { streak: 0, daysAway: 1 }, 'si')).toMatchObject({
       title: 'අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀',
@@ -42,7 +48,7 @@ describe('nudgeMessage', () => {
   });
 
   it('win-back uses the real days away', () => {
-    expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 3 }, 'si').body).toContain('දවස් 3ක් නේද?');
+    expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 3 }, 'si').body).toContain('දවස් 3ක් වෙනවා නේද?');
     expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 3 }, 'en').body).toContain("It's been 3 days since");
     expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 1 }, 'en').body).toContain("It's been 1 day since");
     expect(nudgeMessage('winback_3d', { streak: 0, daysAway: 3 }, 'si').title).toBe('මායාට ඔයාව මතක් වුණා 🥺');
