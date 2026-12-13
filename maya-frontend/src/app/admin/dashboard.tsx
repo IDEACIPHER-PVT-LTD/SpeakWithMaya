@@ -277,7 +277,7 @@ function Card({
   );
 }
 
-/** Donut with tappable legend. Selecting a row highlights its slice. */
+/** Donut with tappable legend. Selecting a row highlights its slice (slices take no taps: on web an SVG handler becomes an invalid DOM prop). */
 function DonutBreakdown({
   items,
   centerLabel,
@@ -319,7 +319,6 @@ function DonutBreakdown({
                   strokeDashoffset={circ / 4 - offset}
                   fill="none"
                   opacity={active && active !== it.key ? 0.3 : 1}
-                  onPress={() => setActive(active === it.key ? null : it.key)}
                 />
               );
               offset += len;

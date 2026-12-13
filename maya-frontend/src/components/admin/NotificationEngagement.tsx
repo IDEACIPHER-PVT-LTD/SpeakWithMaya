@@ -283,11 +283,21 @@ function DailyChart({ daily }: { daily: Engagement['daily'] }) {
                 <Rect key={`s${i}`} x={x} y={y(d.sent)} width={bar} height={height - y(d.sent)} rx={3} fill={C.sent} opacity={dim} />,
                 <Rect key={`o${i}`} x={x} y={y(d.opened)} width={bar} height={height - y(d.opened)} rx={3} fill={C.opened} opacity={dim} />,
                 <Rect key={`p${i}`} x={x} y={y(d.practised)} width={bar} height={height - y(d.practised)} rx={3} fill={C.practised} opacity={dim} />,
-                <Rect key={`h${i}`} x={i * slot} y={0} width={slot} height={height} fill="transparent" onPress={() => setPicked(picked === i ? null : i)} />,
               ];
             })}
           </Svg>
         ) : null}
+        {/* Tap areas over the bars (SVG shapes take no taps on web). */}
+        <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
+          {daily.map((d, i) => (
+            <Pressable
+              key={d.day}
+              style={{ flex: 1, height: '100%' }}
+              onPress={() => setPicked(picked === i ? null : i)}
+              {...({ onHoverIn: () => setPicked(i), onHoverOut: () => setPicked(null) } as any)}
+            />
+          ))}
+        </View>
       </View>
       <View style={s.axisRow}>
         {daily.map((d, i) => (
