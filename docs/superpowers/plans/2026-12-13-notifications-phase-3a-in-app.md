@@ -60,6 +60,7 @@ A message goes in-app instead of as a push while the learner is in the app.
 ```ts
 export type Surface = 'urgent' | 'foryou' | 'toast' | 'bell';
 export type InboxActionKind = 'week' | 'premium' | 'hint_packs' | 'route';
+// The Your week view's button is not an inbox action: it uses PracticeIntent (Task 7).
 export interface InboxAction { kind: InboxActionKind; target?: string }
 export interface NewInboxItem {
   userId: string; type: string; category: Category; surface: Surface; priority: number;
@@ -155,7 +156,7 @@ export function inAppMessage(type: InAppType, ctx: { streak: number; daysAway: n
   - `winback_3d` with daysAway 3 → surface `bell`, body contains `'දවස් 3ක් වෙනවා නේද?'`.
   - `weekly_report` with `{days:4, minutes:23, xp:120, …}` → surface `foryou`, priority 30, title `'Your week with Maya'`, body `'4 days · 23 minutes · +120 XP'`, cta `'View'`, action `{kind:'week'}`, payload equals the week stats.
   - `weekly_report` with 1 day, 1 minute, 0 XP → body `'1 day · 1 minute'` (XP left out when 0, singular forms).
-  - `weekly_report` with 0 minutes → body `"No chats yet this week. Let's start today."`, cta `'Start'`, action `{kind:'route',target:'/dashboard'}`.
+  - `weekly_report` with 0 minutes → surface `bell` (no Home card: the hero's own button is right there), title `'Your week with Maya'`, body `'No chats yet this week.'`, cta null, action null.
 - [ ] **Step 2: Run it to make sure it fails.**
   - Run: `npx vitest run src/notifications/in-app-messages.spec.ts`
   - Expected: FAIL, module not found.
@@ -361,6 +362,8 @@ export const InboxStore: {
 export function useInbox(): ReturnType<typeof InboxStore.getState>;
 /** Which weekly-report item the Your week view shows (null = closed). */
 export const YourWeekStore: { getState(): InboxItem | null; subscribe(l: () => void): () => void; open(item: InboxItem): void; close(): void };
+/** A request to start or resume practice exactly like the hero's main button; Home consumes it. */
+export const PracticeIntent: { request(): void; take(): boolean /* true once per request */; subscribe(l: () => void): () => void };
 ```
 
 - [ ] **Step 1: Write the failing model tests.**
@@ -371,6 +374,7 @@ export const YourWeekStore: { getState(): InboxItem | null; subscribe(l: () => v
   - `isCallRoute`: `'/call'` → true, `'/call/complete'` → true, `'/onboarding/call'` → true, `'/dashboard'` → false.
 - [ ] **Step 2: Write the failing store tests.**
   - `YourWeekStore.open then close returns to null`.
+  - `PracticeIntent.take is true once after request, then false`.
   - `notification.new for a toast item queues it once`.
   - `notification.changed with ids marks them read`.
   - `dismiss restores the item when the API fails` (mock `inbox-api`).
@@ -433,9 +437,10 @@ git commit -am "feat(notifications): bell with notifications sheet and desktop p
 - Create: `maya-frontend/src/components/notifications/inbox/message-strip.tsx` (phone; HomeStack board: 2 peek layers, min height 64, whole strip one `Pressable` running `runInboxAction`, CTA chip, ✕ 32 px only when `surface !== 'urgent'`)
 - Create: `maya-frontend/src/components/notifications/inbox/urgent-bar.tsx` (desktop full-width bar under the header; DesktopStrip board; red for type `payment_failed`, orange for `maintenance`, blue for anything else)
 - Create: `maya-frontend/src/components/notifications/inbox/for-you-card.tsx` (desktop card beside the hero, the hero's height, ‹ › arrows, dots, 88 px tinted picture, outline CTA)
-- Create: `maya-frontend/src/components/notifications/inbox/your-week.tsx` (`YourWeekHost`, which renders when `YourWeekStore` holds an item: a bottom sheet on phone and a 440 px right side panel on desktop; tiles for days, minutes and XP (the XP tile is hidden when 0); Monday–Sunday dots from `payload.practisedDays`; "Practise now" → `router.push('/dashboard')` and close)
+- Create: `maya-frontend/src/components/notifications/inbox/your-week.tsx` (`YourWeekHost`, which renders when `YourWeekStore` holds an item: a bottom sheet on phone and a 440 px right side panel on desktop; tiles for days, minutes and XP (the XP tile is hidden when 0); Monday–Sunday dots from `payload.practisedDays`; the button reads "Resume Practice" when `ActiveConversationStore` holds a conversation, otherwise "Start Talking" (the hero's own labels). On press it closes the view, calls `PracticeIntent.request()` and `router.navigate('/dashboard')`)
 - Create: `maya-frontend/src/components/notifications/inbox/glass-toast-host.tsx` (`usePathname`; when `!isCallRoute(path)`, shows `InboxStore.shiftToast()` for 4000 ms; phone top, inset 12; desktop bottom 28 / right 28, width 380; `AccessibilityInfo.announceForAccessibility(title)`; reduced motion → no slide)
 - Modify: `maya-frontend/src/app/(tabs)/dashboard.tsx`
+  - Home subscribes to `PracticeIntent`. On focus or on a request, if `PracticeIntent.take()` is true, it calls the existing `handleResumeTalking()`, so the checks (`ensureCanStart`) and the create-session sheet are the hero's own.
   - phone: `<MessageStrip/>` after the greeting, before the hero
   - desktop: `<UrgentBar/>` directly under the top bar, and the hero wrapped in a row with `<ForYouCard/>`. With no For-you items, the card isn't rendered and the hero keeps its full width.
 - Modify: `maya-frontend/src/app/_layout.tsx` (mount `<GlassToastHost/>` and `<YourWeekHost/>` once, next to `PlanPopupsHost`)
@@ -454,7 +459,8 @@ git commit -am "feat(notifications): bell with notifications sheet and desktop p
 - [ ] **Step 3: Implement `week-dots.ts`, then the five components to the boards.** Breakpoints: phone < 768, desktop ≥ 1024. On tablet (768–1023), use the phone strip.
 - [ ] **Step 4: Run the frontend tests and `npx tsc --noEmit`.** Expected: PASS, clean, with no new lint errors in the touched files (`npx eslint <files>`).
 - [ ] **Step 5: Check by hand on web.** Use `.env.localdb`, a seeded learner, and `run-at.mjs` for a Sunday 18:00 run.
-  - Phone width: the strip shows "ඔයාගේ සතිය මායා එක්ක"; tapping opens the Your week sheet with the right dots; ✕ hides it.
+  - Phone width: the strip shows "Your week with Maya"; tapping opens the Your week sheet with the right dots; its button reads like the hero's and opens the same create-session sheet; ✕ hides the strip.
+  - A learner with no practice that week gets no Home card, only the bell item.
   - Desktop: the For-you card sits beside the hero, and "බලන්න" opens the side panel.
   - The admin test item shows as a toast, top on phone and bottom right on desktop. It does not show on `/call` and appears after leaving the call.
 - [ ] **Step 6: Commit.**
