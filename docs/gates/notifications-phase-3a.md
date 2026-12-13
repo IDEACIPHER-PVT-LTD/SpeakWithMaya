@@ -18,7 +18,7 @@ Branch `feat/notifications-foundations` (local, not pushed). Plan: `docs/superpo
 
 ## Tests
 
-- Backend: `npx vitest run` → 60 files, 541 passed, 4 skipped.
+- Backend: `npx vitest run` → 548 passed, 4 skipped (after the review fixes).
 - Frontend: `npx vitest run` → 12 files, 58 passed; `npx tsc --noEmit` clean.
 - Backend `npx tsc --noEmit`: no errors in the changed code. The errors it reports come from older spec files in `src/live/` and `src/sessions/` that this work didn't touch.
 - Lint: no new errors. The two in `dashboard.tsx` (the variable used before its declaration) and `_layout.tsx` (setState in an effect) were already there.
@@ -33,6 +33,12 @@ Branch `feat/notifications-foundations` (local, not pushed). Plan: `docs/superpo
   - resolve and purge work
   - the test rows were removed afterwards
 - **Still to do by hand (not done):** the in-browser look. It covers the bell badge, sheet and panel, "Mark all as read" in a second tab, the strip, the For-you card, Your week, and the toast on and off `/call`. Browser automation is not allowed here (rule 06). The plan's `run-at.mjs` does not exist. `.env.localdb` uses the real Firebase sender, so a real scheduler run would push to real devices, and it was not run.
+
+## Final review fixes
+
+A fresh review of the whole branch found two Important issues, now fixed with tests:
+- **Duplicate messages:** a retried scheduler run no longer adds a second copy of the same message. Migration 039 adds `dedupe_key` with a unique index on `(user_id, dedupe_key)`.
+- **Kill switch:** it now stops in-app messages too, not only pushes. Transactional messages still go out.
 
 ## Deploy order
 
