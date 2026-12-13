@@ -2381,7 +2381,6 @@ function CurrentPlanCard({
                 onPress={onGetExtraTime}
                 style={({ pressed }) => [
                   styles.planUpgradeBtn,
-                  { backgroundColor: '#0284C7' },
                   pressed && styles.buttonPressed,
                 ]}
               >
