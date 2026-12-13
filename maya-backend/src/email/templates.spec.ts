@@ -28,7 +28,7 @@ const render = (ctx: EmailCtx, s: SiteInfo = site) => renderEmail(ctx, s);
 describe('renderEmail', () => {
   it('welcome to Premium carries the board text, the receipt and the PDF name', () => {
     const e = render({ kind: 'premium_welcome', name: 'Tharindu', invoice });
-    expect(e.subject).toBe("You're on Premium 🎉");
+    expect(e.subject).toBe("You're on Premium 🎉 Your receipt is inside");
     for (const s of [
       'You&#39;re on Premium, Tharindu! 🎉',
       'Thank you. Your Premium plan is active now, so you can go straight back to practising.',
@@ -54,7 +54,7 @@ describe('renderEmail', () => {
 
   it('receipt for a renewal says Payment received and links Contact us to support', () => {
     const e = render({ kind: 'receipt', name: 'Tharindu', invoice: { ...invoice, items: [{ ...invoice.items[0], label: 'Premium, monthly (renewal)' }] } });
-    expect(e.subject).toBe('Your Maya receipt MAYA-SUB-48213');
+    expect(e.subject).toBe('Your Maya receipt: LKR 1,990.00 (MAYA-SUB-48213)');
     expect(e.html).toContain('Payment received');
     expect(e.html).toContain('Thanks, Tharindu. Here&#39;s your receipt for this payment.');
     expect(e.html).toContain('Premium, monthly (renewal)');
@@ -82,7 +82,7 @@ describe('renderEmail', () => {
 
   it('payment failed carries the board text and a Pay now button to the account screen', () => {
     const e = render({ kind: 'payment_failed', name: 'Tharindu', amount: 1990, triedOn: '2026-12-13' });
-    expect(e.subject).toBe("Payment failed: we couldn't renew your Premium");
+    expect(e.subject).toBe("Your Premium payment didn't go through");
     for (const s of [
       'Payment failed',
       'We couldn&#39;t renew your Premium',
@@ -102,14 +102,14 @@ describe('renderEmail', () => {
 
   it('intro ending names the date and the full price', () => {
     const e = render({ kind: 'intro_ending', name: 'Tharindu', chargeOn: '2027-03-13', fullPrice: 1990 });
-    expect(e.subject).toBe('Your Premium price changes on 13 Mar 2027');
+    expect(e.subject).toBe('Your Premium intro price ends on 13 Mar 2027');
     expect(e.html).toContain('From 13 Mar 2027, Premium is LKR 1,990.00 a month.');
     expect(e.text).toContain('From 13 Mar 2027, Premium is LKR 1,990.00 a month.');
   });
 
   it('cancelled names the last Premium day', () => {
     const e = render({ kind: 'cancelled', name: 'Tharindu', endsOn: '2027-01-12' });
-    expect(e.subject).toBe('Your Premium is cancelled');
+    expect(e.subject).toMatch(/^Your Premium is cancelled\. You have it until \d{1,2} \w{3} \d{4}$/);
     expect(e.html).toContain('You keep Premium until 12 Jan 2027.');
   });
 
@@ -137,15 +137,22 @@ describe('renderEmail', () => {
 describe('renderEmail account and marketing kinds', () => {
   const unsub = 'https://api.example.com/v1/email/unsubscribe?token=abc';
 
-  it('welcome carries the board text and the confirm link, with no unsubscribe footer', () => {
-    const e = render({ kind: 'welcome', name: 'Tharindu', confirmUrl: 'https://api.example.com/v1/email/confirm?token=c' });
-    expect(e.subject).toBe('Welcome to Maya 👋');
+  const starter = ['5 minutes of talking with Maya every day', '2 hints in every call', 'Level 1 of the roadmap', 'Voice captions'];
+  const offer = { percent: 20, introPrice: 2880, price: 3600, introMonths: 3, hints: 50 };
+
+  it('welcome keeps the board text, shows the Starter plan and the 20% offer, and ends with Get Premium', () => {
+    const e = render({ kind: 'welcome', name: 'Tharindu', starter, offer, confirmUrl: null });
+    expect(e.subject).toBe("Welcome to Maya 👋 Here's 20% off Premium");
     for (const s of [
       'Welcome to Maya, Tharindu! 👋',
       'I&#39;m Maya, your English speaking partner. We&#39;ll chat about everyday things, like ordering food or a job interview, and I&#39;ll help you sound more natural as we go.',
-      'First, please confirm this is your email. Then I can send you your weekly progress.',
-      'Confirm my email',
-      'href="https://api.example.com/v1/email/confirm?token=c"',
+      'You&#39;re on the free Starter plan. Here&#39;s what you get:',
+      ...starter,
+      '20% off Premium',
+      'LKR 2,880 a month for your first 3 months, then LKR 3,600.',
+      'Unlimited talk time, every roadmap level and 50 hints a month.',
+      'Get Premium',
+      'href="https://app.example.com/upgrade"',
       'Ready to talk?',
       'Start your first chat',
       'href="https://app.example.com/dashboard"',
@@ -154,12 +161,45 @@ describe('renderEmail account and marketing kinds', () => {
     ]) {
       expect(e.html, s).toContain(s);
     }
-    expect(e.html).not.toContain('nsubscribe');
+    for (const gone of ['onfirm', 'nsubscribe']) expect(e.html).not.toContain(gone);
+    expect(e.text).toContain('Get Premium: https://app.example.com/upgrade');
+  });
+
+  it('welcome without the intro offer still shows Starter and Get Premium, with no discount', () => {
+    const e = render({ kind: 'welcome', name: null, starter, offer: null, confirmUrl: null });
+    expect(e.subject).toBe("Welcome to Maya 👋 Here's what your Starter plan includes");
+    expect(e.html).toContain('Welcome to Maya! 👋');
+    expect(e.html).toContain('Get Premium');
+    expect(e.html).not.toContain('% off');
+  });
+
+  it('welcome for a Premium learner has no plan list, no offer and a Start practising button', () => {
+    const e = render({ kind: 'welcome', name: 'Tharindu', starter: null, offer: null, confirmUrl: null });
+    expect(e.subject).toBe('Welcome to Maya 👋');
+    expect(e.html).not.toContain('Starter');
+    expect(e.html).not.toContain('Get Premium');
+    expect(e.html).toContain('Start practising');
+  });
+
+  it('welcome outside Sri Lanka keeps the confirm button and shows no plan or offer', () => {
+    const e = render({ kind: 'welcome', name: 'Tharindu', starter: null, offer: null, confirmUrl: 'https://api.example.com/v1/email/confirm?token=c' });
+    expect(e.subject).toBe('Welcome to Maya 👋 Please confirm your email');
+    for (const s of [
+      'Welcome to Maya, Tharindu! 👋',
+      'First, please confirm this is your email. Then I can send you your weekly progress.',
+      'Confirm my email',
+      'href="https://api.example.com/v1/email/confirm?token=c"',
+      'Start your first chat',
+    ]) {
+      expect(e.html, s).toContain(s);
+    }
+    expect(e.html).not.toContain('Get Premium');
+    expect(e.html).not.toContain('Starter');
   });
 
   it('weekly report shows days, minutes and XP, Keep it going, and the unsubscribe links', () => {
     const e = render({ kind: 'weekly_report', name: 'Tharindu', days: 4, minutes: 23, xp: 120, unsubscribeUrl: unsub });
-    expect(e.subject).toBe('Your week with Maya: 4 days of practice');
+    expect(e.subject).toBe('Your week with Maya: 4 days and 23 minutes of English');
     for (const s of [
       'Your week with Maya',
       'You practised on 4 days this week, Tharindu. That&#39;s how habits are built.',
@@ -186,12 +226,12 @@ describe('renderEmail account and marketing kinds', () => {
     const e = render({ kind: 'weekly_report', name: null, days: 1, minutes: 5, xp: 0, unsubscribeUrl: unsub });
     expect(e.html).toContain('You practised on 1 day this week. That&#39;s how habits are built.');
     expect(e.html).not.toContain('XP earned');
-    expect(e.subject).toBe('Your week with Maya: 1 day of practice');
+    expect(e.subject).toBe('Your week with Maya: 1 day and 5 minutes of English');
   });
 
   it('a week away mentions the streak only when there was one', () => {
     const withStreak = render({ kind: 'week_away', name: 'Tharindu', streak: 3, unsubscribeUrl: unsub });
-    expect(withStreak.subject).toBe('Maya misses you');
+    expect(withStreak.subject).toBe("Tharindu, it's been a week. 5 minutes with Maya today?");
     expect(withStreak.html).toContain('Maya misses you, Tharindu');
     expect(withStreak.html).toContain('It&#39;s been 7 days since our last chat. Your 3-day streak is waiting to start again, and five minutes is enough.');
     expect(withStreak.html).toContain('Start a 5-minute chat');
@@ -199,13 +239,14 @@ describe('renderEmail account and marketing kinds', () => {
     expect(withStreak.html).toContain('Stop these reminders');
     expect(withStreak.html).toContain('src="https://app.example.com/email/cheer.png"');
     const none = render({ kind: 'week_away', name: null, streak: 1, unsubscribeUrl: unsub });
+    expect(none.subject).toBe("It's been a week. 5 minutes with Maya today?");
     expect(none.html).toContain('Maya misses you<');
     expect(none.html).toContain('It&#39;s been 7 days since our last chat. Five minutes is enough.');
   });
 
   it('something new links to the roadmap', () => {
     const e = render({ kind: 'something_new', name: 'Tharindu', unsubscribeUrl: unsub });
-    expect(e.subject).toBe('New conversations are waiting');
+    expect(e.subject).toBe('New conversations are waiting for you on Maya');
     expect(e.html).toContain('It&#39;s been two weeks since we last talked. There are new conversations to try, and Maya is ready when you are.');
     expect(e.html).toContain('href="https://app.example.com/roadmap"');
     expect(e.html).toContain('Stop these reminders');

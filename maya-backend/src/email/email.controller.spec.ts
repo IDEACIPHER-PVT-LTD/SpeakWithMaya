@@ -94,39 +94,64 @@ describe('GET /v1/email/confirm', () => {
 
 describe('/v1/email/unsubscribe', () => {
   const token = signToken('ls', { u: 'u1', p: 'unsub', c: 'progress' });
+  const action = `/v1/email/unsubscribe?token=${encodeURIComponent(token)}`;
 
-  it('GET shows a button that posts back, and changes nothing', async () => {
+  it('GET asks first: what stops, an also-stop-reminders box, and changes nothing', async () => {
     const { store, ctrl } = setup();
     const res = fakeRes();
     await ctrl.unsubscribePage(token, res as any);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toContain('<form method="post"');
-    expect(res.body).toContain(`action="/v1/email/unsubscribe?token=${encodeURIComponent(token)}"`);
-    expect(res.body).toContain('weekly reports');
+    for (const s of ['Stop weekly reports?', 'your progress email every Sunday', `<form method="post" action="${action}"`, 'name="also" value="1"', 'Also stop reminder emails', '>Unsubscribe<', 'Keep getting them', 'src="https://app.x/email/waving.png"']) {
+      expect(res.body, s).toContain(s);
+    }
+    expect(res.headers['Content-Security-Policy']).toContain("default-src 'none'");
     expect(await store.isUnsubscribed('u1', 'progress')).toBe(false);
   });
 
-  it('POST unsubscribes from that category only (also the one-click route)', async () => {
+  it('POST unsubscribes from that category only, and offers to subscribe again', async () => {
     const { store, ctrl } = setup();
     const res = fakeRes();
-    await ctrl.unsubscribe(token, res as any);
+    await ctrl.unsubscribe(token, {}, res as any);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toContain('You’re unsubscribed from weekly reports');
+    for (const s of ['You’re unsubscribed', 'You won’t get weekly reports any more.', 'name="action" value="resubscribe"', 'name="categories" value="progress"', 'Subscribe again', 'Open Maya']) {
+      expect(res.body, s).toContain(s);
+    }
     expect(await store.isUnsubscribed('u1', 'progress')).toBe(true);
     expect(await store.isUnsubscribed('u1', 'reminders')).toBe(false);
-    const again = fakeRes();
-    await ctrl.unsubscribe(signToken('ls', { u: 'u1', p: 'unsub', c: 'reminders' }), again as any);
-    expect(again.body).toContain('You’re unsubscribed from reminders');
   });
 
-  it('refuses a bad link on GET and POST', async () => {
+  it('POST with the box ticked stops both; one-click from a mail app stops only the link’s category', async () => {
+    const { store, ctrl } = setup();
+    const res = fakeRes();
+    await ctrl.unsubscribe(token, { also: '1' }, res as any);
+    expect(res.body).toContain('You won’t get weekly reports or reminder emails any more.');
+    expect(await store.isUnsubscribed('u1', 'reminders')).toBe(true);
+
+    const other = setup();
+    await other.ctrl.unsubscribe(signToken('ls', { u: 'u1', p: 'unsub', c: 'reminders' }), { 'List-Unsubscribe': 'One-Click' }, fakeRes() as any);
+    expect(await other.store.isUnsubscribed('u1', 'reminders')).toBe(true);
+    expect(await other.store.isUnsubscribed('u1', 'progress')).toBe(false);
+  });
+
+  it('Subscribe again undoes it', async () => {
+    const { store, ctrl } = setup();
+    await ctrl.unsubscribe(token, { also: '1' }, fakeRes() as any);
+    const res = fakeRes();
+    await ctrl.unsubscribe(token, { action: 'resubscribe', categories: 'progress,reminders,bogus' }, res as any);
+    expect(res.body).toContain('You’re subscribed again');
+    expect(await store.isUnsubscribed('u1', 'progress')).toBe(false);
+    expect(await store.isUnsubscribed('u1', 'reminders')).toBe(false);
+  });
+
+  it('refuses a bad link on GET and POST with the link-not-valid page', async () => {
     const { store, ctrl } = setup();
     for (const t of [signToken('other', { u: 'u1', p: 'unsub', c: 'progress' }), signToken('ls', { u: 'u1', p: 'confirm' }), 'junk']) {
       const g = fakeRes();
       await ctrl.unsubscribePage(t, g as any);
       const p = fakeRes();
-      await ctrl.unsubscribe(t, p as any);
+      await ctrl.unsubscribe(t, {}, p as any);
       expect([g.statusCode, p.statusCode]).toEqual([400, 400]);
+      expect(p.body).toContain('This link isn’t valid');
     }
     expect(await store.isUnsubscribed('u1', 'progress')).toBe(false);
   });

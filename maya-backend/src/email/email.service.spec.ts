@@ -35,11 +35,11 @@ class ScriptedSender implements EmailSender {
   }
 }
 
-function setup(results?: SendResult[], s: EmailSettings = settings) {
+function setup(results?: SendResult[], s: EmailSettings = settings, plans?: unknown) {
   const store = new MemoryEmailStore(() => t0);
   store.recipients.set('u1', { email: 'learner@example.com', name: 'Tharindu', phone: '+94771234567' });
   const sender = new ScriptedSender(results);
-  const svc = new EmailService(store, sender, s);
+  const svc = new EmailService(store, sender, s, plans as any);
   return { store, sender, svc };
 }
 
@@ -49,7 +49,7 @@ describe('EmailService', () => {
     await svc.enqueue('u1', 'payment_failed', { amount: 1990, triedOn: '2026-12-13' }, 'payment_failed/s1:2026-12');
     expect(await svc.flush(t0)).toEqual({ sent: 1, retried: 0, failed: 0, skipped: 0 });
     expect(sender.sent[0]).toMatchObject({ to: 'learner@example.com', idempotencyKey: 'payment_failed/s1:2026-12' });
-    expect(sender.sent[0].subject).toContain('Payment failed');
+    expect(sender.sent[0].subject).toBe("Your Premium payment didn't go through");
     expect(sender.sent[0].html).toContain('LKR 1,990.00');
     expect(store.outbox[0]).toMatchObject({ status: 'sent', providerId: 'em_1' });
   });
@@ -188,8 +188,9 @@ describe('EmailService address rules', () => {
   const confirmed = { email: 'learner@example.com', name: 'Tharindu', phone: null, confirmedAt: t0, bouncedAt: null };
   const weekly = { days: 4, minutes: 23, xp: 120 };
 
-  it('sends the welcome email to an unconfirmed address with a 30-day confirm link', async () => {
-    const { sender, svc } = setup();
+  it('outside Sri Lanka, sends the welcome email with a 30-day confirm link', async () => {
+    const { store, sender, svc } = setup();
+    store.recipients.set('u1', { email: 'learner@example.com', name: 'Tharindu', phone: null, confirmedAt: null, bouncedAt: null });
     await svc.enqueue('u1', 'welcome', {}, 'welcome/u1/x');
     expect(await svc.flush(t0)).toMatchObject({ sent: 1 });
     const m = /href="https:\/\/api\.example\.com\/v1\/email\/confirm\?token=([^"]+)"/.exec(sender.sent[0].html);
@@ -200,8 +201,9 @@ describe('EmailService address rules', () => {
     expect(sender.sent[0].headers?.['List-Unsubscribe']).toBeUndefined();
   });
 
-  it('skips marketing email to an unconfirmed address', async () => {
+  it('outside Sri Lanka, skips marketing email to an unconfirmed address', async () => {
     const { store, sender, svc } = setup();
+    store.recipients.set('u1', { email: 'learner@example.com', name: 'Tharindu', phone: '+447700900123', confirmedAt: null, bouncedAt: null });
     await svc.enqueue('u1', 'weekly_report', weekly, 'w');
     expect(await svc.flush(t0)).toMatchObject({ skipped: 1 });
     expect(sender.sent).toHaveLength(0);
@@ -292,5 +294,51 @@ describe('EmailService address rules', () => {
     await svc.addressChanged('u1', 'learner@example.com');
     expect((await store.recipient('u1')).confirmedAt).toBeNull();
     expect(store.outbox.map((r) => [r.kind, r.idemKey])).toEqual([['welcome', `welcome/u1/${emailHash('learner@example.com')}`]]);
+  });
+});
+
+describe('EmailService for Sri Lankan learners (+94): no confirmation', () => {
+  const plans = { getPremiumConfig: async () => ({ name: 'Premium', priceLkr: 3600, introPriceLkr: 2880, introMonths: 3, hintsPerPeriod: 50 }) };
+
+  it('welcome shows the Starter plan, 20% off Premium and Get Premium, with no confirm link', async () => {
+    const { sender, svc } = setup(undefined, settings, plans);
+    await svc.enqueue('u1', 'welcome', {}, 'w');
+    await svc.flush(t0);
+    const m = sender.sent[0];
+    expect(m.subject).toBe("Welcome to Maya 👋 Here's 20% off Premium");
+    for (const s of ['5 minutes of talking with Maya every day', '2 hints in every call', 'Level 1 of the roadmap', 'Voice captions', 'LKR 2,880 a month for your first 3 months, then LKR 3,600.', 'Get Premium']) {
+      expect(m.html, s).toContain(s);
+    }
+    expect(m.html).not.toContain('confirm');
+  });
+
+  it('no offer once the intro offer is used, or when the plan prices cannot be read', async () => {
+    const used = setup(undefined, settings, plans);
+    used.store.welcomeFactsByUser.set('u1', { paid: false, introOfferAvailable: false });
+    await used.svc.enqueue('u1', 'welcome', {}, 'w');
+    await used.svc.flush(t0);
+    expect(used.sender.sent[0].html).toContain('Get Premium');
+    expect(used.sender.sent[0].html).not.toContain('% off');
+
+    const noPlans = setup();
+    await noPlans.svc.enqueue('u1', 'welcome', {}, 'w');
+    await noPlans.svc.flush(t0);
+    expect(noPlans.sender.sent[0].html).not.toContain('% off');
+  });
+
+  it('a Premium learner who changes their email gets a plain welcome', async () => {
+    const { store, sender, svc } = setup(undefined, settings, plans);
+    store.welcomeFactsByUser.set('u1', { paid: true, introOfferAvailable: false });
+    await svc.enqueue('u1', 'welcome', {}, 'w');
+    await svc.flush(t0);
+    expect(sender.sent[0].subject).toBe('Welcome to Maya 👋');
+    expect(sender.sent[0].html).not.toContain('Starter');
+  });
+
+  it('marketing email goes to an unconfirmed Sri Lankan address', async () => {
+    const { sender, svc } = setup();
+    await svc.enqueue('u1', 'weekly_report', { days: 2, minutes: 10, xp: 0 }, 'wr');
+    expect(await svc.flush(t0)).toMatchObject({ sent: 1 });
+    expect(sender.sent[0].headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
   });
 });

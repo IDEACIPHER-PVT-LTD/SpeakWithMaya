@@ -1,11 +1,14 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { PlanCatalogService } from '../billing/plan-catalog.service.js';
+import { STARTER_HINTS_PER_CALL } from '../billing/plan-rules.js';
+import { STARTER_DAILY_MINUTES } from '../notifications/catalogue-schedule.js';
 import { Cron } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
 import { EMAIL_SENDER, type EmailAttachment, type EmailSender } from './email-sender.js';
 import { EMAIL_STORE, MARKETING_CATEGORY, RECEIPT_KINDS, type EmailKind, type EmailStore, type OutboxRow, type Recipient } from './email-store.js';
 import { signToken } from './link-token.js';
 import { renderInvoicePdf, type InvoiceHeader } from './invoice-pdf.js';
-import { renderEmail, type EmailCtx } from './templates.js';
+import { renderEmail, type EmailCtx, type WelcomeOffer } from './templates.js';
 
 export interface EmailSettings {
   webOrigin: string;
@@ -35,6 +38,22 @@ const COLOMBO_OFFSET_MS = 330 * 60_000;
 const QUIET_FROM = 21;
 const QUIET_UNTIL = 8;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Sri Lankan learners (phone +94) are not asked to confirm their email: they signed in with an SMS
+ * code. Everyone else (Maya abroad, with a trial instead of Starter) confirms before marketing email.
+ */
+export function needsEmailConfirmation(to: { phone: string | null }): boolean {
+  return !(to.phone ?? '').replace(/\s+/g, '').startsWith('+94');
+}
+
+/** What Starter includes, as the plans endpoint lists it. */
+const STARTER_FEATURES = [
+  `${STARTER_DAILY_MINUTES} minutes of talking with Maya every day`,
+  `${STARTER_HINTS_PER_CALL} hints in every call`,
+  'Level 1 of the roadmap',
+  'Voice captions',
+];
 
 /** First 12 hex chars of sha256(lowercased address): lets logs follow one address without holding it. */
 export function emailHash(email: string): string {
@@ -69,6 +88,8 @@ export class EmailService {
     @Inject(EMAIL_STORE) private readonly store: EmailStore,
     @Inject(EMAIL_SENDER) private readonly sender: EmailSender,
     @Inject(EMAIL_SETTINGS) private readonly settings: EmailSettings,
+    /** Premium prices for the welcome offer. Without it the offer is left out (never a price we could not read). */
+    @Optional() private readonly plans?: Pick<PlanCatalogService, 'getPremiumConfig'>,
   ) {}
 
   /** Queues one email. The same key never queues twice. Never throws: billing flows must not fail on email. */
@@ -143,7 +164,7 @@ export class EmailService {
         await this.store.markRetry(row.id, row.attempts, hold, 'quiet hours', row.keyVersion);
         return 'retried';
       }
-      const reason = !to.confirmedAt
+      const reason = !to.confirmedAt && needsEmailConfirmation(to)
         ? 'not confirmed'
         : (await this.store.isUnsubscribed(row.userId, category))
           ? 'unsubscribed'
@@ -206,6 +227,21 @@ export class EmailService {
     return 'retried';
   }
 
+  /** Starter learners see their plan and, while it applies, the first-time Premium offer. */
+  private async welcomePlan(userId: string): Promise<{ starter: string[] | null; offer: WelcomeOffer | null }> {
+    const facts = await this.store.welcomeFacts(userId);
+    if (facts.paid) return { starter: null, offer: null };
+    let offer: WelcomeOffer | null = null;
+    if (facts.introOfferAvailable && this.plans) {
+      const cfg = await this.plans.getPremiumConfig().catch(() => null);
+      const percent = cfg && cfg.priceLkr > 0 ? Math.round((1 - cfg.introPriceLkr / cfg.priceLkr) * 100) : 0;
+      if (cfg && percent > 0 && cfg.introMonths > 0) {
+        offer = { percent, introPrice: cfg.introPriceLkr, price: cfg.priceLkr, introMonths: cfg.introMonths, hints: cfg.hintsPerPeriod };
+      }
+    }
+    return { starter: STARTER_FEATURES, offer };
+  }
+
   private link(path: 'confirm' | 'unsubscribe', token: string): string {
     return `${this.settings.apiOrigin}/v1/email/${path}?token=${encodeURIComponent(token)}`;
   }
@@ -223,9 +259,10 @@ export class EmailService {
     const headers = category ? { 'List-Unsubscribe': `<${unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined;
     switch (row.kind) {
       case 'welcome': {
+        if (!needsEmailConfirmation(to)) return { ctx: { kind: 'welcome', name, ...(await this.welcomePlan(row.userId)), confirmUrl: null } };
         const exp = Math.floor((now.getTime() + CONFIRM_LINK_MS) / 1000);
         const token = signToken(this.settings.linkSecret, { u: row.userId, p: 'confirm', h: emailHash(to.email!), exp });
-        return { ctx: { kind: 'welcome', name, confirmUrl: this.link('confirm', token) } };
+        return { ctx: { kind: 'welcome', name, starter: null, offer: null, confirmUrl: this.link('confirm', token) } };
       }
       case 'weekly_report':
         return { ctx: { kind: 'weekly_report', name, days: Number(p.days) || 0, minutes: Number(p.minutes) || 0, xp: Number(p.xp) || 0, unsubscribeUrl }, headers };

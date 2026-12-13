@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
-import { MARKETING_KINDS, type EmailCategory, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type Recipient, type SubFacts } from './email-store.js';
+import { MARKETING_KINDS, type EmailCategory, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type Recipient, type SubFacts, type WelcomeFacts } from './email-store.js';
 
 const hashOf = (email: string) => createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 12);
 
@@ -14,6 +14,8 @@ export class MemoryEmailStore implements EmailStore {
   readonly recipients = new Map<string, Recipient>();
   readonly subs = new Map<string, SubFacts>();
   readonly unsubscribes = new Set<string>();
+  /** Per learner; default Starter with the intro offer available. */
+  readonly welcomeFactsByUser = new Map<string, WelcomeFacts>();
 
   constructor(private readonly clock: () => Date = () => new Date()) {}
 
@@ -104,6 +106,14 @@ export class MemoryEmailStore implements EmailStore {
   async usersWithEmail(email: string): Promise<string[]> {
     const want = email.trim().toLowerCase();
     return [...this.recipients].filter(([, r]) => r.email?.trim().toLowerCase() === want).map(([id]) => id);
+  }
+
+  async resubscribe(userId: string, category: EmailCategory): Promise<void> {
+    this.unsubscribes.delete(`${userId}:${category}`);
+  }
+
+  async welcomeFacts(userId: string): Promise<WelcomeFacts> {
+    return this.welcomeFactsByUser.get(userId) ?? { paid: false, introOfferAvailable: true };
   }
 
   async resetAddressState(userId: string): Promise<void> {

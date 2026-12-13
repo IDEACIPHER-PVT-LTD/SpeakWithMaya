@@ -138,4 +138,13 @@ describe('MemoryEmailStore address state', () => {
     await s.resetAddressState('u1');
     expect(await s.recipient('u1')).toMatchObject({ confirmedAt: null, bouncedAt: null });
   });
+
+  it('resubscribe removes one category only', async () => {
+    const s = new MemoryEmailStore(() => t0);
+    await s.unsubscribe('u1', 'progress');
+    await s.unsubscribe('u1', 'reminders');
+    await s.resubscribe('u1', 'progress');
+    expect(await s.isUnsubscribed('u1', 'progress')).toBe(false);
+    expect(await s.isUnsubscribed('u1', 'reminders')).toBe(true);
+  });
 });

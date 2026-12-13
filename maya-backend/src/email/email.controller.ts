@@ -1,19 +1,14 @@
-import { Controller, Get, Headers, HttpCode, Inject, Logger, Post, Query, Req, Res, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Inject, Logger, Post, Query, Req, Res, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { EMAIL_STORE, type EmailCategory, type EmailStore } from './email-store.js';
+import { EMAIL_STORE, type EmailStore } from './email-store.js';
 import { EMAIL_SETTINGS, emailHash, type EmailSettings } from './email.service.js';
+import { ALL_CATEGORIES, badLinkPage, confirmedPage, resubscribedPage, unsubscribeAskPage, unsubscribedPage, type Page } from './email-pages.js';
 import { verifyToken, type LinkPayload } from './link-token.js';
 import { verifySvix, type SvixHeaders } from './svix-verify.js';
 
 export const EMAIL_CLOCK = Symbol('EMAIL_CLOCK');
 
-// Draft copy (English; Sinhala to follow with the rest of the email copy).
-const CATEGORY_LABEL: Record<EmailCategory, string> = { progress: 'weekly reports', reminders: 'reminders' };
-const BAD_LINK = 'This link has expired or isn’t valid';
 
-function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-}
 
 /** Bare address from `a@b` or `Name <a@b>`, lowercased. */
 function address(to: unknown): string | null {
@@ -38,27 +33,36 @@ export class EmailController {
   async confirm(@Query('token') token: string, @Res() res: Response): Promise<void> {
     const p = this.read(token, 'confirm');
     const ok = !!p?.h && (await this.store.confirmEmail(p.u, p.h));
-    if (!ok) return this.page(res, 400, BAD_LINK, 'Open the latest email from Maya, or change your email in the app to get a new link.');
-    this.page(res, 200, 'Your email is confirmed', 'Maya can now send you your weekly report and the occasional reminder.', true);
+    this.send(res, ok ? confirmedPage(this.site) : badLinkPage(this.site, 'confirm'));
   }
 
   @Get('unsubscribe')
   async unsubscribePage(@Query('token') token: string, @Res() res: Response): Promise<void> {
     const p = this.read(token, 'unsub');
-    if (!p?.c) return this.page(res, 400, BAD_LINK, 'You can turn emails off in the app under Settings.');
-    const form = `<form method="post" action="/v1/email/unsubscribe?token=${encodeURIComponent(token)}"><button type="submit">Unsubscribe</button></form>`;
-    this.page(res, 200, `Stop ${CATEGORY_LABEL[p.c]} by email?`, 'You’ll still get receipts and other emails about your account.', false, form);
+    this.send(res, p?.c ? unsubscribeAskPage(this.site, token, p.c) : badLinkPage(this.site, 'unsubscribe'));
   }
 
-  /** The page's button and mail apps' one-click unsubscribe (RFC 8058) both post here. */
+  /**
+   * The page's buttons and mail apps' one-click unsubscribe (RFC 8058, body `List-Unsubscribe=One-Click`)
+   * post here. `also=1` stops the other category too; `action=resubscribe` undoes it.
+   */
   @Post('unsubscribe')
   @HttpCode(200)
-  async unsubscribe(@Query('token') token: string, @Res() res: Response): Promise<void> {
+  async unsubscribe(@Query('token') token: string, @Body() body: Record<string, unknown> | undefined, @Res() res: Response): Promise<void> {
     const p = this.read(token, 'unsub');
-    if (!p?.c) return this.page(res, 400, BAD_LINK, 'You can turn emails off in the app under Settings.');
-    await this.store.unsubscribe(p.u, p.c);
-    this.logger.log(`Unsubscribed ${p.u} from ${p.c} email`);
-    this.page(res, 200, `You’re unsubscribed from ${CATEGORY_LABEL[p.c]}`, 'You’ll still get receipts and other emails about your account.', true);
+    if (!p?.c) return this.send(res, badLinkPage(this.site, 'unsubscribe'));
+    if (body?.action === 'resubscribe') {
+      const asked = String(body.categories ?? '').split(',');
+      const cats = ALL_CATEGORIES.filter((c) => asked.includes(c));
+      const list = cats.length ? cats : [p.c];
+      for (const c of list) await this.store.resubscribe(p.u, c);
+      this.logger.log(`Resubscribed ${p.u} to ${list.join(', ')} email`);
+      return this.send(res, resubscribedPage(this.site, list));
+    }
+    const list = body?.also === '1' ? ALL_CATEGORIES : [p.c];
+    for (const c of list) await this.store.unsubscribe(p.u, c);
+    this.logger.log(`Unsubscribed ${p.u} from ${list.join(', ')} email`);
+    this.send(res, unsubscribedPage(this.site, token, list));
   }
 
   @Post('resend-webhook')
@@ -95,14 +99,22 @@ export class EmailController {
     return p && p.p === purpose ? p : null;
   }
 
-  private page(res: Response, status: number, title: string, body: string, openApp = false, extra = ''): void {
-    const app = openApp ? `<p><a class="btn" href="${esc(this.settings.webOrigin)}">Open Maya</a></p>` : '';
-    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} · Maya</title>
-<style>body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:#f4f6fb;color:#1d2433}main{max-width:440px;margin:12vh auto;padding:32px 28px;background:#fff;border-radius:16px}h1{font-size:22px;margin:0 0 12px}p{font-size:16px;line-height:1.5;margin:0 0 16px}button,.btn{display:inline-block;background:#4f46e5;color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:16px;text-decoration:none;cursor:pointer}button:focus-visible,.btn:focus-visible{outline:3px solid #1d2433;outline-offset:2px}</style></head>
-<body><main><h1>${esc(title)}</h1><p>${esc(body)}</p>${extra}${app}</main></body></html>`;
-    res
-      .status(status)
-      .set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' })
-      .send(html);
+  private get site() {
+    return { webOrigin: this.settings.webOrigin };
   }
+
+  private send(res: Response, page: Page): void {
+    const img = this.settings.webOrigin.replace(/\/+$/, '');
+    res
+      .status(page.status)
+      .set({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex',
+        'Content-Security-Policy': `default-src 'none'; img-src ${img}; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      })
+      .send(page.html);
+  }
+
 }

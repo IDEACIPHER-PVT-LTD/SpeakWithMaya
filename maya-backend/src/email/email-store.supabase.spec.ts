@@ -171,4 +171,29 @@ describe('SupabaseEmailStore address state', () => {
     expect(await new SupabaseEmailStore(db).markBounced('A@B.co')).toBe(1);
     expect(calls).toContainEqual(['ilike', ['email', 'a@b.co']]);
   });
+
+  it('welcomeFacts: a Starter learner who never paid can get the intro offer', async () => {
+    const { db } = fakeDb({ data: { plan_tier: 'starter', intro_offer_used_at: null, migrated_from_plan: null }, error: null }, { data: [], error: null });
+    expect(await new SupabaseEmailStore(db).welcomeFacts('u1')).toEqual({ paid: false, introOfferAvailable: true });
+  });
+
+  it('welcomeFacts: Premium, a used offer or an earlier paid subscription means no offer', async () => {
+    const premium = fakeDb({ data: { plan_tier: 'premium', intro_offer_used_at: null, migrated_from_plan: null }, error: null }, { data: [], error: null });
+    expect(await new SupabaseEmailStore(premium.db).welcomeFacts('u1')).toEqual({ paid: true, introOfferAvailable: false });
+    const used = fakeDb({ data: { plan_tier: 'starter', intro_offer_used_at: now.toISOString(), migrated_from_plan: null }, error: null }, { data: [], error: null });
+    expect(await new SupabaseEmailStore(used.db).welcomeFacts('u1')).toEqual({ paid: false, introOfferAvailable: false });
+    const paidBefore = fakeDb({ data: { plan_tier: 'starter', intro_offer_used_at: null, migrated_from_plan: null }, error: null }, { data: [{ id: 's1' }], error: null });
+    expect(await new SupabaseEmailStore(paidBefore.db).welcomeFacts('u1')).toEqual({ paid: false, introOfferAvailable: false });
+  });
+
+  it('welcomeFacts: when the profile cannot be read, no offer is shown', async () => {
+    const { db } = fakeDb({ data: null, error: { code: 'XX000', message: 'boom' } });
+    expect(await new SupabaseEmailStore(db).welcomeFacts('u1')).toEqual({ paid: false, introOfferAvailable: false });
+  });
+
+  it('resubscribe deletes the unsubscribe row', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseEmailStore(db).resubscribe('u1', 'progress');
+    expect(calls).toEqual([['from', ['email_unsubscribes']], ['delete', []], ['eq', ['user_id', 'u1']], ['eq', ['category', 'progress']]]);
+  });
 });

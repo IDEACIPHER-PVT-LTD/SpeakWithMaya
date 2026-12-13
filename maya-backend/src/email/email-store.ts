@@ -117,6 +117,8 @@ export interface EmailStore {
   isUnsubscribed(userId: string, category: EmailCategory): Promise<boolean>;
   /** Idempotent. */
   unsubscribe(userId: string, category: EmailCategory): Promise<void>;
+  /** Undoes an unsubscribe ("Subscribe again" on the unsubscribe page). */
+  resubscribe(userId: string, category: EmailCategory): Promise<void>;
   /** Marketing emails sent to the learner at or after `since`. */
   marketingSentSince(userId: string, since: Date): Promise<number>;
   /** Confirms the address only if the learner's current email hashes to `emailHash`. */
@@ -124,8 +126,15 @@ export interface EmailStore {
   /** Marks every profile with this address (any case) bounced; returns how many. */
   markBounced(email: string): Promise<number>;
   usersWithEmail(email: string): Promise<string[]>;
+  /** For the welcome email: on a paid plan, and whether the first-time Premium offer still applies (as in PayHereService). */
+  welcomeFacts(userId: string): Promise<WelcomeFacts>;
   /** Clears confirmed and bounced, after the learner changes their address. */
   resetAddressState(userId: string): Promise<void>;
+}
+
+export interface WelcomeFacts {
+  paid: boolean;
+  introOfferAvailable: boolean;
 }
 
 export const EMAIL_STORE = Symbol('EMAIL_STORE');

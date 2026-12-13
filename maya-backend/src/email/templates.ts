@@ -14,10 +14,20 @@ export type EmailCtx =
   | { kind: 'payment_failed'; name: string | null; amount: number; triedOn: string }
   | { kind: 'intro_ending'; name: string | null; chargeOn: string; fullPrice: number }
   | { kind: 'cancelled'; name: string | null; endsOn: string }
-  | { kind: 'welcome'; name: string | null; confirmUrl: string }
+  /** Sri Lanka: `starter` (and `offer`) with no confirm link. Elsewhere: `confirmUrl`, no plan or offer. */
+  | { kind: 'welcome'; name: string | null; starter: string[] | null; offer: WelcomeOffer | null; confirmUrl: string | null }
   | { kind: 'weekly_report'; name: string | null; days: number; minutes: number; xp: number; unsubscribeUrl: string }
   | { kind: 'week_away'; name: string | null; streak: number; unsubscribeUrl: string }
   | { kind: 'something_new'; name: string | null; unsubscribeUrl: string };
+
+/** The first-time Premium offer, from the plan settings at send time. */
+export interface WelcomeOffer {
+  percent: number;
+  introPrice: number;
+  price: number;
+  introMonths: number;
+  hints: number;
+}
 
 export interface SiteInfo {
   webOrigin: string;
@@ -153,6 +163,24 @@ ${footParts.map(([h], i) => `<tr><td style="padding:${i === 0 ? '22px' : '8px'} 
   return { html, text };
 }
 
+/** Whole rupees for offers: "LKR 2,880". */
+const lkr = (n: number) => `LKR ${Math.round(n).toLocaleString('en-US')}`;
+
+function offerBox(o: WelcomeOffer): Part {
+  const title = `${o.percent}% off Premium`;
+  const months = o.introMonths === 1 ? 'your first month' : `your first ${o.introMonths} months`;
+  const line1 = `${lkr(o.introPrice)} a month for ${months}, then ${lkr(o.price)}.`;
+  const line2 = `Unlimited talk time, every roadmap level and ${o.hints} hints a month.`;
+  return [
+    `<tr><td style="padding:4px 0 20px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#EEF3FF;border:1px solid #C7D7FE;border-radius:18px;border-collapse:separate"><tr><td style="padding:18px 20px">
+<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#0D4EFD;font-family:${FONT};font-weight:700;font-size:12px;color:#ffffff">${esc(title)}</span>
+<div style="padding-top:10px;font-family:${HEAD_FONT};font-weight:700;font-size:18px;line-height:25px;color:#0C1B33">${esc(line1)}</div>
+<div style="padding-top:4px;font-family:${FONT};font-size:14px;line-height:21px;color:#475569">${esc(line2)}</div>
+</td></tr></table></td></tr>`,
+    `${title}\n${line1}\n${line2}`,
+  ];
+}
+
 function tiles(items: [string, string][]): Part {
   const cells = items
     .map(
@@ -203,7 +231,7 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         ],
         [`${BILLING_LINE} Your PDF invoice is attached. To stop renewing, go to Account › Plan in the app.`],
       );
-      return { subject: "You're on Premium 🎉", html, text };
+      return { subject: "You're on Premium 🎉 Your receipt is inside", html, text };
     }
     case 'receipt': {
       const parts: Part[] = [
@@ -214,7 +242,7 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
       ];
       if (support) parts.push(linkLine('Something wrong with this payment?', 'Contact us', `mailto:${support}`));
       const { html, text } = shell(s, { image: 'thumb.png', height: 154 }, parts, [`${BILLING_LINE} Your PDF invoice is attached.`]);
-      return { subject: `Your Maya receipt ${ctx.invoice.invoiceNo}`, html, text };
+      return { subject: `Your Maya receipt: ${formatLkr(ctx.invoice.amount)} (${ctx.invoice.invoiceNo})`, html, text };
     }
     case 'payment_failed': {
       const { html, text } = shell(
@@ -234,7 +262,7 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         ],
         [BILLING_LINE],
       );
-      return { subject: "Payment failed: we couldn't renew your Premium", html, text };
+      return { subject: "Your Premium payment didn't go through", html, text };
     }
     case 'intro_ending': {
       const day = formatDay(ctx.chargeOn);
@@ -248,7 +276,7 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         ],
         [`${BILLING_LINE} To stop renewing, go to Account › Plan in the app.`],
       );
-      return { subject: `Your Premium price changes on ${day}`, html, text };
+      return { subject: `Your Premium intro price ends on ${day}`, html, text };
     }
     case 'cancelled': {
       const day = formatDay(ctx.endsOn);
@@ -262,7 +290,7 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         ],
         [BILLING_LINE],
       );
-      return { subject: 'Your Premium is cancelled', html, text };
+      return { subject: `Your Premium is cancelled. You have it until ${day}`, html, text };
     }
     case 'welcome': {
       const { html, text } = shell(
@@ -271,13 +299,32 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         [
           heading(ctx.name ? `Welcome to Maya, ${ctx.name}! 👋` : 'Welcome to Maya! 👋'),
           para("I'm Maya, your English speaking partner. We'll chat about everyday things, like ordering food or a job interview, and I'll help you sound more natural as we go."),
-          para('First, please confirm this is your email. Then I can send you your weekly progress.'),
-          button('Confirm my email', ctx.confirmUrl, '#0D4EFD'),
-          linkLine('Ready to talk?', 'Start your first chat', `${origin}/dashboard`),
+          ...(ctx.confirmUrl
+            ? [
+                para('First, please confirm this is your email. Then I can send you your weekly progress.'),
+                button('Confirm my email', ctx.confirmUrl, '#0D4EFD'),
+                linkLine('Ready to talk?', 'Start your first chat', `${origin}/dashboard`),
+              ]
+            : ctx.starter
+            ? [
+                para("You're on the free Starter plan. Here's what you get:"),
+                checks(ctx.starter),
+                ...(ctx.offer ? [offerBox(ctx.offer)] : []),
+                button('Get Premium', `${origin}/upgrade`, '#0D4EFD'),
+                linkLine('Ready to talk?', 'Start your first chat', `${origin}/dashboard`),
+              ]
+            : [button('Start practising', `${origin}/dashboard`, '#0D4EFD')]),
         ],
         ["You're getting this because you signed up for SpeakwithMaya with this address. Didn't sign up? Ignore this email and nothing more will be sent."],
       );
-      return { subject: 'Welcome to Maya 👋', html, text };
+      const subject = ctx.confirmUrl
+        ? 'Welcome to Maya 👋 Please confirm your email'
+        : !ctx.starter
+        ? 'Welcome to Maya 👋'
+        : ctx.offer
+          ? `Welcome to Maya 👋 Here's ${ctx.offer.percent}% off Premium`
+          : "Welcome to Maya 👋 Here's what your Starter plan includes";
+      return { subject, html, text };
     }
     case 'weekly_report': {
       const dayWord = ctx.days === 1 ? '1 day' : `${ctx.days} days`;
@@ -297,7 +344,8 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         ],
         [footLine('You get this every Sunday.', [['Stop weekly reports', ctx.unsubscribeUrl], ['Manage emails', `${origin}/account`]])],
       );
-      return { subject: `Your week with Maya: ${dayWord} of practice`, html, text };
+      const minuteWord = ctx.minutes === 1 ? '1 minute' : `${ctx.minutes} minutes`;
+      return { subject: `Your week with Maya: ${dayWord} and ${minuteWord} of English`, html, text };
     }
     case 'week_away': {
       const streak = ctx.streak >= 2 ? ` Your ${ctx.streak}-day streak is waiting to start again, and five minutes is enough.` : ' Five minutes is enough.';
@@ -311,7 +359,7 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         ],
         [footLine('You get this when you have been away for a while.', [['Stop these reminders', ctx.unsubscribeUrl], ['Manage emails', `${origin}/account`]])],
       );
-      return { subject: 'Maya misses you', html, text };
+      return { subject: ctx.name ? `${ctx.name}, it's been a week. 5 minutes with Maya today?` : "It's been a week. 5 minutes with Maya today?", html, text };
     }
     case 'something_new': {
       const { html, text } = shell(
@@ -324,7 +372,7 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         ],
         [footLine('You get this when you have been away for a while.', [['Stop these reminders', ctx.unsubscribeUrl], ['Manage emails', `${origin}/account`]])],
       );
-      return { subject: 'New conversations are waiting', html, text };
+      return { subject: 'New conversations are waiting for you on Maya', html, text };
     }
   }
 }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
-import { MARKETING_KINDS, type EmailCategory, type EmailKind, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type Recipient, type SubFacts } from './email-store.js';
+import { isPaidTier } from '../billing/plan-rules.js';
+import { MARKETING_KINDS, type WelcomeFacts, type EmailCategory, type EmailKind, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type Recipient, type SubFacts } from './email-store.js';
 
 const MISSING_COLUMN = /42703|PGRST204|column/i;
 /** Escapes % and _ so an address is matched literally by ILIKE. */
@@ -176,6 +177,21 @@ export class SupabaseEmailStore implements EmailStore {
     const { data, error } = await this.db.from('profiles').select('id').ilike('email', likeLiteral(email.trim().toLowerCase()));
     if (error) fail('profiles read', error);
     return (data ?? []).map((r: any) => r.id);
+  }
+
+  async resubscribe(userId: string, category: EmailCategory): Promise<void> {
+    const { error } = await this.db.from('email_unsubscribes').delete().eq('user_id', userId).eq('category', category);
+    if (error) fail('email_unsubscribes delete', error);
+  }
+
+  async welcomeFacts(userId: string): Promise<WelcomeFacts> {
+    const { data, error } = await this.db.from('profiles').select('plan_tier, intro_offer_used_at, migrated_from_plan').eq('id', userId).maybeSingle();
+    if (error || !data) return { paid: false, introOfferAvailable: false };
+    const p: any = data;
+    const paid = isPaidTier(p.plan_tier);
+    if (paid || p.intro_offer_used_at || p.migrated_from_plan) return { paid, introOfferAvailable: false };
+    const { data: subs, error: subErr } = await this.db.from('subscriptions').select('id').eq('user_id', userId).gt('installments_paid', 0).limit(1);
+    return { paid, introOfferAvailable: !subErr && !(Array.isArray(subs) && subs.length > 0) };
   }
 
   async resetAddressState(userId: string): Promise<void> {
