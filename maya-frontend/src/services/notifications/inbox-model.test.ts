@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bellGroups, isCallRoute, isVisible, stripItems, unreadCount, type InboxItem } from './inbox-model';
+import { bellGroups, isCallRoute, isVisible, stripItems, timeLabel, unreadCount, type InboxItem } from './inbox-model';
 
 const NOW = new Date('2026-12-13T05:00:00Z');
 let n = 0;
@@ -76,5 +76,12 @@ describe('inbox model', () => {
     expect(isCallRoute('/onboarding/call')).toBe(true);
     expect(isCallRoute('/dashboard')).toBe(false);
     expect(isCallRoute('/callback')).toBe(false);
+  });
+
+  it('timeLabel: time today, weekday this week, date before that (Colombo)', () => {
+    expect(timeLabel('2026-12-13T03:45:00Z', NOW)).toBe('9:15 AM');
+    expect(timeLabel('2026-12-12T19:00:00Z', NOW)).toBe('12:30 AM');
+    expect(timeLabel('2026-12-12T10:00:00Z', NOW)).toBe('Sat');
+    expect(timeLabel('2026-12-05T10:00:00Z', NOW)).toBe('5 Dec');
   });
 });

@@ -74,3 +74,19 @@ export function bellGroups(items: InboxItem[], now: Date): { label: 'Today' | 'E
 export function isCallRoute(pathname: string): boolean {
   return /^\/call(\/|$)/.test(pathname) || /^\/onboarding\/call(\/|$)/.test(pathname);
 }
+
+const colomboTime = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Colombo', hour: 'numeric', minute: '2-digit', hour12: true });
+const colomboWeekday = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Colombo', weekday: 'short' });
+const colomboDayMonth = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Colombo', day: 'numeric', month: 'short' });
+const DAY_MS = 86_400_000;
+
+/** A row's time: "9:15 AM" today, "Sat" within the last 6 days, "5 Dec" before that (Asia/Colombo). */
+export function timeLabel(iso: string, now: Date): string {
+  const at = new Date(iso);
+  const today = colomboDay.format(now);
+  const day = colomboDay.format(at);
+  if (day === today) return colomboTime.format(at).replace(/ /g, ' ');
+  const daysAgo = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / DAY_MS);
+  if (daysAgo > 0 && daysAgo < 7) return colomboWeekday.format(at);
+  return colomboDayMonth.format(at);
+}

@@ -13,6 +13,7 @@ import { fontStyle } from '@/theme/fonts';
 import { useUserStats } from '@/hooks/useUserStats';
 import type { XpGainSignal } from '@/components/ui/xp-star-dock';
 import { UserLevelBadge } from '@/components/ui/user-level-badge';
+import { NotificationBell } from '@/components/notifications/inbox/notification-bell';
 import { CommonPopup } from '@/components/ui/common-popup';
 import { useTourTarget } from '@/components/tour/tour-provider';
 import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
@@ -197,6 +198,8 @@ export function DesktopTopBar({
           {rightContent !== undefined ? (
             rightContent
           ) : (
+            <View style={styles.bellAndBadge}>
+            <NotificationBell variant="desktop" />
             <View ref={levelTourRef} collapsable={false}>
             <UserLevelBadge
               levelLabel={resolvedLevelLabel}
@@ -209,6 +212,7 @@ export function DesktopTopBar({
               isInactive={resolvedIsInactive}
               onPress={handleLevelBadgePress}
             />
+            </View>
             </View>
           )}
         </View>
@@ -241,6 +245,7 @@ export function DesktopTopBar({
 }
 
 const styles = StyleSheet.create({
+  bellAndBadge: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   container: {
     height: 68,
     backgroundColor: '#FFFFFF',
