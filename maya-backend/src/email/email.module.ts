@@ -8,6 +8,7 @@ import { SupabaseEmailStore } from './email-store.supabase.js';
 import { EMAIL_SETTINGS, EmailService, type EmailSettings } from './email.service.js';
 import { FakeEmailSender } from './fake-email.sender.js';
 import { ResendEmailSender } from './resend-email.sender.js';
+import { RECEIPT_SWEEP_SETTINGS, ReceiptSweep, type ReceiptSweepSettings } from './receipt-sweep.js';
 
 const DEFAULT_WEB_ORIGIN = 'https://app.speakwithmaya.com';
 
@@ -45,9 +46,18 @@ export function createEmailSettings(config: ConfigService): EmailSettings {
   };
 }
 
+/** The receipt sweep only runs once RECEIPTS_SINCE (an ISO time) is set, so a deploy never mails old payments. */
+export function createReceiptSweepSettings(config: ConfigService): ReceiptSweepSettings {
+  const raw = config.get<string>('RECEIPTS_SINCE');
+  const t = raw ? Date.parse(raw) : NaN;
+  return { since: Number.isFinite(t) ? new Date(t) : null, enabled: config.get<string>('EMAIL_WORKER') !== 'off' };
+}
+
 @Module({
   providers: [
     EmailService,
+    ReceiptSweep,
+    { provide: RECEIPT_SWEEP_SETTINGS, inject: [ConfigService], useFactory: createReceiptSweepSettings },
     { provide: EMAIL_SENDER, inject: [ConfigService], useFactory: createEmailSender },
     { provide: EMAIL_SETTINGS, inject: [ConfigService], useFactory: createEmailSettings },
     {

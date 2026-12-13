@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigService } from '@nestjs/config';
-import { createEmailSender, createEmailSettings } from './email.module.js';
+import { createEmailSender, createEmailSettings, createReceiptSweepSettings } from './email.module.js';
 import { FakeEmailSender } from './fake-email.sender.js';
 import { ResendEmailSender } from './resend-email.sender.js';
 
@@ -42,5 +42,17 @@ describe('createEmailSettings', () => {
     expect(createEmailSettings(cfg({ NOTIFICATIONS_WEB_ORIGIN: 'https://x.y/' })).webOrigin).toBe('https://x.y');
     expect(createEmailSettings(cfg({})).workerEnabled).toBe(true);
     expect(createEmailSettings(cfg({ EMAIL_WORKER: 'off' })).workerEnabled).toBe(false);
+  });
+});
+
+describe('createReceiptSweepSettings', () => {
+  it('is off without a valid RECEIPTS_SINCE', () => {
+    expect(createReceiptSweepSettings(cfg({})).since).toBeNull();
+    expect(createReceiptSweepSettings(cfg({ RECEIPTS_SINCE: 'soon' })).since).toBeNull();
+  });
+
+  it('reads RECEIPTS_SINCE and follows EMAIL_WORKER', () => {
+    expect(createReceiptSweepSettings(cfg({ RECEIPTS_SINCE: '2026-12-20T00:00:00+05:30' }))).toEqual({ since: new Date('2026-12-19T18:30:00Z'), enabled: true });
+    expect(createReceiptSweepSettings(cfg({ EMAIL_WORKER: 'off' })).enabled).toBe(false);
   });
 });
