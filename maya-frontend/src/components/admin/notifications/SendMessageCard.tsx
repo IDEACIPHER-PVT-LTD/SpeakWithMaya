@@ -1,10 +1,20 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { fontStyle } from '@/theme/fonts';
 import { mayaAlert } from '@/components/ui/alert-modal';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
-import { buildAudience, type PlanFilter, type Who } from '@/services/admin/notifications-admin';
-import { Chips, Field, adminStyles as s } from './shared';
+import {
+  LANG_NAME,
+  buildAudience,
+  customTexts,
+  languagesSent,
+  type Lang,
+  type LanguageMode,
+  type PlanFilter,
+  type Text as Copy,
+  type Who,
+} from '@/services/admin/notifications-admin';
+import { CardHeader, Chips, Columns, Field, TEAL_DARK, Tag, adminStyles as s } from './shared';
 
 const LINKS = [
   { value: '', label: 'Nothing' },
@@ -28,13 +38,20 @@ const PLANS: { value: PlanFilter; label: string }[] = [
   { value: 'premium', label: 'Premium' },
 ];
 
+const PLACEHOLDER: Record<Lang, Copy> = {
+  si: { title: 'අලුත් conversations ආවා', body: 'අද මායා එක්ක café එකක order කරන්න practice කරමු.' },
+  en: { title: 'New conversations are here', body: 'Try ordering at a café with Maya today.' },
+};
+
+const EMPTY: Copy = { title: '', body: '' };
+
 /**
  * A custom message to a group of learners: an item in the app (For you on Home) and a push when
- * they aren't in the app. The push follows the learner's switches, quiet hours and daily limits.
+ * they aren't in the app, in each learner's language. The push follows the learner's switches,
+ * quiet hours and daily limits.
  */
-export function SendMessageCard({ onSent }: { onSent: () => void }) {
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
+export function SendMessageCard({ languageMode, stacked, onSent }: { languageMode: LanguageMode; stacked: boolean; onSent: () => void }) {
+  const [texts, setTexts] = useState<Record<Lang, Copy>>({ si: EMPTY, en: EMPTY });
   const [link, setLink] = useState('');
   const [kind, setKind] = useState<'news' | 'offer'>('news');
   const [who, setWho] = useState<Who>('active');
@@ -44,10 +61,13 @@ export function SendMessageCard({ onSent }: { onSent: () => void }) {
   const [count, setCount] = useState<number | null>(null);
   const [busy, setBusy] = useState<'count' | 'send' | null>(null);
   const [error, setError] = useState('');
+  const needed = languagesSent(languageMode);
+
+  const set = (lang: Lang, field: keyof Copy) => (v: string) => setTexts((t) => ({ ...t, [lang]: { ...t[lang], [field]: v } }));
 
   // Any change to who it goes to makes the last count stale.
-  const change = <T,>(set: (v: T) => void) => (v: T) => {
-    set(v);
+  const change = <T,>(setter: (v: T) => void) => (v: T) => {
+    setter(v);
     setCount(null);
   };
 
@@ -68,9 +88,10 @@ export function SendMessageCard({ onSent }: { onSent: () => void }) {
   };
 
   const send = async () => {
+    const message = customTexts(languageMode, texts.si, texts.en);
+    if (typeof message === 'string') return setError(message);
     const a = audience();
     if (typeof a === 'string') return setError(a);
-    if (!title.trim() || !body.trim()) return setError('Write a title and a message.');
     setError('');
     setBusy('send');
     try {
@@ -91,12 +112,11 @@ export function SendMessageCard({ onSent }: { onSent: () => void }) {
         type: 'warning',
       });
       if (!ok) return;
-      const r = await notificationsAdminApi.send({ title: title.trim(), body: body.trim(), link: link || undefined, kind, audience: a });
-      setTitle('');
-      setBody('');
+      const r = await notificationsAdminApi.send({ ...message, link: link || undefined, kind, audience: a });
+      setTexts({ si: EMPTY, en: EMPTY });
       setCount(null);
       onSent();
-      await mayaAlert.success(`Queued for ${r.learners} learner${r.learners === 1 ? '' : 's'}. They're reached within a minute or so; progress shows in Sent messages below (press Reload).`, 'Sent');
+      await mayaAlert.success(`Queued for ${r.learners} learner${r.learners === 1 ? '' : 's'}. They're reached within a minute or so; progress shows under Sent.`, 'Sent');
     } catch (e: any) {
       setError(e?.message || 'Could not send.');
     } finally {
@@ -104,36 +124,31 @@ export function SendMessageCard({ onSent }: { onSent: () => void }) {
     }
   };
 
-  return (
-    <View style={s.card}>
-      <View style={s.cardHeader}>
-        <Feather name="send" size={18} color="#0f766e" />
-        <Text style={s.cardTitle}>Send a message</Text>
-      </View>
-      <Text style={s.cardSub}>
-        Learners see it on Home under For you, and get a push when they aren’t in the app. Pushes follow each learner’s switches, wait until 8 AM at night, and
-        count toward the daily limit.
-      </Text>
-
-      <View style={s.formGrid}>
-        <Field label="Title" hint={`${title.length}/80`}>
-          <TextInput style={s.input} value={title} onChangeText={setTitle} maxLength={80} placeholder="New conversations are here" placeholderTextColor="#94a3b8" />
-        </Field>
-      </View>
-      <View style={[s.formGrid, { marginTop: 12 }]}>
-        <Field label="Message" hint={`${body.length}/200`}>
-          <TextInput
-            style={[s.input, s.multi]}
-            value={body}
-            onChangeText={setBody}
-            maxLength={200}
-            multiline
-            placeholder="Try ordering at a café with Maya today."
-            placeholderTextColor="#94a3b8"
-          />
-        </Field>
-      </View>
-
+  const message = (
+    <View style={{ gap: 16 }}>
+      <Text style={styles.section}>Message</Text>
+      {(['si', 'en'] as Lang[]).map((lang) => (
+        <View key={lang} style={styles.langBox}>
+          <View style={styles.langHead}>
+            <Text style={styles.langName}>{LANG_NAME[lang]}</Text>
+            {needed.includes(lang) ? <Tag label="Needed" tone="teal" /> : <Tag label="Optional: not sent now" />}
+          </View>
+          <Field label="Title" aside={<Text style={s.fieldHint}>{texts[lang].title.length}/80</Text>}>
+            <TextInput style={s.input} value={texts[lang].title} onChangeText={set(lang, 'title')} maxLength={80} placeholder={PLACEHOLDER[lang].title} placeholderTextColor="#94a3b8" />
+          </Field>
+          <Field label="Message" aside={<Text style={s.fieldHint}>{texts[lang].body.length}/200</Text>}>
+            <TextInput
+              style={[s.input, s.multi]}
+              value={texts[lang].body}
+              onChangeText={set(lang, 'body')}
+              maxLength={200}
+              multiline
+              placeholder={PLACEHOLDER[lang].body}
+              placeholderTextColor="#94a3b8"
+            />
+          </Field>
+        </View>
+      ))}
       <Field label="Opens" hint="Where a tap takes the learner.">
         <Chips options={LINKS} value={link} onChange={setLink} />
       </Field>
@@ -147,10 +162,13 @@ export function SendMessageCard({ onSent }: { onSent: () => void }) {
           onChange={setKind}
         />
       </Field>
-      <Field label="Who gets it">
-        <Chips options={WHO} value={who} onChange={change(setWho)} />
-      </Field>
+    </View>
+  );
 
+  const recipients = (
+    <View style={[styles.panel, { gap: 16 }]}>
+      <Text style={styles.section}>Who gets it</Text>
+      <Chips options={WHO} value={who} onChange={change(setWho)} />
       {who === 'user' ? (
         <Field label="Phone number">
           <TextInput style={[s.input, s.short]} value={phone} onChangeText={change(setPhone)} keyboardType="phone-pad" placeholder="077 123 4567" placeholderTextColor="#94a3b8" />
@@ -167,18 +185,43 @@ export function SendMessageCard({ onSent }: { onSent: () => void }) {
           </Field>
         </>
       )}
-
-      {!!error && <Text style={s.inlineError}>{error}</Text>}
-
-      <View style={s.actions}>
-        <Text style={s.countText}>{count === null ? '' : `Reaches ${count} learner${count === 1 ? '' : 's'}`}</Text>
-        <Pressable onPress={countLearners} disabled={!!busy} style={({ pressed }) => [s.btnGhost, pressed && { opacity: 0.7 }]}>
-          {busy === 'count' ? <ActivityIndicator size="small" color="#0d9488" /> : <Text style={s.btnGhostText}>Count learners</Text>}
-        </Pressable>
-        <Pressable onPress={send} disabled={!!busy} style={({ pressed }) => [s.btnPrimary, !!busy && { opacity: 0.6 }, pressed && { opacity: 0.85 }]}>
-          {busy === 'send' ? <ActivityIndicator size="small" color="#fff" /> : <Text style={s.btnPrimaryText}>Send</Text>}
+      <View style={s.divider} />
+      <View style={styles.reach}>
+        <Text style={styles.reachLabel}>Reaches</Text>
+        <Text style={styles.reachNumber}>{count === null ? '–' : `${count} learner${count === 1 ? '' : 's'}`}</Text>
+        <Pressable onPress={countLearners} disabled={!!busy} style={({ pressed }) => [s.btnGhost, styles.countBtn, pressed && { opacity: 0.7 }]}>
+          {busy === 'count' ? <ActivityIndicator size="small" color={TEAL_DARK} /> : <Text style={s.btnGhostText}>Count</Text>}
         </Pressable>
       </View>
+      {!!error && <Text style={s.inlineError}>{error}</Text>}
+      <Pressable onPress={send} disabled={!!busy} style={({ pressed }) => [s.btnPrimary, { alignSelf: 'stretch' }, !!busy && { opacity: 0.6 }, pressed && { opacity: 0.85 }]}>
+        {busy === 'send' ? <ActivityIndicator size="small" color="#fff" /> : <Text style={s.btnPrimaryText}>Send message</Text>}
+      </Pressable>
+    </View>
+  );
+
+  return (
+    <View style={s.card}>
+      <CardHeader
+        title="Send a message"
+        sub="Learners see it on Home under For you, and get a push when they aren’t in the app, in their own language. Pushes follow each learner’s switches, wait until 8 AM at night, and count toward the daily limit."
+      />
+      <Columns stacked={stacked} gap={20}>
+        {message}
+        {recipients}
+      </Columns>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  section: { ...fontStyle('inter', 'bold'), fontSize: 14, color: '#0f172a' },
+  langBox: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 12, padding: 14, gap: 12 },
+  langHead: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  langName: { ...fontStyle('inter', 'semiBold'), fontSize: 13.5, color: '#0f172a' },
+  panel: { backgroundColor: '#f8fafc', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', padding: 16 },
+  reach: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  reachLabel: { ...fontStyle('inter', 'medium'), fontSize: 13, color: '#64748b' },
+  reachNumber: { ...fontStyle('inter', 'bold'), fontSize: 15, color: '#0f172a', marginRight: 'auto' },
+  countBtn: { height: 36 },
+});

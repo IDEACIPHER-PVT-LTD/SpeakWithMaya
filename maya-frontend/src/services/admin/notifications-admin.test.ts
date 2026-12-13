@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { audienceSummary, buildAudience, progressLine, textStatus, unknownPlaceholders, type AdminTextItem } from './notifications-admin';
+import { audienceSummary, buildAudience, customTexts, languagesSent, progressLine, textCounts, textStatus, unknownPlaceholders, type AdminTextItem } from './notifications-admin';
 
 const item = (o: Partial<AdminTextItem> = {}): AdminTextItem => ({
   key: 'streak_risk',
@@ -8,7 +8,7 @@ const item = (o: Partial<AdminTextItem> = {}): AdminTextItem => ({
   category: 'reminders',
   canTurnOff: true,
   langs: ['si', 'en'],
-  defaults: { si: { title: 't', body: 'b' } },
+  defaults: { si: { title: 't', body: 'b' }, en: { title: 't', body: 'b' } },
   placeholders: ['streak'],
   override: null,
   ...o,
@@ -53,5 +53,48 @@ describe('progressLine', () => {
     expect(progressLine({ learners: 500, delivered: 500, waiting: 0, failed: 0, expired: 0 })).toBe('500 of 500 reached');
     expect(progressLine({ learners: 500, delivered: 118, waiting: 380, failed: 2, expired: 0 })).toBe('118 of 500 reached · 380 waiting · 2 failed');
     expect(progressLine({ learners: 3, delivered: 1, waiting: 0, failed: 0, expired: 2 })).toBe('1 of 3 reached · 2 dropped after 7 days');
+  });
+});
+
+describe('textCounts', () => {
+  it('counts the automatic messages: all, on, edited, off, and per group', () => {
+    const edited = { key: 'k', enabled: true, si: { title: 'a', body: 'b' }, en: null, updatedAt: null };
+    const off = { ...edited, enabled: false };
+    const c = textCounts([
+      item(),
+      item({ category: 'progress', override: edited }),
+      item({ category: 'progress', override: off }),
+      item({ category: 'transactional' }),
+    ]);
+    expect(c).toEqual({ total: 4, on: 3, edited: 1, off: 1, byCategory: { reminders: 1, progress: 2, transactional: 1, offers: 0 } });
+  });
+});
+
+describe('languagesSent', () => {
+  it('Sinhala, English, or both by country', () => {
+    expect(languagesSent('si')).toEqual(['si']);
+    expect(languagesSent('en')).toEqual(['en']);
+    expect(languagesSent('country')).toEqual(['si', 'en']);
+  });
+});
+
+describe('customTexts', () => {
+  const si = { title: ' සුබ ', body: ' දවසක් ' };
+  const en = { title: ' Hi ', body: ' There ' };
+  const blank = { title: '', body: '  ' };
+
+  it('trims, and leaves a blank language out', () => {
+    expect(customTexts('si', si, blank)).toEqual({ si: { title: 'සුබ', body: 'දවසක්' }, en: null });
+  });
+
+  it('asks for every language the setting sends', () => {
+    expect(customTexts('si', blank, en)).toBe('Write the Sinhala title and message.');
+    expect(customTexts('en', si, blank)).toBe('Write the English title and message.');
+    expect(customTexts('country', si, blank)).toBe('Write the English title and message.');
+    expect(customTexts('country', si, en)).toEqual({ si: { title: 'සුබ', body: 'දවසක්' }, en: { title: 'Hi', body: 'There' } });
+  });
+
+  it('refuses a title without a message (or the other way round)', () => {
+    expect(customTexts('si', si, { title: 'Hi', body: '' })).toBe('Write both the English title and message, or leave both empty.');
   });
 });

@@ -6,35 +6,40 @@ import { fontStyle } from '@/theme/fonts';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import { AdminTopBar } from '@/components/admin/AdminTopBar';
-import { mayaAlert } from '@/components/ui/alert-modal';
+import { SettingsCard } from '@/components/admin/notifications/SettingsCard';
 import { SendMessageCard } from '@/components/admin/notifications/SendMessageCard';
 import { AutoMessagesCard } from '@/components/admin/notifications/AutoMessagesCard';
-import { adminStyles as s } from '@/components/admin/notifications/shared';
+import { CardHeader, Segmented, TEAL, TEAL_DARK, Tag, adminStyles as s } from '@/components/admin/notifications/shared';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
-import { audienceSummary, progressLine, type AdminTextItem, type SendHistoryItem } from '@/services/admin/notifications-admin';
+import { LANG_NAME, audienceSummary, progressLine, textCounts, type AdminTextItem, type LanguageMode, type SendHistoryItem } from '@/services/admin/notifications-admin';
 
 const ROUTE = '/admin/notifications';
+
+type Tab = 'auto' | 'send' | 'sent';
 
 const colomboTime = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Colombo', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 interface Data {
   killSwitch: boolean;
+  languageMode: LanguageMode;
   texts: AdminTextItem[];
   history: SendHistoryItem[];
 }
 
 const loadAll = async (): Promise<Data> => {
   const [o, texts, history] = await Promise.all([notificationsAdminApi.overview(), notificationsAdminApi.texts(), notificationsAdminApi.history()]);
-  return { killSwitch: o.killSwitch, texts, history };
+  return { killSwitch: o.killSwitch, languageMode: o.languageMode, texts, history };
 };
 
 export default function AdminNotificationsScreen() {
-  const { isPhone } = useBreakpoint();
+  const { isPhone, isDesktop } = useBreakpoint();
   const [sidebarOpen, setSidebarOpen] = useState(!isPhone);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
-  const [switching, setSwitching] = useState(false);
+  const [tab, setTab] = useState<Tab>('auto');
+  // Side-by-side columns need the room of a desktop with the sidebar open, or a tablet without it.
+  const stacked = isPhone || (!isDesktop && sidebarOpen);
 
   const reload = useCallback(async () => {
     try {
@@ -55,30 +60,7 @@ export default function AdminNotificationsScreen() {
     };
   }, []);
 
-  const toggleKillSwitch = async () => {
-    if (!data) return;
-    const pausing = !data.killSwitch;
-    const ok = await mayaAlert.confirm({
-      title: pausing ? 'Pause all notifications?' : 'Resume notifications?',
-      message: pausing
-        ? 'Reminders, progress messages, offers and custom messages stop, in the app and as pushes, until you resume. Billing and account messages still go out.'
-        : 'Automatic and custom messages go out again.',
-      confirmText: pausing ? 'Pause' : 'Resume',
-      cancelText: 'Cancel',
-      type: 'warning',
-      isDestructive: pausing,
-    });
-    if (!ok) return;
-    setSwitching(true);
-    try {
-      await notificationsAdminApi.setKillSwitch(pausing);
-      await reload();
-    } catch (e: any) {
-      await mayaAlert.error(e?.message || 'Could not change it.');
-    } finally {
-      setSwitching(false);
-    }
-  };
+  const counts = data ? textCounts(data.texts) : null;
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
@@ -87,83 +69,64 @@ export default function AdminNotificationsScreen() {
         <View style={styles.contentArea}>
           <AdminTopBar
             title="Notifications"
-            subtitle="Send a message to learners, and edit the messages Maya sends by itself."
+            subtitle="Choose the language, edit the messages Maya sends by itself, and send your own."
             badgeText={data ? (data.killSwitch ? 'Paused' : 'On') : undefined}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
             rightElement={
-              <Pressable onPress={reload} style={({ pressed }) => [styles.refreshBtn, pressed && { opacity: 0.8 }]}>
-                <Feather name="refresh-cw" size={14} color="#0d9488" />
-                <Text style={styles.refreshBtnText}>Reload</Text>
+              <Pressable onPress={reload} accessibilityRole="button" style={({ pressed }) => [styles.refreshBtn, pressed && { opacity: 0.8 }]}>
+                <Feather name="refresh-cw" size={14} color={TEAL} />
+                {!isPhone && <Text style={styles.refreshBtnText}>Reload</Text>}
               </Pressable>
             }
           />
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.body, isPhone && { padding: 14 }]}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.body, isPhone && styles.bodyPhone]}>
             {!!error && (
               <View style={styles.errorBanner}>
                 <Feather name="alert-circle" size={16} color="#dc2626" />
                 <Text style={styles.errorBannerText}>{error}</Text>
               </View>
             )}
-            {!data ? (
+            {!data || !counts ? (
               !error && (
                 <View style={{ paddingVertical: 60, alignItems: 'center' }}>
-                  <ActivityIndicator size="large" color="#0d9488" />
+                  <ActivityIndicator size="large" color={TEAL} />
                 </View>
               )
             ) : (
               <>
-                <View style={[s.card, styles.statusCard, data.killSwitch && styles.statusPaused]}>
-                  <Feather name={data.killSwitch ? 'pause-circle' : 'bell'} size={22} color={data.killSwitch ? '#b91c1c' : '#0f766e'} />
-                  <View style={{ flex: 1, minWidth: 200 }}>
-                    <Text style={s.cardTitle}>{data.killSwitch ? 'Notifications are paused' : 'Notifications are on'}</Text>
-                    <Text style={[s.cardSub, { marginBottom: 0 }]}>
-                      {data.killSwitch
-                        ? 'Only billing and account messages go out. Resume when the problem is fixed.'
-                        : 'Pause stops every message except billing and account ones, for example after sending something by mistake.'}
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={toggleKillSwitch}
-                    disabled={switching}
-                    style={({ pressed }) => [styles.switchBtn, data.killSwitch ? styles.resumeBtn : styles.pauseBtn, pressed && { opacity: 0.8 }]}
-                  >
-                    {switching ? (
-                      <ActivityIndicator size="small" color={data.killSwitch ? '#fff' : '#b91c1c'} />
-                    ) : (
-                      <Text style={[styles.switchText, { color: data.killSwitch ? '#fff' : '#b91c1c' }]}>{data.killSwitch ? 'Resume' : 'Pause all'}</Text>
-                    )}
-                  </Pressable>
+                <View style={styles.stats}>
+                  <Stat label="Automatic messages" value={counts.total} icon="layers" />
+                  <Stat label="On" value={counts.on} icon="check-circle" />
+                  <Stat label="Edited" value={counts.edited} icon="edit-3" />
+                  <Stat label="Turned off" value={counts.off} icon="slash" muted={counts.off === 0} />
+                  <Stat label="Language" value={data.languageMode === 'country' ? 'By country' : LANG_NAME[data.languageMode]} icon="globe" />
                 </View>
 
-                <SendMessageCard onSent={reload} />
+                <SettingsCard killSwitch={data.killSwitch} languageMode={data.languageMode} stacked={isPhone} onChanged={reload} />
 
-                <View style={s.card}>
-                  <View style={s.cardHeader}>
-                    <Feather name="clock" size={18} color="#0f766e" />
-                    <Text style={s.cardTitle}>Sent messages</Text>
-                  </View>
-                  <Text style={s.cardSub}>The last 20. Learners are reached a batch at a time, so a big send shows “waiting” for a little while; while notifications are paused it waits. Pushes and opens grow as learners get them; a push waits until 8 AM at night.</Text>
-                  {data.history.length === 0 ? (
-                    <Text style={s.empty}>Nothing sent yet.</Text>
-                  ) : (
-                    data.history.map((h) => (
-                      <View key={h.id} style={s.row}>
-                        <Text style={s.rowTitle}>{h.title}</Text>
-                        <Text style={[s.rowMeta, { color: '#334155' }]}>{h.body}</Text>
-                        <Text style={s.rowMeta}>
-                          {colomboTime(h.createdAt)} · {h.kind === 'offer' ? 'Offer' : 'News'} · {audienceSummary(h.audience)}
-                          {h.link ? ` · opens ${h.link}` : ''}
-                        </Text>
-                        <Text style={[s.rowMeta, { color: '#0f766e' }]}>
-                          {progressLine(h)} · {h.pushed} pushes delivered · {h.opened} opened
-                        </Text>
-                      </View>
-                    ))
-                  )}
-                </View>
+                <Segmented
+                  options={[
+                    { value: 'auto' as const, label: 'Automatic messages', count: counts.total },
+                    { value: 'send' as const, label: 'Send a message' },
+                    { value: 'sent' as const, label: 'Sent', count: data.history.length },
+                  ]}
+                  value={tab}
+                  onChange={setTab}
+                />
 
-                <AutoMessagesCard items={data.texts} onChanged={reload} />
+                {tab === 'auto' && <AutoMessagesCard items={data.texts} languageMode={data.languageMode} stacked={stacked} onChanged={reload} />}
+                {tab === 'send' && (
+                  <SendMessageCard
+                    languageMode={data.languageMode}
+                    stacked={stacked}
+                    onSent={async () => {
+                      await reload();
+                      setTab('sent');
+                    }}
+                  />
+                )}
+                {tab === 'sent' && <SentCard history={data.history} />}
               </>
             )}
           </ScrollView>
@@ -173,19 +136,71 @@ export default function AdminNotificationsScreen() {
   );
 }
 
+function Stat({ label, value, icon, muted }: { label: string; value: number | string; icon: React.ComponentProps<typeof Feather>['name']; muted?: boolean }) {
+  return (
+    <View style={styles.stat}>
+      <View style={styles.statIcon}>
+        <Feather name={icon} size={15} color={muted ? '#94a3b8' : TEAL_DARK} />
+      </View>
+      <View style={{ gap: 2, flexShrink: 1 }}>
+        <Text style={[styles.statValue, muted && { color: '#94a3b8' }]}>{value}</Text>
+        <Text style={styles.statLabel}>{label}</Text>
+      </View>
+    </View>
+  );
+}
+
+function SentCard({ history }: { history: SendHistoryItem[] }) {
+  return (
+    <View style={s.card}>
+      <CardHeader
+        title="Sent messages"
+        sub="The last 20. Learners are reached a batch at a time, so a big send shows “waiting” for a little while; while sending is paused it waits. Pushes and opens grow as learners get them."
+      />
+      {history.length === 0 ? (
+        <Text style={s.empty}>Nothing sent yet. Messages you send show here with how many learners they reached.</Text>
+      ) : (
+        history.map((h) => {
+          const text = h.si ?? h.en;
+          return (
+            <View key={h.id} style={styles.sent}>
+              <View style={styles.sentHead}>
+                <Text style={[s.rowTitle, { flexShrink: 1 }]}>{text?.title}</Text>
+                <Tag label={h.kind === 'offer' ? 'Offer' : 'News'} tone={h.kind === 'offer' ? 'amber' : 'neutral'} />
+                {h.si && <Tag label="Sinhala" />}
+                {h.en && <Tag label="English" />}
+              </View>
+              <Text style={[s.rowMeta, { color: '#334155' }]}>{text?.body}</Text>
+              <Text style={s.rowMeta}>
+                {colomboTime(h.createdAt)} · {audienceSummary(h.audience)}
+                {h.link ? ` · opens ${h.link}` : ''}
+              </Text>
+              <Text style={[s.rowMeta, { color: TEAL_DARK }]}>
+                {progressLine(h)} · {h.pushed} pushes delivered · {h.opened} opened
+              </Text>
+            </View>
+          );
+        })
+      )}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
   mainLayout: { flex: 1, flexDirection: 'row' },
   contentArea: { flex: 1, backgroundColor: '#F8FAFC' },
-  body: { padding: 24, maxWidth: 960, alignSelf: 'center', width: '100%', gap: 18 },
-  refreshBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: '#99f6e4', backgroundColor: '#f0fdfa' },
-  refreshBtnText: { ...fontStyle('inter', 'semiBold'), fontSize: 13, color: '#0d9488' },
-  errorBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 10, backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca' },
+  body: { padding: 28, maxWidth: 1120, alignSelf: 'center', width: '100%', gap: 20 },
+  bodyPhone: { padding: 14, gap: 14 },
+  refreshBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: '#99f6e4', backgroundColor: '#f0fdfa' },
+  refreshBtnText: { ...fontStyle('inter', 'semiBold'), fontSize: 13, color: TEAL },
+  errorBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca' },
   errorBannerText: { flex: 1, ...fontStyle('inter', 'medium'), fontSize: 13, color: '#b91c1c' },
-  statusCard: { flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' },
-  statusPaused: { backgroundColor: '#fef2f2', borderColor: '#fecaca' },
-  switchBtn: { height: 40, minWidth: 110, paddingHorizontal: 16, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  pauseBtn: { borderWidth: 1, borderColor: '#fecaca', backgroundColor: '#fff' },
-  resumeBtn: { backgroundColor: '#0d9488' },
-  switchText: { ...fontStyle('inter', 'bold'), fontSize: 14 },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  stat: { flexGrow: 1, flexBasis: 150, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', paddingVertical: 14, paddingHorizontal: 16 },
+  statIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: '#f0fdfa', alignItems: 'center', justifyContent: 'center' },
+  statValue: { ...fontStyle('inter', 'bold'), fontSize: 18, color: '#0f172a' },
+  statLabel: { ...fontStyle('inter', 'regular'), fontSize: 12, color: '#64748b' },
+  sent: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 12, padding: 14, gap: 4 },
+  sentHead: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 2 },
 });

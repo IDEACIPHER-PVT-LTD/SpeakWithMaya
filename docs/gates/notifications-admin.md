@@ -32,10 +32,24 @@
 
 - English counted words (added after): `{daysText}`, `{minutesText}`, `{daysAwayText}` and `{streakText}` bring their own word ("1 day", "3 days", "1 minute"). The English defaults in the editor use them, and the server refuses English like "{days} days" with the placeholder to use instead. Sinhala isn't checked: it uses the same word for any number. 842 backend tests passed.
 
+## Message language and page redesign (added after)
+
+- **Message language setting** at the top of the page: Sinhala for everyone (default), English for everyone, or by country (+94 numbers get Sinhala; everyone else, and learners without a number, get English). It covers push and in-app, automatic and custom messages; emails are unchanged. It replaces the old rule that sent English pushes to learners whose first language is English or Tamil. This also changes the earlier decision that in-app messages are Sinhala for everyone: they now follow the setting. The weekly report card in the app stays English.
+- **English for every automatic message.** 12 messages had no English text; drafts were written for them (flagged for approval below). Both languages can be edited for all 25.
+- **Custom messages in two languages.** The form asks for every language the setting sends; each learner gets their language, or the other one if the message has only one.
+- **Page redesign:** counts at the top (automatic messages, on, edited, turned off, language), a settings panel (language and pause), and tabs for Automatic messages, Send a message and Sent. Sinhala and English sit side by side, with "Sent" on the language learners currently get. The form gaps came from a field style that set a 220 px minimum size, which became height in a column; fields now take only the height they need.
+- Migration 043 run twice on the local database: language defaults to Sinhala; an unknown language and a custom message with no text are refused; an English-only message is accepted.
+- Checks: backend 863 passed (4 skipped); frontend 83 passed; tsc and eslint clean on the changed files.
+- Not done: the redesigned page wasn't opened in a browser.
+
+### English drafts awaiting approval
+
+streak_milestone, level_complete, payment_failed, premium_ending, intro_ending, first_call_nudge, day2_nudge, day3_nudge, minutes_back, week_away, upgrade_minutes, upgrade_intro (in `maya-backend/src/notifications/catalogue.ts`; also shown and editable in Admin › Notifications).
+
 ## Limits
 
 - None known beyond "Not done" above.
 
 ## Before deploy
 
-- Run migration **042** on production after 035–041, before deploying the backend.
+- Run migration **042**, then **043**, on production after 035–041, before deploying the backend. Until 043 runs, the backend reads the language as Sinhala, but custom messages can't be saved.

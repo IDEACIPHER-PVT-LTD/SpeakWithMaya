@@ -3,6 +3,10 @@
 export type Lang = 'si' | 'en';
 export type Category = 'transactional' | 'reminders' | 'progress' | 'offers';
 export type PlanFilter = 'all' | 'starter' | 'premium';
+/** Which language learners get messages in: everyone Sinhala, everyone English, or by phone country. */
+export type LanguageMode = 'si' | 'en' | 'country';
+
+export const LANG_NAME: Record<Lang, string> = { si: 'Sinhala', en: 'English' };
 
 export interface Text {
   title: string;
@@ -24,7 +28,7 @@ export interface AdminTextItem {
   category: Category;
   canTurnOff: boolean;
   langs: Lang[];
-  defaults: { si: Text; en?: Text };
+  defaults: { si: Text; en: Text };
   placeholders: string[];
   override: TextOverride | null;
 }
@@ -43,8 +47,8 @@ export type StoredAudience =
 
 export interface SendHistoryItem {
   id: string;
-  title: string;
-  body: string;
+  si: Text | null;
+  en: Text | null;
   link: string | null;
   kind: 'news' | 'offer';
   audience: StoredAudience;
@@ -103,4 +107,47 @@ export function audienceSummary(a: StoredAudience): string {
   const who = `${PLAN_WORD[a.plan]} learners`;
   if (a.kind === 'all') return who;
   return a.kind === 'active' ? `${who} active in the last ${dayWord(a.days)}` : `${who} away ${a.days}+ ${a.days === 1 ? 'day' : 'days'}`;
+}
+
+export function languagesSent(mode: LanguageMode): Lang[] {
+  return mode === 'country' ? ['si', 'en'] : [mode];
+}
+
+export interface TextCounts {
+  total: number;
+  on: number;
+  edited: number;
+  off: number;
+  byCategory: Record<Category, number>;
+}
+
+/** How the automatic messages are set up: how many, how many edited or turned off, per group. */
+export function textCounts(items: AdminTextItem[]): TextCounts {
+  const byCategory: Record<Category, number> = { reminders: 0, progress: 0, transactional: 0, offers: 0 };
+  let edited = 0;
+  let off = 0;
+  for (const i of items) {
+    byCategory[i.category]++;
+    const st = textStatus(i);
+    if (st === 'edited') edited++;
+    if (st === 'off') off++;
+  }
+  return { total: items.length, on: items.length - off, edited, off, byCategory };
+}
+
+/**
+ * The texts of a custom message, trimmed, with a blank language left out; or what to fix: every
+ * language the setting sends must be written.
+ */
+export function customTexts(mode: LanguageMode, si: Text, en: Text): { si: Text | null; en: Text | null } | string {
+  const out: Record<Lang, Text | null> = { si: null, en: null };
+  for (const [lang, t] of [['si', si], ['en', en]] as const) {
+    const title = t.title.trim();
+    const body = t.body.trim();
+    if (!title && !body) continue;
+    if (!title || !body) return `Write both the ${LANG_NAME[lang]} title and message, or leave both empty.`;
+    out[lang] = { title, body };
+  }
+  const missing = languagesSent(mode).find((l) => !out[l]);
+  return missing ? `Write the ${LANG_NAME[missing]} title and message.` : out;
 }
