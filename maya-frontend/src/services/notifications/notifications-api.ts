@@ -23,7 +23,8 @@ function authHeaders(): Record<string, string> | null {
   return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 }
 
-async function call(method: string, path: string, body?: unknown): Promise<Response> {
+/** Authenticated request to the backend; throws when signed out or on a non-2xx answer. */
+export async function call(method: string, path: string, body?: unknown): Promise<Response> {
   const headers = authHeaders();
   if (!headers) throw new Error('Not signed in');
   const res = await fetch(`${getBackendBaseUrl()}${path}`, {
