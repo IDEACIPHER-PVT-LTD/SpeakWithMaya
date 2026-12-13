@@ -23,7 +23,7 @@ export class SupabaseEmailStore implements EmailStore {
   async due(now: Date, limit: number): Promise<OutboxRow[]> {
     const { data, error } = await this.db
       .from('email_outbox')
-      .select('id, user_id, kind, idem_key, payload, status, attempts, next_attempt_at')
+      .select('id, user_id, kind, idem_key, payload, status, attempts, key_version, next_attempt_at')
       .eq('status', 'queued')
       .lte('next_attempt_at', now.toISOString())
       .order('next_attempt_at', { ascending: true })
@@ -37,6 +37,7 @@ export class SupabaseEmailStore implements EmailStore {
       payload: r.payload ?? {},
       status: r.status,
       attempts: r.attempts ?? 0,
+      keyVersion: r.key_version ?? 0,
       nextAttemptAt: new Date(r.next_attempt_at),
     }));
   }
@@ -50,8 +51,8 @@ export class SupabaseEmailStore implements EmailStore {
     return this.update(id, { status: 'sent', provider_id: providerId, sent_at: now.toISOString(), last_error: null });
   }
 
-  markRetry(id: string, attempts: number, nextAttemptAt: Date, error: string): Promise<void> {
-    return this.update(id, { attempts, next_attempt_at: nextAttemptAt.toISOString(), last_error: error.slice(0, 500) });
+  markRetry(id: string, attempts: number, nextAttemptAt: Date, error: string, keyVersion: number): Promise<void> {
+    return this.update(id, { attempts, key_version: keyVersion, next_attempt_at: nextAttemptAt.toISOString(), last_error: error.slice(0, 500) });
   }
 
   markFinal(id: string, status: 'failed' | 'skipped', attempts: number, error: string): Promise<void> {

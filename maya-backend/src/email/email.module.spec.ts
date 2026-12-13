@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { ConfigService } from '@nestjs/config';
+import { createEmailSender, createEmailSettings } from './email.module.js';
+import { FakeEmailSender } from './fake-email.sender.js';
+import { ResendEmailSender } from './resend-email.sender.js';
+
+const cfg = (env: Record<string, string>) => new ConfigService(env);
+
+describe('createEmailSender', () => {
+  it('uses the fake sender unless EMAIL_SENDER=resend', () => {
+    expect(createEmailSender(cfg({ RESEND_API_KEY: 'k', EMAIL_FROM: 'Maya <a@b.c>' }))).toBeInstanceOf(FakeEmailSender);
+  });
+
+  it('uses Resend when switched on with a key and a from address', () => {
+    expect(createEmailSender(cfg({ EMAIL_SENDER: 'resend', RESEND_API_KEY: 'k', EMAIL_FROM: 'Maya <a@b.c>' }))).toBeInstanceOf(ResendEmailSender);
+  });
+
+  it('falls back to the fake sender when Resend is switched on without its settings', () => {
+    expect(createEmailSender(cfg({ EMAIL_SENDER: 'resend', RESEND_API_KEY: 'k' }))).toBeInstanceOf(FakeEmailSender);
+    expect(createEmailSender(cfg({ EMAIL_SENDER: 'resend', EMAIL_FROM: 'f' }))).toBeInstanceOf(FakeEmailSender);
+  });
+});
+
+describe('createEmailSettings', () => {
+  it('needs all three invoice header settings', () => {
+    expect(createEmailSettings(cfg({ INVOICE_COMPANY_NAME: 'Co', INVOICE_POSTAL_ADDRESS: 'Addr' })).header).toBeNull();
+    expect(createEmailSettings(cfg({ INVOICE_COMPANY_NAME: 'Co', INVOICE_POSTAL_ADDRESS: 'Addr', SUPPORT_EMAIL: 's@x.y' })).header).toEqual({
+      companyName: 'Co',
+      postalAddress: 'Addr',
+      supportEmail: 's@x.y',
+    });
+  });
+
+  it('turns a \\n in the postal address into a comma', () => {
+    expect(createEmailSettings(cfg({ INVOICE_COMPANY_NAME: 'Co', INVOICE_POSTAL_ADDRESS: '12 Galle Rd\\nColombo 03', SUPPORT_EMAIL: 's@x.y' })).header?.postalAddress).toBe(
+      '12 Galle Rd, Colombo 03',
+    );
+  });
+
+  it('uses the web origin setting, and turns the worker off with EMAIL_WORKER=off', () => {
+    expect(createEmailSettings(cfg({})).webOrigin).toBe('https://app.speakwithmaya.com');
+    expect(createEmailSettings(cfg({ NOTIFICATIONS_WEB_ORIGIN: 'https://x.y/' })).webOrigin).toBe('https://x.y');
+    expect(createEmailSettings(cfg({})).workerEnabled).toBe(true);
+    expect(createEmailSettings(cfg({ EMAIL_WORKER: 'off' })).workerEnabled).toBe(false);
+  });
+});

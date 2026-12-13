@@ -21,6 +21,7 @@ export class MemoryEmailStore implements EmailStore {
       ...row,
       status: 'queued',
       attempts: 0,
+      keyVersion: 0,
       nextAttemptAt: now,
       createdAt: now,
       providerId: null,
@@ -48,8 +49,8 @@ export class MemoryEmailStore implements EmailStore {
     Object.assign(this.row(id), { status: 'sent', providerId, sentAt: now, lastError: null });
   }
 
-  async markRetry(id: string, attempts: number, nextAttemptAt: Date, error: string): Promise<void> {
-    Object.assign(this.row(id), { attempts, nextAttemptAt, lastError: error });
+  async markRetry(id: string, attempts: number, nextAttemptAt: Date, error: string, keyVersion: number): Promise<void> {
+    Object.assign(this.row(id), { attempts, nextAttemptAt, lastError: error, keyVersion });
   }
 
   async markFinal(id: string, status: 'failed' | 'skipped', attempts: number, error: string): Promise<void> {

@@ -44,7 +44,7 @@ describe('SupabaseEmailStore', () => {
 
   it('due filters queued rows that are due, oldest first, and maps them', async () => {
     const { db, calls } = fakeDb({
-      data: [{ id: 'o1', user_id: 'u1', kind: 'receipt', idem_key: 'k', payload: { a: 1 }, status: 'queued', attempts: 2, next_attempt_at: now.toISOString() }],
+      data: [{ id: 'o1', user_id: 'u1', kind: 'receipt', idem_key: 'k', payload: { a: 1 }, status: 'queued', attempts: 2, key_version: 1, next_attempt_at: now.toISOString() }],
       error: null,
     });
     const rows = await new SupabaseEmailStore(db).due(now, 25);
@@ -52,7 +52,7 @@ describe('SupabaseEmailStore', () => {
     expect(calls).toContainEqual(['lte', ['next_attempt_at', now.toISOString()]]);
     expect(calls).toContainEqual(['order', ['next_attempt_at', { ascending: true }]]);
     expect(calls).toContainEqual(['limit', [25]]);
-    expect(rows).toEqual([{ id: 'o1', userId: 'u1', kind: 'receipt', idemKey: 'k', payload: { a: 1 }, status: 'queued', attempts: 2, nextAttemptAt: now }]);
+    expect(rows).toEqual([{ id: 'o1', userId: 'u1', kind: 'receipt', idemKey: 'k', payload: { a: 1 }, status: 'queued', attempts: 2, keyVersion: 1, nextAttemptAt: now }]);
   });
 
   it('markSent records the provider id', async () => {
@@ -60,6 +60,12 @@ describe('SupabaseEmailStore', () => {
     await new SupabaseEmailStore(db).markSent('o1', 'em_1', now);
     expect(calls).toContainEqual(['update', [{ status: 'sent', provider_id: 'em_1', sent_at: now.toISOString(), last_error: null }]]);
     expect(calls).toContainEqual(['eq', ['id', 'o1']]);
+  });
+
+  it('markRetry stores attempts, key version and the next try', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await new SupabaseEmailStore(db).markRetry('o1', 3, now, 'x'.repeat(600), 2);
+    expect(calls).toContainEqual(['update', [{ attempts: 3, key_version: 2, next_attempt_at: now.toISOString(), last_error: 'x'.repeat(500) }]]);
   });
 
   it('insertInvoice writes snake_case and returns false on a duplicate order', async () => {

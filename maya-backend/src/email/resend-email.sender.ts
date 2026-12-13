@@ -54,11 +54,11 @@ export class ResendEmailSender implements EmailSender {
     const error = `${res.status} ${name}: ${json.message ?? text.slice(0, 200)}`;
 
     if (res.status === 429) {
-      if (name === 'daily_quota_exceeded' || name === 'monthly_quota_exceeded') return { ok: false, retry: 'tomorrow', error };
+      if (name === 'daily_quota_exceeded' || name === 'monthly_quota_exceeded') return { ok: false, retry: 'tomorrow', notSent: true, error };
       const retryAfter = Number(res.headers.get('retry-after'));
       return Number.isFinite(retryAfter) && retryAfter > 0
-        ? { ok: false, retry: 'later', retryAfterSeconds: retryAfter, error }
-        : { ok: false, retry: 'later', error };
+        ? { ok: false, retry: 'later', retryAfterSeconds: retryAfter, notSent: true, error }
+        : { ok: false, retry: 'later', notSent: true, error };
     }
     if (res.status === 409 && name === 'concurrent_idempotent_requests') return { ok: false, retry: 'later', error };
     if (res.status >= 500 || res.ok) return { ok: false, retry: 'later', error };

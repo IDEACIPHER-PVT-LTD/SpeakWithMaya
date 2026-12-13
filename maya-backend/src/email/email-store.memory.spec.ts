@@ -52,12 +52,13 @@ describe('MemoryEmailStore', () => {
     await s.enqueue({ userId: 'u1', kind: 'receipt', idemKey: 'b', payload: {} });
     await s.enqueue({ userId: 'u1', kind: 'receipt', idemKey: 'c', payload: {} });
     const [a, b, c] = s.outbox;
-    await s.markRetry(b.id, 1, new Date(t0.getTime() + 60_000), 'later');
+    await s.markRetry(b.id, 1, new Date(t0.getTime() + 60_000), 'later', 1);
     await s.markSent(c.id, 'em_1', now);
     const due = await s.due(new Date(t0.getTime() + 2000), 10);
     expect(due.map((r) => r.idemKey)).toEqual(['a']);
     expect((await s.due(new Date(t0.getTime() + 60_000), 10)).map((r) => r.idemKey)).toEqual(['a', 'b']);
     expect(a.status).toBe('queued');
+    expect(b.keyVersion).toBe(1);
   });
 
   it('markFinal ends the row', async () => {

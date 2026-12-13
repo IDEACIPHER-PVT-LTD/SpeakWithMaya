@@ -12,6 +12,8 @@ export interface OutboxRow {
   payload: Record<string, unknown>;
   status: OutboxStatus;
   attempts: number;
+  /** Bumped after a definite refusal; the Idempotency-Key sent is idemKey + "#v<n>" when n > 0. */
+  keyVersion: number;
   nextAttemptAt: Date;
 }
 
@@ -81,7 +83,7 @@ export interface EmailStore {
   /** Queued rows whose next attempt is due, oldest first. */
   due(now: Date, limit: number): Promise<OutboxRow[]>;
   markSent(id: string, providerId: string, now: Date): Promise<void>;
-  markRetry(id: string, attempts: number, nextAttemptAt: Date, error: string): Promise<void>;
+  markRetry(id: string, attempts: number, nextAttemptAt: Date, error: string, keyVersion: number): Promise<void>;
   markFinal(id: string, status: 'failed' | 'skipped', attempts: number, error: string): Promise<void>;
   /** false when the order already has an invoice. */
   insertInvoice(inv: InvoiceRow): Promise<boolean>;

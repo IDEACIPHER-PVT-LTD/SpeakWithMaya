@@ -1,0 +1,67 @@
+import { Logger, Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createClient } from '@supabase/supabase-js';
+import { join } from 'node:path';
+import { EMAIL_SENDER, type EmailSender } from './email-sender.js';
+import { EMAIL_STORE } from './email-store.js';
+import { SupabaseEmailStore } from './email-store.supabase.js';
+import { EMAIL_SETTINGS, EmailService, type EmailSettings } from './email.service.js';
+import { FakeEmailSender } from './fake-email.sender.js';
+import { ResendEmailSender } from './resend-email.sender.js';
+
+const DEFAULT_WEB_ORIGIN = 'https://app.speakwithmaya.com';
+
+/** Real email only with EMAIL_SENDER=resend plus RESEND_API_KEY and EMAIL_FROM; everything else gets the fake sender. */
+export function createEmailSender(config: ConfigService): EmailSender {
+  const logger = new Logger('EmailModule');
+  const previewDir = config.get<string>('NODE_ENV') === 'production' ? null : join(process.cwd(), '.tmp', 'emails');
+  if (config.get<string>('EMAIL_SENDER') !== 'resend') {
+    logger.log('Email sender: fake (set EMAIL_SENDER=resend, RESEND_API_KEY and EMAIL_FROM to send real email)');
+    return new FakeEmailSender(previewDir);
+  }
+  const apiKey = config.get<string>('RESEND_API_KEY');
+  const from = config.get<string>('EMAIL_FROM');
+  if (!apiKey || !from) {
+    logger.error('EMAIL_SENDER=resend but RESEND_API_KEY or EMAIL_FROM is missing. Using the fake sender.');
+    return new FakeEmailSender(previewDir);
+  }
+  logger.log('Email sender: Resend');
+  return new ResendEmailSender(apiKey, from);
+}
+
+export function createEmailSettings(config: ConfigService): EmailSettings {
+  const companyName = config.get<string>('INVOICE_COMPANY_NAME')?.trim();
+  const postalAddress = config
+    .get<string>('INVOICE_POSTAL_ADDRESS')
+    ?.split(/\\n|\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(', ');
+  const supportEmail = config.get<string>('SUPPORT_EMAIL')?.trim();
+  return {
+    webOrigin: (config.get<string>('NOTIFICATIONS_WEB_ORIGIN') || DEFAULT_WEB_ORIGIN).replace(/\/+$/, ''),
+    header: companyName && postalAddress && supportEmail ? { companyName, postalAddress, supportEmail } : null,
+    workerEnabled: config.get<string>('EMAIL_WORKER') !== 'off',
+  };
+}
+
+@Module({
+  providers: [
+    EmailService,
+    { provide: EMAIL_SENDER, inject: [ConfigService], useFactory: createEmailSender },
+    { provide: EMAIL_SETTINGS, inject: [ConfigService], useFactory: createEmailSettings },
+    {
+      provide: EMAIL_STORE,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        new SupabaseEmailStore(
+          createClient(
+            config.get<string>('SUPABASE_URL') || 'https://placeholder.supabase.co',
+            config.get<string>('SUPABASE_SECRET_KEY') || config.get<string>('SUPABASE_SERVICE_ROLE_KEY') || 'placeholder-key',
+          ),
+        ),
+    },
+  ],
+  exports: [EmailService, EMAIL_STORE, EMAIL_SETTINGS],
+})
+export class EmailModule {}

@@ -61,7 +61,7 @@ describe('ResendEmailSender', () => {
   it('waits until tomorrow on the daily quota', async () => {
     const { fn } = fakeFetch(429, { name: 'daily_quota_exceeded', message: 'quota' });
     const r = await new ResendEmailSender('k', 'f', fn).send(msg);
-    expect(r).toMatchObject({ ok: false, retry: 'tomorrow' });
+    expect(r).toMatchObject({ ok: false, retry: 'tomorrow', notSent: true });
   });
 
   it('waits until tomorrow on the monthly quota', async () => {
@@ -75,13 +75,16 @@ describe('ResendEmailSender', () => {
       ok: false,
       retry: 'later',
       retryAfterSeconds: 3,
+      notSent: true,
       error: '429 rate_limit_exceeded: slow down',
     });
   });
 
   it('retries later when the same key is still in flight', async () => {
     const { fn } = fakeFetch(409, { name: 'concurrent_idempotent_requests', message: 'busy' });
-    expect(await new ResendEmailSender('k', 'f', fn).send(msg)).toMatchObject({ ok: false, retry: 'later' });
+    const r = await new ResendEmailSender('k', 'f', fn).send(msg);
+    expect(r).toMatchObject({ ok: false, retry: 'later' });
+    expect(r).not.toHaveProperty('notSent');
   });
 
   it.each([500, 503])('retries later on %i', async (status) => {

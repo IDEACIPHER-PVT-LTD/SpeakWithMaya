@@ -19,10 +19,12 @@ export interface EmailMessage {
  * `later`: try again soon (rate limit, provider down, network).
  * `tomorrow`: the daily or monthly quota is used up.
  * `never`: the request itself is wrong (bad key, unverified domain, invalid field).
+ * `notSent`: the provider definitely refused this request (429), so a retry may use a new
+ * idempotency key. Without it (network error, 5xx) the email may have gone out: keep the key.
  */
 export type SendResult =
   | { ok: true; id: string }
-  | { ok: false; retry: 'later' | 'tomorrow' | 'never'; retryAfterSeconds?: number; error: string };
+  | { ok: false; retry: 'later' | 'tomorrow' | 'never'; retryAfterSeconds?: number; notSent?: true; error: string };
 
 export interface EmailSender {
   send(msg: EmailMessage): Promise<SendResult>;

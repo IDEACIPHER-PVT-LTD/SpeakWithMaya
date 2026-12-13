@@ -13,6 +13,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { PayHereModule } from './payments/payhere.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { EmailModule } from './email/email.module.js';
 import { StatsModule } from './stats/stats.module.js';
 import { EventsModule, RealtimeGatewayModule } from './realtime/realtime.module.js';
 
@@ -50,6 +51,7 @@ const observeImports = isObserveEnabled
     AuthModule,
     PayHereModule,
     NotificationsModule,
+    EmailModule,
     StatsModule,
     SessionsModule,
     LiveModule,
