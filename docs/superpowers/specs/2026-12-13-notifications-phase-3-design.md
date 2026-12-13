@@ -66,7 +66,12 @@ It also adds a receipt with a PDF invoice for every payment.
   - no reminder within 2 hours of practice
   - billing is never limited and cannot be turned off
 - **Marketing email:** at most 2 a week. Only to confirmed addresses. Billing email goes to every address that has not bounced.
-- **Language:** Sinhala is the default, English for learners whose native language is English or Tamil (`languageOf`). The Sinhala texts come from the user. Until then, Sinhala templates fall back to English and a test lists every missing key.
+- **Language (user decision 2026-12-13):**
+  - In-app messages (bell, strip, For you, toast, sheets) are shown in Sinhala only, for every learner.
+  - Push notifications use Maya's spoken Sinhala-English mix, for example "අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀". This is one text per type, not a choice per learner.
+  - Email follows the learner's language (`languageOf`) until the user says otherwise.
+  - The invoice PDF is English.
+  - The Sinhala texts come from the user. Until they arrive, the English draft from the canvas is used, and a test lists every missing key.
 - **Naming:** user-facing text says "Maya" or "Maya's AI", never Google or Gemini.
 - **Secrets and privacy:** no secrets in the client; SMTP credentials only in backend env. PDPA: an email address is personal data, so logs keep the address hash, not the address.
 - **Deploy order:** new migrations (039+) run on production before the backend deploy, as with 035–038.
@@ -90,7 +95,7 @@ It also adds a receipt with a PDF invoice for every payment.
 - **(a) pdfkit**, drawing the A4 layout in code.
 - **(b) Headless Chrome** printing HTML. Heavy in the container and slow.
 
-**Chosen: (a) pdfkit.** The version and API are to be recorded in `docs/facts.md` before use. The invoice is English only, so no Sinhala font is embedded; this is a builder's call, see Open items.
+**Chosen: (a) pdfkit.** The version and API are to be recorded in `docs/facts.md` before use. The invoice is English (user decision), so no Sinhala font is embedded.
 
 ## Design
 
@@ -155,7 +160,7 @@ It also adds a receipt with a PDF invoice for every payment.
 Every send writes the existing `notification_log` row with `channel`.
 
 **Presence**
-In-process, via the events socket. If production runs more than one backend replica, presence can be wrong for a learner whose socket sits on another replica. This is an open item.
+In-process, via the events socket. Production runs one backend server (user, 2026-12-13), so in-process presence is correct. If a second server is ever added, presence must move to a shared store first; the presence check sits behind one function so that change stays small.
 
 ### Part B: the rest of the catalogue
 
@@ -232,15 +237,19 @@ Every template has HTML and plain-text parts, in the learner's language.
 - The pdfkit drawing code.
 - Test fixtures.
 
+## Decided after review (2026-12-13)
+
+1. **Backend servers:** one, so presence lives in process.
+2. **Screens the doc names that don't exist:** decided by Claude, as the user asked.
+   - The streak milestone push opens Home, where the toast and the bell show the milestone.
+   - The repeated-mistake push stays. It opens a casual conversation with that mistake as its topic.
+3. **Invoice:** English.
+4. **Languages:** in-app is Sinhala only; push is the Sinhala-English mix (see Constraints).
+
 ## Open items (need the user)
 
-1. **Backend replicas.** How many replicas does production run? With more than one, presence needs a shared store (for example, a Supabase presence row with a 60 s heartbeat) before Part A ships.
-2. **Bounces.** These depend on the SMTP provider: a webhook or a bounce mailbox. Decided when the SMTP details arrive. Until then, only hard SMTP rejects at send time mark an address bounced.
-3. **Sinhala copy** for every new type and email.
-4. **Invoice header details:** company name, postal address, support email. The invoice is English only unless the user asks for Sinhala.
-5. **Screens the doc names that don't exist:**
-   - "streak screen": the milestone push will open Home, where the toast and the bell show it
-   - "3-minute drill": the repeated-mistake push will open a casual conversation with the mistake as its topic
-
-   Confirm this, or drop the repeated-mistake push.
-6. **Placeholders still on the boards:** Premium minutes and prices come from the plan catalogue.
+1. **Bounces.** These depend on the SMTP provider: a webhook or a bounce mailbox. Decided when the SMTP details arrive. Until then, only hard SMTP rejects at send time mark an address bounced.
+2. **Sinhala texts** for every in-app message and push; English drafts are used until then.
+3. **Invoice header details:** company name, postal address, support email.
+4. **Placeholders still on the boards:** Premium minutes and prices come from the plan catalogue.
+5. **Email language:** confirm that emails keep following each learner's language.
