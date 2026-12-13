@@ -204,3 +204,9 @@
 | **waitingForInput** | `BidiGenerateContentServerContent.waitingForInput`: "the model is not generating content because it is waiting for more input from the user, e.g. because it expects the user to continue talking." Present in `@google/genai` typings; not used by the gateway. | API reference |
 | **Backchannels / full duplex** | Not documented anywhere (no "mm-hmm" while the user speaks, no overlapping speech). Affective dialog was removed in 3.8 and 4 Live. | Capabilities |
 | **Silence billing** | Streaming PCM silence is "billed at standard audio input token rates" (session management page). Audio is 32 tokens/s in the general token docs. Live Translate uses 25 tokens/s; the docs do not reconcile the two. | [Session management](https://aistudio.google.com/docs/live-api/session-management), [Tokens](https://aistudio.google.com/docs/tokens) |
+
+## Free email sending options (checked 2026-12-13)
+
+- **Brevo free plan:** 300 emails a day, resets daily, no roll-over; SMTP relay included in the same limit; no card needed; free-plan emails carry a "Sent with Brevo" mark that cannot be removed. Sources: https://help.brevo.com/hc/en-us/articles/208580669, https://www.brevo.com/en/free-smtp-server/
+- **Resend free plan:** 3,000 emails a month, 100 a day; official pricing page lists 3 domains on Free (some third-party pages say 1). Sources: https://resend.com/docs/knowledge-base/resend-sending-limits, https://www.resend.com/pricing
+- **Google Workspace (paid mailbox on your domain):** 2,000 messages a day per user (rolling 24 h; 500 for trial accounts); SMTP max 100 recipients per message; going over can suspend sending up to 24 h. Source: https://knowledge.workspace.google.com/admin/gmail/gmail-sending-limits-in-google-workspace
