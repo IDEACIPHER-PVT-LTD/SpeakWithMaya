@@ -91,10 +91,10 @@ The final review was a self-review by the author, not a fresh reviewer.
 - Visual checks:
   - the sample invoice PDF renders on one A4 page;
   - the Premium welcome and payment-failed emails match their boards (rendered with macOS Quick Look).
+- Real database (2026-12-13): migrations 040 and 041 applied to the local database, twice (re-running is safe). The real email store ran against it with a throwaway learner (removed afterwards). All checks passed: outbox queue, retry and duplicate keys; the marketing count; confirm, bounce and reset; matching an address in any case without wildcards; unsubscribe and resubscribe; welcome facts; invoice insert, duplicate refusal and read-back; the receipt-sweep and subscription queries.
 
 ## Not done yet
 
-- **Real database:** the store queries have not run against a real database. Docker wasn't running; the queries are tested only through the fake database. Start the local database and send one test payment through before production.
 - **No real Resend send:** that waits for your domain and key.
 - **Not tested in real mail apps:** the email layout hasn't been checked in Gmail or Outlook.
 - **No download link in the app yet:** the endpoint exists, but no screen shows a download button.

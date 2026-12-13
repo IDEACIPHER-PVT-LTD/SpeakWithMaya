@@ -93,10 +93,10 @@
   - junk confirm link → 400.
   - The process was stopped afterwards.
 - Visual check: the welcome, weekly report and a-week-away emails, rendered with macOS Quick Look, match their boards.
+- Real database (2026-12-13): migrations 040 and 041 applied to the local database, twice (re-running is safe). The real email store ran against it with a throwaway learner (removed afterwards). All checks passed: outbox queue, retry and duplicate keys; the marketing count; confirm, bounce and reset; matching an address in any case without wildcards; unsubscribe and resubscribe; welcome facts; invoice insert, duplicate refusal and read-back; the receipt-sweep and subscription queries.
 
 ## Not done yet
 
-- **Real database:** Docker wasn't running, so migration 041 and the store queries haven't run against a real database. Confirm and unsubscribe (which write to it) were tested only with the fake database.
 - **No real Resend send or webhook delivery:** that waits for your domain, key and webhook.
 - **Not tested in real mail apps:** Gmail and Outlook not checked, including how they show one-click unsubscribe.
 - **No email settings screen in the app:** "Manage emails" links to Account. Turning email categories on and off in the app is still to come.
