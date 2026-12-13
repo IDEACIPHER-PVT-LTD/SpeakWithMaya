@@ -18,7 +18,8 @@ function setup(now = NOW) {
   const clock = () => now;
   const inbox = new InboxService(inboxStore, events as any, clock);
   const svc = new NotificationsService(store, sender, inbox, events as any, clock);
-  const triggers = new NotificationTriggers(store, svc, inbox, clock);
+  const plans = { getPremiumConfig: async () => ({ name: 'Premium', priceLkr: 990, introPriceLkr: 490, introMonths: 1, hintsPerPeriod: 50 }) };
+  const triggers = new NotificationTriggers(store, svc, inbox, clock, plans as any);
   const types = () => inboxStore.rows.map((r) => `${r.type}:${r.surface}`);
   return { store, inboxStore, triggers, types };
 }
@@ -111,5 +112,34 @@ describe('NotificationTriggers.levelCompleted', () => {
     await triggers.levelCompleted(U, 2, null);
     await triggers.levelCompleted(U, 2, null);
     expect(inboxStore.rows).toHaveLength(1);
+  });
+});
+
+describe('NotificationTriggers hints', () => {
+  it('5 or fewer left after a spend: hints low, once a week', async () => {
+    const { triggers, inboxStore } = setup();
+    await triggers.hintSpent(U, 5);
+    await triggers.hintSpent(U, 4);
+    expect(inboxStore.rows.map((r) => [r.type, r.title])).toEqual([['hints_low', 'Only 5 hints left']]);
+  });
+
+  it('more than 5 or none left: nothing', async () => {
+    const { triggers, inboxStore } = setup();
+    await triggers.hintSpent(U, 6);
+    await triggers.hintSpent(U, 0);
+    expect(inboxStore.rows).toEqual([]);
+  });
+
+  it('a Starter learner out of hints in a call: the Premium hints nudge with the catalogue number', async () => {
+    const { triggers, inboxStore } = setup();
+    await triggers.hintRefused(U, true);
+    await triggers.hintRefused(U, true);
+    expect(inboxStore.rows.map((r) => [r.type, r.body])).toEqual([['out_of_hints', 'Premium includes 50 a month.']]);
+  });
+
+  it('a Premium learner out of hints: no upgrade nudge', async () => {
+    const { triggers, inboxStore } = setup();
+    await triggers.hintRefused(U, false);
+    expect(inboxStore.rows).toEqual([]);
   });
 });

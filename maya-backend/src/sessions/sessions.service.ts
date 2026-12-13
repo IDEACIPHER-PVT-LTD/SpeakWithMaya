@@ -4932,8 +4932,10 @@ STRICT SCRIPT RULES:
     };
     if (result.ok) {
       markOpen();
+      void this.triggers?.hintSpent(userId, after.hintsBalance + after.addonHintsBalance);
       return { allowed: true, source: result.source === 'addon' ? 'addon' : 'monthly', ...after };
     }
+    void this.triggers?.hintRefused(userId, !premium);
     return {
       allowed: false,
       source: 'none',

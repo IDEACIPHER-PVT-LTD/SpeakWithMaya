@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { computeXpByUser, levelForXp } from '../common/xp-calculator.js';
+import { PlanCatalogService } from '../billing/plan-catalog.service.js';
 import type { CatalogueCtx, CatalogueType } from './catalogue.js';
 import { InboxService } from './inbox.service.js';
 import { NOTIFICATION_STORE, type NotificationStore } from './notification-store.js';
@@ -9,6 +10,15 @@ import { colomboDate, practiceDays, streakEndingYesterday } from './practice.js'
 /** Streak lengths that get a message (approved doc, "Streak milestone"). */
 export const STREAK_MILESTONES = new Set([3, 7, 14, 30, 50, 100]);
 const DEFAULT_GOAL_MINUTES = 5;
+const HINTS_LOW_AT = 5;
+
+/** Monday (YYYY-MM-DD, Asia/Colombo) of the week that contains `now`. */
+function colomboWeek(now: Date): string {
+  const day = colomboDate(now);
+  const t = Date.parse(`${day}T00:00:00Z`);
+  const offset = (new Date(t).getUTCDay() + 6) % 7;
+  return new Date(t - offset * 86_400_000).toISOString().slice(0, 10);
+}
 /** Slack added to the call length when finding where the call started. */
 const CALL_START_SLACK_MS = 2 * 60_000;
 
@@ -27,6 +37,8 @@ export class NotificationTriggers {
     private readonly notifications: NotificationsService,
     private readonly inbox: InboxService,
     @Optional() @Inject(NOTIFICATIONS_CLOCK) private readonly clock: () => Date = () => new Date(),
+    /** Prices and hint counts shown in messages come only from the plan catalogue. */
+    @Optional() private readonly plans?: PlanCatalogService,
   ) {}
 
   /**
@@ -79,6 +91,24 @@ export class NotificationTriggers {
       if (level === 1 && (await this.store.planTier(userId)) === 'starter') {
         await this.notifications.notifyCatalogue(userId, 'level2_preview', ctx, { key: 'level2_preview:once' });
       }
+    });
+  }
+
+  /** After a hint is spent: `remaining` is monthly plus bought hints left. 1 to 5 left → hints low, once a week. */
+  async hintSpent(userId: string, remaining: number): Promise<void> {
+    if (remaining <= 0 || remaining > HINTS_LOW_AT) return;
+    await this.safely('hintSpent', async () => {
+      await this.notifications.notifyCatalogue(userId, 'hints_low', { hintsLeft: remaining }, { key: `hints_low:${colomboWeek(this.clock())}` });
+    });
+  }
+
+  /** A hint refused in a call. Starter learners get the Premium hints nudge, once a day. */
+  async hintRefused(userId: string, starter: boolean): Promise<void> {
+    if (!starter) return;
+    await this.safely('hintRefused', async () => {
+      const cfg = await this.plans?.getPremiumConfig();
+      if (!cfg) return; // no number to show
+      await this.notifications.notifyCatalogue(userId, 'out_of_hints', { hintsPerMonth: cfg.hintsPerPeriod }, { key: `out_of_hints:${colomboDate(this.clock())}` });
     });
   }
 
