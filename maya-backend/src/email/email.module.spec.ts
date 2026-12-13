@@ -59,6 +59,11 @@ describe('email link settings', () => {
     expect(createEmailSettings(cfg({ PUBLIC_API_URL: 'https://api.x.y/' })).apiOrigin).toBe('https://api.x.y');
   });
 
+  it('reads the Resend webhook secret, null when unset', () => {
+    expect(createEmailSettings(cfg({})).webhookSecret).toBeNull();
+    expect(createEmailSettings(cfg({ RESEND_WEBHOOK_SECRET: ' whsec_abc ' })).webhookSecret).toBe('whsec_abc');
+  });
+
   it('signs links with EMAIL_LINK_SECRET, else a secret derived from the Supabase key', () => {
     expect(createEmailSettings(cfg({ EMAIL_LINK_SECRET: 'abc' })).linkSecret).toBe('abc');
     const derived = createEmailSettings(cfg({ SUPABASE_SECRET_KEY: 'k1' })).linkSecret;

@@ -17,6 +17,8 @@ export interface EmailSettings {
   apiOrigin: string;
   /** HMAC secret for confirm and unsubscribe links. */
   linkSecret: string;
+  /** Resend webhook signing secret (`whsec_…`); null until set, and the webhook answers 503. */
+  webhookSecret?: string | null;
 }
 
 export const EMAIL_SETTINGS = Symbol('EMAIL_SETTINGS');

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { EMAIL_CLOCK, EmailController } from './email.controller.js';
 import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createClient } from '@supabase/supabase-js';
@@ -48,6 +49,7 @@ export function createEmailSettings(config: ConfigService): EmailSettings {
     workerEnabled: config.get<string>('EMAIL_WORKER') !== 'off',
     apiOrigin: (config.get<string>('PUBLIC_API_URL') || DEFAULT_API_ORIGIN).replace(/\/+$/, ''),
     linkSecret: linkSecretFrom(config),
+    webhookSecret: config.get<string>('RESEND_WEBHOOK_SECRET')?.trim() || null,
   };
 }
 
@@ -67,7 +69,9 @@ export function createReceiptSweepSettings(config: ConfigService): ReceiptSweepS
 }
 
 @Module({
+  controllers: [EmailController],
   providers: [
+    { provide: EMAIL_CLOCK, useValue: () => new Date() },
     EmailService,
     ReceiptSweep,
     { provide: RECEIPT_SWEEP_SETTINGS, inject: [ConfigService], useFactory: createReceiptSweepSettings },
