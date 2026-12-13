@@ -67,7 +67,8 @@ It also adds a receipt with a PDF invoice for every payment.
   - billing is never limited and cannot be turned off
 - **Marketing email:** at most 2 a week. Only to confirmed addresses. Billing email goes to every address that has not bounced.
 - **Language (user decision 2026-12-13):**
-  - In-app messages (bell, strip, For you, toast, sheets) are shown in Sinhala only, for every learner.
+  - In-app messages (bell, strip, For you, toast, sheets) are shown in Sinhala only, for every learner. The exception is the weekly report card and the Your week view, which stay in English as on the canvas.
+  - The weekly XP comes from the shared `computeXpByUser` with a 7-day start, so it always matches the leaderboard and the level badge. There is no new per-session XP column.
   - Push notifications use Maya's spoken Sinhala-English mix, for example "අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀". This is one text per type, not a choice per learner.
   - Email follows the learner's language (`languageOf`) until the user says otherwise.
   - The invoice PDF is English.

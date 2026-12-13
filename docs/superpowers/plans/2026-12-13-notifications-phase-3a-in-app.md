@@ -22,7 +22,7 @@ A message goes in-app instead of as a push while the learner is in the app.
 
 ## Global Constraints
 
-- **Language.** In-app message text (title, body, button) is Sinhala only, for every learner. The app's own chrome stays in the app's current language (English): "Notifications", "Mark all as read", "Today", "Earlier", "Messages stay here for 30 days." Push text is unchanged (one Sinhala-English mix text per type).
+- **Language.** In-app message text (title, body, button) is Sinhala only, for every learner, except the weekly report card, which stays in English as on the canvas (user, 2026-12-13). The app's own chrome stays in the app's current language (English): "Notifications", "Mark all as read", "Today", "Earlier", "Messages stay here for 30 days." Push text is unchanged (one Sinhala-English mix text per type).
 - **Kept 30 days.** Items older than 30 days are never returned and are deleted by the scheduler.
 - **Surfaces.**
   - `urgent` items cannot be dismissed. They leave only when resolved or expired.
@@ -143,20 +143,19 @@ git commit -m "feat(notifications): inbox table and store for in-app messages"
 - Produces:
 
 ```ts
-export interface WeekStats { days: number; minutes: number; practisedDays: string[] /* YYYY-MM-DD, Colombo */ ; from: string; to: string }
+export interface WeekStats { days: number; minutes: number; xp: number; practisedDays: string[] /* YYYY-MM-DD, Colombo */ ; from: string; to: string }
 export type InAppType = 'daily_reminder' | 'streak_risk' | 'winback_3d' | 'weekly_report' | 'admin_test';
 export interface InAppContent { surface: Surface; priority: number; title: string; body: string; cta: string | null; action: InboxAction | null; payload: Record<string, unknown> | null }
 export function inAppMessage(type: InAppType, ctx: { streak: number; daysAway: number; week?: WeekStats }): InAppContent;
-export const IN_APP_REVIEW_KEYS: readonly InAppType[]; // texts still waiting for a native check
 ```
 
 - [ ] **Step 1: Write the failing tests.**
   - `daily_reminder` → surface `bell`, title `'අද මායා එක්ක කතා කළේ නැද්ද තාම? 👀'`, `cta` null, action `{kind:'route',target:'/dashboard'}`.
   - `streak_risk` with streak 3 → surface `bell`, title `'ඔයාගේ දවස් 3ක streak එක නැති කරගන්න එපා! 🔥'`.
   - `winback_3d` with daysAway 3 → surface `bell`, body contains `'දවස් 3ක් වෙනවා නේද?'`.
-  - `weekly_report` with `{days:4, minutes:23, …}` → surface `foryou`, priority 30, title `'ඔයාගේ සතිය මායා එක්ක'`, body `'දවස් 4ක් · විනාඩි 23ක්'`, cta `'බලන්න'`, action `{kind:'week'}`, payload equals the week stats.
-  - `weekly_report` with 0 minutes → body `'මේ සතියේ තාම chat එකක් නැහැ. අද පටන් ගමුද?'`, cta `'Chat කරමු'`, action `{kind:'route',target:'/dashboard'}`.
-  - `IN_APP_REVIEW_KEYS` equals `['weekly_report']`. The new Sinhala needs the user's check; the other three reuse the approved push texts.
+  - `weekly_report` with `{days:4, minutes:23, xp:120, …}` → surface `foryou`, priority 30, title `'Your week with Maya'`, body `'4 days · 23 minutes · +120 XP'`, cta `'View'`, action `{kind:'week'}`, payload equals the week stats.
+  - `weekly_report` with 1 day, 1 minute, 0 XP → body `'1 day · 1 minute'` (XP left out when 0, singular forms).
+  - `weekly_report` with 0 minutes → body `"No chats yet this week. Let's start today."`, cta `'Start'`, action `{kind:'route',target:'/dashboard'}`.
 - [ ] **Step 2: Run it to make sure it fails.**
   - Run: `npx vitest run src/notifications/in-app-messages.spec.ts`
   - Expected: FAIL, module not found.
@@ -294,6 +293,7 @@ git commit -am "feat(notifications): inbox endpoints"
 
 **Files:**
 - Modify: `maya-backend/src/notifications/notification-scheduler.ts`
+- Modify: `maya-backend/src/notifications/notification-store.ts`, `notification-store.supabase.ts`, `notification-store.memory.ts` (`xpRows`)
 - Test: `maya-backend/src/notifications/notification-scheduler.spec.ts`
 
 **Interfaces:**
@@ -301,6 +301,7 @@ git commit -am "feat(notifications): inbox endpoints"
 - Produces: none new. `RunReport` gains `inApp: number` and `purged: number`.
 
 - [ ] **Step 1: Write the failing tests.**
+  - `weekly XP uses the shared XP rules`: seed one 10-minute session, one `xp_events` row of 20 and one passed roadmap level inside the week, plus one `xp_events` row of 50 from 8 days ago. `payload.xp === computeXpByUser(...)` for the week = 10×5 + 20 + the level XP, and the 8-day-old row is not counted.
   - `daily nudge goes through notify and lands in the bell`: after a run at the learner's hour, the inbox has one `daily_reminder` item.
   - `an online learner gets the item but no push`: the stub `isOnline` returns true → `sender.calls.length === 0`, `report.inApp === 1`.
   - `weekly report creates a For-you item with the week's numbers`: at Sunday 18:00, the item has surface `foryou` and payload `{days:3, minutes:15, practisedDays:[…3 dates], from, to}`, and the push is still sent (offline).
@@ -312,7 +313,7 @@ git commit -am "feat(notifications): inbox endpoints"
   - Replace both `sendToUser(userId, n)` calls with `notify(userId, {type, ctx, push: n})`.
   - Compute `WeekStats` from the sessions already loaded (`lastSevenDays` plus the practised dates).
   - Call `inbox.purge(now)` once per non-dry run.
-  - XP is not in `WeekStats`: sessions have no XP column. Ruling: the "Your week" view shows days, minutes and the week's dots, and leaves XP for Part B.
+  - Weekly XP: add `NotificationStore.xpRows(userIds: string[]): Promise<{ progressRows: XpProgressRow[]; sessionRows: XpSessionRow[]; xpEventRows: XpEventRow[] }>`. It selects the same columns the leaderboard reads (`auth.service.ts` around line 4926), restricted to these learners. Then call `computeXpByUser(rows, weekStartMs).period.get(userId) ?? 0` from `common/xp-calculator.ts`. There is no new XP column: the week's XP is always the same number the leaderboard and level badge use.
 - [ ] **Step 4: Run the backend suite.**
   - Run: `cd maya-backend && npx vitest run > /private/tmp/claude-502/s/550451499910/scratchpad/be-test.log 2>&1; tail -5 /private/tmp/claude-502/s/550451499910/scratchpad/be-test.log`
   - Expected: all pass (489 earlier, plus the new ones).
@@ -432,7 +433,7 @@ git commit -am "feat(notifications): bell with notifications sheet and desktop p
 - Create: `maya-frontend/src/components/notifications/inbox/message-strip.tsx` (phone; HomeStack board: 2 peek layers, min height 64, whole strip one `Pressable` running `runInboxAction`, CTA chip, ✕ 32 px only when `surface !== 'urgent'`)
 - Create: `maya-frontend/src/components/notifications/inbox/urgent-bar.tsx` (desktop full-width bar under the header; DesktopStrip board; red for type `payment_failed`, orange for `maintenance`, blue for anything else)
 - Create: `maya-frontend/src/components/notifications/inbox/for-you-card.tsx` (desktop card beside the hero, the hero's height, ‹ › arrows, dots, 88 px tinted picture, outline CTA)
-- Create: `maya-frontend/src/components/notifications/inbox/your-week.tsx` (`YourWeekHost`, which renders when `YourWeekStore` holds an item: a bottom sheet on phone and a 440 px right side panel on desktop; tiles for days and minutes; Monday–Sunday dots from `payload.practisedDays`; "Practise now" → `router.push('/dashboard')` and close)
+- Create: `maya-frontend/src/components/notifications/inbox/your-week.tsx` (`YourWeekHost`, which renders when `YourWeekStore` holds an item: a bottom sheet on phone and a 440 px right side panel on desktop; tiles for days, minutes and XP (the XP tile is hidden when 0); Monday–Sunday dots from `payload.practisedDays`; "Practise now" → `router.push('/dashboard')` and close)
 - Create: `maya-frontend/src/components/notifications/inbox/glass-toast-host.tsx` (`usePathname`; when `!isCallRoute(path)`, shows `InboxStore.shiftToast()` for 4000 ms; phone top, inset 12; desktop bottom 28 / right 28, width 380; `AccessibilityInfo.announceForAccessibility(title)`; reduced motion → no slide)
 - Modify: `maya-frontend/src/app/(tabs)/dashboard.tsx`
   - phone: `<MessageStrip/>` after the greeting, before the hero
@@ -473,8 +474,7 @@ git commit -am "feat(notifications): Home strip, desktop urgent bar and For-you 
   - the test counts (backend and frontend)
   - the manual checks and their results
   - the deploy order: migration 039 after 035–038, then the backend, then the frontend
-  - the rulings (no XP in Your week yet; app chrome in English; `pay`/`change_card` actions come in Part B)
-  - the Sinhala texts awaiting a native check (`IN_APP_REVIEW_KEYS`)
+  - the rulings (weekly XP from the shared XP calculator, no new column; the weekly card and the app chrome are in English; `pay`/`change_card` actions come in Part B)
 - [ ] **Step 2: Run both suites once more and record their last lines in the report.**
   - Run: `cd maya-backend && npx vitest run 2>&1 | tail -3; cd ../maya-frontend && npx vitest run 2>&1 | tail -3 && npx tsc --noEmit`
   - Expected: all pass, and tsc is clean.
