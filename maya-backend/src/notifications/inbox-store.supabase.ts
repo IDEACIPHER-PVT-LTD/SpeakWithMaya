@@ -41,7 +41,7 @@ export class SupabaseInboxStore implements InboxStore {
     if (error) throw new Error(`inbox store ${op} failed: ${error.message}`);
   }
 
-  async insert(item: NewInboxItem): Promise<InboxItem> {
+  async insert(item: NewInboxItem): Promise<InboxItem | null> {
     const { data, error } = await this.db
       .from(TABLE)
       .insert({
@@ -59,9 +59,11 @@ export class SupabaseInboxStore implements InboxStore {
         payload: item.payload,
         created_at: item.createdAt.toISOString(),
         expires_at: item.expiresAt?.toISOString() ?? null,
+        dedupe_key: item.dedupeKey ?? null,
       })
       .select(COLUMNS)
       .single();
+    if ((error as { code?: string } | null)?.code === '23505') return null; // same (learner, dedupe key)
     this.check('insert', error);
     return toItem(data);
   }

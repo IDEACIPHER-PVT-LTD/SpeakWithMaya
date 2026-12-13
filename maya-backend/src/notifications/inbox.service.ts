@@ -56,8 +56,11 @@ export class InboxService {
     @Optional() @Inject(INBOX_CLOCK) private readonly clock: () => Date = () => new Date(),
   ) {}
 
-  async add(item: NewInboxItem): Promise<InboxItemDto> {
-    const dto = toInboxDto(await this.store.insert(item));
+  /** Null when the learner already has this message (same dedupe key). */
+  async add(item: NewInboxItem): Promise<InboxItemDto | null> {
+    const stored = await this.store.insert(item);
+    if (!stored) return null;
+    const dto = toInboxDto(stored);
     this.events.notifyUser(item.userId, 'notification.new', { item: dto });
     return dto;
   }

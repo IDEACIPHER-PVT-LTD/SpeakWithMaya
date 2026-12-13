@@ -128,8 +128,14 @@ export class NotificationsService {
     const now = this.clock();
     const content = inAppMessage(input.type, input.ctx);
     const category = input.push?.category ?? IN_APP_CATEGORY[input.type];
+    // The kill switch stops every non-transactional message, in-app as well as push.
+    const killed = category !== 'transactional' && (await this.store.getKillSwitch());
     let logId: string | null = null;
     let push = 'none';
+    if (killed) {
+      if (input.push && !this.events.isOnline(userId)) await this.sendToUser(userId, input.push); // logs the skip
+      return { inboxId: null, push: 'skipped:kill_switch' };
+    }
     if (this.events.isOnline(userId)) {
       logId = await this.store.insertLog({
         userId,
@@ -158,8 +164,11 @@ export class NotificationsService {
       logId,
       createdAt: now,
       expiresAt: input.push?.expiresAt ?? expiryFor(input.type, now),
+      // Pushes that free their key (transient skips, failed sends) are retried by the next run;
+      // the inbox keeps its own key so those retries add no second item.
+      dedupeKey: input.push?.dedupeKey ? `${input.push.type}:${input.push.dedupeKey}` : null,
     });
-    return { inboxId: item.id, push };
+    return { inboxId: item?.id ?? null, push };
   }
 
   /**

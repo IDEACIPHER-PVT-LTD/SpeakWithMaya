@@ -518,3 +518,55 @@ describe('NotificationsService.notify', () => {
     expect(inboxStore.rows[0]).toMatchObject({ surface: 'toast', type: 'admin_test' });
   });
 });
+
+describe('NotificationsService.notify review fixes', () => {
+  const push = (now: Date) => ({
+    type: 'daily_reminder',
+    category: 'reminders' as const,
+    cooldownHours: 20,
+    message: MSG,
+    dedupeKey: 'daily_reminder:2026-12-12',
+    expiresAt: expiryFor('daily_reminder', now),
+  });
+  const input = () => ({ type: 'daily_reminder' as const, ctx: { streak: 0, daysAway: 0 }, push: push(NOON) });
+
+  it('a retried run after a recently_active skip adds no second item', async () => {
+    const { svc, store, inboxStore } = setup();
+    await store.upsertDevice(U, 'web', 'tok-1');
+    store.practice.set(U, new Date(NOON.getTime() - 30 * 60_000)); // practised 30 min ago
+    expect((await svc.notify(U, input())).push).toBe('skipped:recently_active');
+    await svc.notify(U, input());
+    expect(inboxStore.rows).toHaveLength(1);
+  });
+
+  it('a failed send retried later adds no second item', async () => {
+    const { svc, store, inboxStore } = setup(new ScriptedSender(() => ({ ok: false, dead: false })));
+    await store.upsertDevice(U, 'web', 'tok-1');
+    expect((await svc.notify(U, input())).push).toBe('failed');
+    await svc.notify(U, input());
+    expect(inboxStore.rows).toHaveLength(1);
+  });
+
+  it('kill switch on: an online learner gets no item', async () => {
+    const { svc, store, inboxStore } = setup(new ScriptedSender(), NOON, true);
+    store.killSwitch = true;
+    const r = await svc.notify(U, input());
+    expect(r.push).toBe('skipped:kill_switch');
+    expect(inboxStore.rows).toHaveLength(0);
+  });
+
+  it('kill switch on: an offline learner gets no item either', async () => {
+    const { svc, store, inboxStore } = setup();
+    await store.upsertDevice(U, 'web', 'tok-1');
+    store.killSwitch = true;
+    await svc.notify(U, input());
+    expect(inboxStore.rows).toHaveLength(0);
+  });
+
+  it('kill switch does not stop transactional messages (admin test)', async () => {
+    const { svc, store, inboxStore } = setup(new ScriptedSender(), NOON, true);
+    store.killSwitch = true;
+    await svc.notify(U, { type: 'admin_test', ctx: { streak: 0, daysAway: 0 }, push: { ...push(NOON), type: 'admin_test', category: 'transactional', dedupeKey: undefined } });
+    expect(inboxStore.rows).toHaveLength(1);
+  });
+});

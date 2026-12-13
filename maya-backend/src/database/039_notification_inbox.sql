@@ -24,8 +24,15 @@ CREATE TABLE IF NOT EXISTS public.notification_inbox (
   expires_at   TIMESTAMPTZ NULL,
   read_at      TIMESTAMPTZ NULL,
   dismissed_at TIMESTAMPTZ NULL,
-  resolved_at  TIMESTAMPTZ NULL
+  resolved_at  TIMESTAMPTZ NULL,
+  dedupe_key   TEXT        NULL
 );
+
+-- One item per (learner, dedupe key): a retried scheduler run never adds the same message twice.
+ALTER TABLE public.notification_inbox ADD COLUMN IF NOT EXISTS dedupe_key TEXT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS notification_inbox_dedupe_idx
+  ON public.notification_inbox (user_id, dedupe_key)
+  WHERE dedupe_key IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS notification_inbox_user_created_idx
   ON public.notification_inbox (user_id, created_at DESC);

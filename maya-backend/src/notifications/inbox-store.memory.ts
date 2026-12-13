@@ -6,9 +6,16 @@ type Row = InboxItem & { userId: string };
 export class MemoryInboxStore implements InboxStore {
   readonly rows: Row[] = [];
   private nextId = 1;
+  private keys = new Set<string>();
 
-  async insert(item: NewInboxItem): Promise<InboxItem> {
-    const row: Row = { ...item, id: `inbox-${this.nextId++}`, readAt: null, dismissedAt: null, resolvedAt: null };
+  async insert(item: NewInboxItem): Promise<InboxItem | null> {
+    if (item.dedupeKey) {
+      const key = `${item.userId}|${item.dedupeKey}`;
+      if (this.keys.has(key)) return null;
+      this.keys.add(key);
+    }
+    const { dedupeKey: _key, ...rest } = item;
+    const row: Row = { ...rest, id: `inbox-${this.nextId++}`, readAt: null, dismissedAt: null, resolvedAt: null };
     this.rows.push(row);
     return strip(row);
   }

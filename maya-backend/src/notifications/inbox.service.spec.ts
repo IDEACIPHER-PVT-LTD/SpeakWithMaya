@@ -43,14 +43,14 @@ const item = (over: Partial<NewInboxItem> = {}): NewInboxItem => ({
 describe('InboxService', () => {
   it('add stores the item and emits notification.new to the learner', async () => {
     const { svc, events } = setup();
-    const dto = await svc.add(item());
+    const dto = (await svc.add(item()))!;
     expect(dto).toMatchObject({ title: 'T', read: false, dismissed: false, createdAt: NOW.toISOString(), expiresAt: null });
     expect(events.sent).toEqual([{ userId: 'u1', type: 'notification.new', extra: { item: dto } }]);
   });
 
   it('read emits notification.changed only when something changed', async () => {
     const { svc, events } = setup();
-    const dto = await svc.add(item());
+    const dto = (await svc.add(item()))!;
     events.sent.length = 0;
     await svc.read('u1', dto.id);
     await svc.read('u1', dto.id);
@@ -59,8 +59,8 @@ describe('InboxService', () => {
 
   it('readAll emits one event with every changed id', async () => {
     const { svc, events } = setup();
-    const a = await svc.add(item());
-    const b = await svc.add(item());
+    const a = (await svc.add(item()))!;
+    const b = (await svc.add(item()))!;
     events.sent.length = 0;
     await svc.readAll('u1');
     await svc.readAll('u1');
@@ -69,11 +69,11 @@ describe('InboxService', () => {
 
   it("dismiss of an urgent item returns 'urgent' and emits nothing", async () => {
     const { svc, events } = setup();
-    const dto = await svc.add(item({ surface: 'urgent' }));
+    const dto = (await svc.add(item({ surface: 'urgent' })))!;
     events.sent.length = 0;
     expect(await svc.dismiss('u1', dto.id)).toBe('urgent');
     expect(events.sent).toEqual([]);
-    const other = await svc.add(item({ surface: 'foryou' }));
+    const other = (await svc.add(item({ surface: 'foryou' })))!;
     events.sent.length = 0;
     expect(await svc.dismiss('u1', other.id)).toBe('ok');
     expect(events.sent).toEqual([{ userId: 'u1', type: 'notification.changed', extra: { ids: [other.id], dismissed: true } }]);
@@ -81,7 +81,7 @@ describe('InboxService', () => {
 
   it('list counts unread items only', async () => {
     const { svc } = setup();
-    const a = await svc.add(item());
+    const a = (await svc.add(item()))!;
     await svc.add(item());
     await svc.read('u1', a.id);
     const view = await svc.list('u1');
@@ -91,7 +91,7 @@ describe('InboxService', () => {
 
   it('resolve emits the resolved ids', async () => {
     const { svc, events } = setup();
-    const a = await svc.add(item({ surface: 'urgent', groupKey: 'maya-maintenance' }));
+    const a = (await svc.add(item({ surface: 'urgent', groupKey: 'maya-maintenance' })))!;
     events.sent.length = 0;
     await svc.resolve('u1', 'maya-maintenance');
     expect(events.sent).toEqual([{ userId: 'u1', type: 'notification.changed', extra: { ids: [a.id], resolved: true } }]);

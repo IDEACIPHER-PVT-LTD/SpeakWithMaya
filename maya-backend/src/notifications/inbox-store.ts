@@ -24,9 +24,11 @@ export interface NewInboxItem {
   payload: Record<string, unknown> | null;
   createdAt: Date;
   expiresAt: Date | null;
+  /** At most one item per (learner, key): the push's dedupe key, so retried runs add nothing. */
+  dedupeKey?: string | null;
 }
 
-export interface InboxItem extends Omit<NewInboxItem, 'userId'> {
+export interface InboxItem extends Omit<NewInboxItem, 'userId' | 'dedupeKey'> {
   id: string;
   readAt: Date | null;
   dismissedAt: Date | null;
@@ -38,7 +40,8 @@ export const INBOX_KEEP_MS = 30 * 24 * 3_600_000;
 
 /** Storage for the in-app inbox (migration 039; Supabase in production, memory in tests). */
 export interface InboxStore {
-  insert(item: NewInboxItem): Promise<InboxItem>;
+  /** Null when an item with the same (learner, dedupe key) already exists. */
+  insert(item: NewInboxItem): Promise<InboxItem | null>;
   /** Not resolved, not expired at `now`, created after `now - 30 days`; newest first. */
   list(userId: string, now: Date): Promise<InboxItem[]>;
   /** True if it changed (the learner's own unread item). */

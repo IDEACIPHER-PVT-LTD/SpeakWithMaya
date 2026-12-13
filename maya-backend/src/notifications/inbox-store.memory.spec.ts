@@ -29,11 +29,11 @@ describe('MemoryInboxStore', () => {
   it('list leaves out expired, resolved and 30-day-old items, newest first', async () => {
     const s = new MemoryInboxStore();
     await s.insert(item({ expiresAt: new Date(now.getTime() - DAY) }));
-    const resolved = await s.insert(item({ groupKey: 'g-resolved' }));
+    const resolved = (await s.insert(item({ groupKey: 'g-resolved' })))!;
     await s.resolve('u1', 'g-resolved', now);
     await s.insert(item({ createdAt: new Date(now.getTime() - 31 * DAY) }));
-    const fresh = await s.insert(item({ title: 'fresh' }));
-    const older = await s.insert(item({ title: 'older', createdAt: new Date(now.getTime() - 2 * DAY) }));
+    const fresh = (await s.insert(item({ title: 'fresh' })))!;
+    const older = (await s.insert(item({ title: 'older', createdAt: new Date(now.getTime() - 2 * DAY) })))!;
     const list = await s.list('u1', now);
     expect(list.map((i) => i.id)).toEqual([fresh.id, older.id]);
     expect(list.some((i) => i.id === resolved.id)).toBe(false);
@@ -41,8 +41,8 @@ describe('MemoryInboxStore', () => {
 
   it('dismiss refuses urgent items', async () => {
     const s = new MemoryInboxStore();
-    const urgent = await s.insert(item({ surface: 'urgent' }));
-    const foryou = await s.insert(item({ surface: 'foryou' }));
+    const urgent = (await s.insert(item({ surface: 'urgent' })))!;
+    const foryou = (await s.insert(item({ surface: 'foryou' })))!;
     expect(await s.dismiss('u1', urgent.id, now)).toBe('urgent');
     expect((await s.list('u1', now)).find((i) => i.id === urgent.id)?.dismissedAt).toBeNull();
     expect(await s.dismiss('u1', foryou.id, now)).toBe('ok');
@@ -51,23 +51,23 @@ describe('MemoryInboxStore', () => {
 
   it('markReadByLog marks the item with that log id', async () => {
     const s = new MemoryInboxStore();
-    const a = await s.insert(item({ logId: 'log-1' }));
+    const a = (await s.insert(item({ logId: 'log-1' })))!;
     expect(await s.markReadByLog('u1', 'log-1', now)).toBe(a.id);
     expect(await s.markReadByLog('u1', 'log-1', now)).toBeNull();
   });
 
   it('markAllRead returns only the ids it changed', async () => {
     const s = new MemoryInboxStore();
-    const a = await s.insert(item());
-    const b = await s.insert(item());
+    const a = (await s.insert(item()))!;
+    const b = (await s.insert(item()))!;
     await s.markRead('u1', a.id, now);
     expect(await s.markAllRead('u1', now)).toEqual([b.id]);
   });
 
   it('resolve sets resolvedAt on every unresolved item with the group key', async () => {
     const s = new MemoryInboxStore();
-    const a = await s.insert(item({ groupKey: 'g' }));
-    const b = await s.insert(item({ groupKey: 'g' }));
+    const a = (await s.insert(item({ groupKey: 'g' })))!;
+    const b = (await s.insert(item({ groupKey: 'g' })))!;
     await s.insert(item({ groupKey: 'other' }));
     expect((await s.resolve('u1', 'g', now)).sort()).toEqual([a.id, b.id].sort());
     expect(await s.resolve('u1', 'g', now)).toEqual([]);
@@ -76,7 +76,7 @@ describe('MemoryInboxStore', () => {
 
   it("a learner cannot touch another learner's item", async () => {
     const s = new MemoryInboxStore();
-    const a = await s.insert(item());
+    const a = (await s.insert(item()))!;
     expect(await s.markRead('u2', a.id, now)).toBe(false);
     expect(await s.dismiss('u2', a.id, now)).toBe('not_found');
     expect(await s.markRead('u1', a.id, now)).toBe(true);
@@ -88,5 +88,16 @@ describe('MemoryInboxStore', () => {
     await s.insert(item({ createdAt: new Date(now.getTime() - 31 * DAY) }));
     await s.insert(item());
     expect(await s.purge(new Date(now.getTime() - 30 * DAY))).toBe(1);
+  });
+});
+
+describe('MemoryInboxStore dedupe', () => {
+  it('a second item with the same dedupe key is refused (null)', async () => {
+    const s = new MemoryInboxStore();
+    expect(await s.insert(item({ dedupeKey: 'daily_reminder:2026-12-13' }))).not.toBeNull();
+    expect(await s.insert(item({ dedupeKey: 'daily_reminder:2026-12-13' }))).toBeNull();
+    expect(await s.insert(item({ dedupeKey: 'daily_reminder:2026-12-13', userId: 'u2' }))).not.toBeNull();
+    expect(await s.insert(item({ dedupeKey: null }))).not.toBeNull();
+    expect(await s.insert(item({ dedupeKey: null }))).not.toBeNull();
   });
 });

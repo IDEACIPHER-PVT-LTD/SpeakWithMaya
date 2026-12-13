@@ -78,3 +78,15 @@ describe('SupabaseInboxStore', () => {
     await expect(new SupabaseInboxStore(db).list('u1', now)).rejects.toThrow('no table');
   });
 });
+
+describe('SupabaseInboxStore dedupe', () => {
+  const base = {
+    userId: 'u1', type: 't', category: 'reminders' as const, surface: 'bell' as const, priority: 0, title: 'T', body: 'B',
+    cta: null, action: null, groupKey: 'g', logId: null, payload: null, createdAt: now, expiresAt: null, dedupeKey: 'k',
+  };
+  it('sends the dedupe key and returns null on a unique-key conflict', async () => {
+    const { db, calls } = fakeDb({ data: null, error: { code: '23505', message: 'dup' } });
+    expect(await new SupabaseInboxStore(db).insert(base)).toBeNull();
+    expect(calls.find(([op]) => op === 'insert')?.[1][0]).toMatchObject({ dedupe_key: 'k' });
+  });
+});
