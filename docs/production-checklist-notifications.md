@@ -100,6 +100,14 @@ Phones also need a new EAS build: push uses native code.
 - [ ] Real emails: welcome, receipt with the PDF invoice, payment failed, weekly report, and an admin message with "Also send by email".
   - Check them in Gmail and Outlook, including one-click unsubscribe.
 - [ ] A bounce and a spam complaint arrive through the Resend webhook.
+  - **Checked locally on 2026-12-14:** a second backend with a test secret was sent events signed the way Resend signs them. All behaved correctly:
+    - wrong signature: refused (401)
+    - an event older than 5 minutes: refused (401)
+    - soft bounce: ignored
+    - hard bounce, with the address in different capitals: email stopped for that learner
+    - spam complaint: learner unsubscribed from weekly reports, reminders, and news and offers
+    - "delivered" event: ignored
+  - **Still to do for real:** once the webhook is set up, send to `bounced@resend.dev` and `complained@resend.dev` from the Resend dashboard or the API. Then check that the webhook calls arrive and the learner is marked.
 - [ ] Admin pages with real data: Notifications (all tabs, Send message, scheduled messages), Maintenance & SMS, and the Analytics › Notifications tab.
 - [ ] The 10% holdout and the engagement numbers look sensible after a week of real sends.
 
