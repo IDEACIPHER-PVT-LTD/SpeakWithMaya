@@ -2381,32 +2381,25 @@ function CurrentPlanCard({
             )}
 
             {isPro && !isTrialing && !isPastDue && (
-              <Pressable
+              <MayaPrimaryButton
+                label="Buy More Hints"
                 onPress={onGetExtraTime}
-                style={({ pressed }) => [
-                  styles.planUpgradeBtn,
-                  pressed && styles.buttonPressed,
-                ]}
-              >
-                <Ionicons name="bulb-outline" size={18} color="#FFFFFF" />
-                <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>Buy More Hints</Text>
-              </Pressable>
+                icon={<Ionicons name="bulb-outline" size={18} color="#FFFFFF" />}
+                height={52}
+                borderRadius={14}
+                showArrow={false}
+              />
             )}
 
             {showUpgradeButton && (
-              <Pressable
+              <MayaPrimaryButton
+                label={upgradeLabel}
                 onPress={onUpgrade}
-                style={({ pressed }) => [
-                  styles.planUpgradeBtn,
-                  pressed && styles.buttonPressed,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={upgradeLabel}
-              >
-                <CrownNavIcon color="#FFFFFF" size={19} />
-                <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>{upgradeLabel}</Text>
-                <Feather name="chevron-right" size={18} color="#FFFFFF" style={{ marginLeft: 8 }} />
-              </Pressable>
+                icon={<CrownNavIcon color="#FFFFFF" size={19} />}
+                height={52}
+                borderRadius={14}
+                showArrow
+              />
             )}
           </>
         )}
