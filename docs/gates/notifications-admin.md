@@ -2,7 +2,7 @@
 
 **Branch:** `feat/notifications-foundations` (local, not pushed)
 **Scope (your answers, 13 Dec 2026):** edit the push and in-app text of the automatic messages; send custom messages by push and in-app to everyone active recently, by plan, to learners who are away, or to one learner. Emails keep the text in the code.
-**Status:** built and tested against the local database with the fake push sender. The page hasn't been opened in a running app yet.
+**Status: APPROVED by the product owner on 2026-12-14.** Built and tested against the local database with the fake push sender; merged into `development` in PR #49. Not yet checked with real data.
 
 ## What was built
 
@@ -69,7 +69,7 @@ streak_milestone, level_complete, payment_failed, premium_ending, intro_ending, 
 - Same rules as the other non-essential email: learners with an email address only; outside Sri Lanka only once confirmed; unsubscribe link and one-click unsubscribe; held between 9 PM and 8 AM; at most 2 such emails a learner a week (shared with weekly reports and reminders).
 - New email setting **News and offers** (Account › Notifications, the unsubscribe pages and spam complaints), so learners can stop these and keep weekly reports. Migration **046**.
 - The Sent list shows how each send's emails went (sent, not sent, waiting, failed). Plan: Resend Pro (user, 2026-12-14); the free plan's 100 a day would spread a big send over days.
-- **Draft wording (needs your OK):** the switch hints in Send message and the scheduled-message editor; the email footer "You get this because you get news and offers from Maya." with "Stop news and offers"; the app's setting "News and offers / New features and special offers from Maya, now and then."; the unsubscribe pages' "news and offer emails".
+- **Wording (approved by the user on 2026-12-14):** the switch hints in Send message and the scheduled-message editor; the email footer "You get this because you get news and offers from Maya." with "Stop news and offers"; the app's setting "News and offers / New features and special offers from Maya, now and then."; the unsubscribe pages' "news and offer emails".
 - Checks: backend 901 passed, frontend 94 passed, tsc and eslint clean on changed files. On the local backend: a message with email to one learner was queued as a news email and skipped for "no email address"; the test rows were then removed. No real email sent.
 
 ## Limits

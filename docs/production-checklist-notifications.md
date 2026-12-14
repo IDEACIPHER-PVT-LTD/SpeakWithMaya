@@ -6,19 +6,13 @@ Status on 2026-12-14: everything is built and tested locally with the fake push 
 
 ## 1. Sign-offs
 
-- [x] Phase 3 parts A, B, C1 and C2: approved on 2026-12-14.
-- [ ] Approve the admin pages (`docs/gates/notifications-admin.md`).
-- [ ] Approve the draft wording for "Also send by email":
-  - the switch hints in admin
-  - the email footer
-  - the "News and offers" setting in the app
-  - the unsubscribe pages
-
-  See `docs/gates/notifications-admin.md`.
-- [ ] Approve the talk-time card captions "talk time" and "hints left" (Home on phones and the desktop sidebar).
-- [ ] Confirm the prices in the welcome email's 20% box match the plan: LKR 2,880 a month for 3 months, then LKR 3,600.
-
-Already approved on 2026-12-14: the 12 English automatic messages, the email texts, and the Sinhala in-app texts (two reworded).
+All approved by the product owner on 2026-12-14:
+- [x] Phase 3 parts A, B, C1 and C2
+- [x] the admin pages (`docs/gates/notifications-admin.md`)
+- [x] the "Also send by email" wording: the switch hints in admin, the email footer, the "News and offers" setting in the app and the unsubscribe pages
+- [x] the talk-time card captions "talk time" and "hints left" (Home on phones and the desktop sidebar)
+- [x] the prices in the welcome email's 20% box: LKR 2,880 a month for 3 months, then LKR 3,600
+- [x] the 12 English automatic messages, the email texts, and the Sinhala in-app texts (two reworded)
 
 ## 2. Database (Supabase, production)
 
