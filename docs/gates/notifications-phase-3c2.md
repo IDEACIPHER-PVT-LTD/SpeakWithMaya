@@ -1,9 +1,9 @@
 # Gate: Notifications Phase 3, Part C2 (account email)
 
-**Branch:** `feat/notifications-foundations` (local, not pushed)
+**Branch:** `feat/notifications-foundations` (merged into `development`, PR #49)
 **Plan:** `docs/superpowers/plans/2026-12-13-notifications-phase-3c2-account-email.md`
 **Spec:** `docs/superpowers/specs/2026-12-13-notifications-phase-3-design.md` (Part C)
-**Status:** built and tested with the fake sender. No real email has been sent yet.
+**Status: APPROVED by the product owner on 2026-12-14.** Merged into `development` in PR #49. Nothing has been sent for real yet.
 
 ## What was built
 

@@ -1,6 +1,8 @@
 # Gate report: Notifications Phase 3 Part B (the rest of the catalogue)
 
-Plan: `docs/superpowers/plans/2026-12-13-notifications-phase-3b-catalogue.md`. Spec: `docs/superpowers/specs/2026-12-13-notifications-phase-3-design.md` (Part B). Branch `feat/notifications-foundations` (local, not pushed).
+**Status: APPROVED by the product owner on 2026-12-14.** Merged into `development` in PR #49. Nothing has been sent for real yet.
+
+Plan: `docs/superpowers/plans/2026-12-13-notifications-phase-3b-catalogue.md`. Spec: `docs/superpowers/specs/2026-12-13-notifications-phase-3-design.md` (Part B). Branch `feat/notifications-foundations` (merged into `development`, PR #49).
 
 ## What now works
 
