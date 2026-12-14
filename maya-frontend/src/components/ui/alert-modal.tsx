@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
+import { MayaPrimaryButton } from '@/components/ui/maya-primary-button';
 
 export type AlertType = 'success' | 'error' | 'warning' | 'info';
 
@@ -335,14 +336,16 @@ export function AlertHost() {
     info: { bg: '#EAF0FF', fg: '#2B5BFF', icon: 'information-circle-outline' },
   };
   const palette = TONES[tone] ?? TONES.info;
-  const primaryColor = config.isDestructive || (!config.isConfirm && config.type === 'error') ? '#DC2626' : '#2B5BFF';
 
-  const primaryButton = (
+  // Normal actions use the app's main button; red (destructive) actions stay a plain
+  // red button, since the main button's blue glow and shimmer would not fit "Log Out" or "Delete".
+  const useRedButton = config.isDestructive || (!config.isConfirm && config.type === 'error');
+  const primaryButton = useRedButton ? (
     <Pressable
       style={({ pressed }) => [
         styles.button,
         isPhone ? styles.buttonPhone : styles.buttonDesktop,
-        { backgroundColor: primaryColor },
+        { backgroundColor: '#DC2626' },
         pressed && styles.buttonPressed,
       ]}
       onPress={handleConfirm}
@@ -351,6 +354,16 @@ export function AlertHost() {
     >
       <Text style={styles.primaryButtonText}>{config.confirmText}</Text>
     </Pressable>
+  ) : (
+    <MayaPrimaryButton
+      label={config.confirmText}
+      onPress={handleConfirm}
+      showArrow={false}
+      height={isPhone ? 46 : 42}
+      borderRadius={12}
+      style={isPhone ? undefined : styles.mainButtonDesktop}
+      textStyle={styles.mainButtonText}
+    />
   );
 
   const cancelButton = config.isConfirm ? (
@@ -562,6 +575,13 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     backgroundColor: '#F1F5F9',
+  },
+  mainButtonDesktop: {
+    width: 'auto',
+    minWidth: 104,
+  },
+  mainButtonText: {
+    fontSize: 15,
   },
   cancelButtonText: {
     ...fontStyle('inter', 'semiBold'),
