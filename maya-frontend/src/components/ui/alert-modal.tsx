@@ -8,6 +8,7 @@ import {
   Platform,
   Animated,
   Easing,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
@@ -31,6 +32,8 @@ export interface AlertConfig {
   confirmText: string;
   cancelText: string;
   isDestructive?: boolean;
+  /** Optional Ionicons name for the popup's icon; defaults to one per type. */
+  icon?: React.ComponentProps<typeof Ionicons>['name'];
   resolve?: (value: boolean) => void;
 }
 
@@ -109,6 +112,7 @@ export const mayaAlert = {
     cancelText?: string;
     type?: AlertType;
     isDestructive?: boolean;
+    icon?: AlertConfig['icon'];
   }): Promise<boolean> => {
     return new Promise((resolve) => {
       currentConfig = {
@@ -120,6 +124,7 @@ export const mayaAlert = {
         confirmText: options.confirmText || 'Confirm',
         cancelText: options.cancelText || 'Cancel',
         isDestructive: options.isDestructive,
+        icon: options.icon,
         resolve: (val: boolean) => resolve(val),
       };
       alertListeners.forEach((l) => l(currentConfig));
@@ -138,6 +143,21 @@ export function AlertHost() {
   const toastTranslateY = useRef(new Animated.Value(-24)).current;
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const useNative = Platform.OS !== 'web';
+  const { width: windowWidth } = useWindowDimensions();
+  const isPhone = windowWidth < 768;
+  const [cardScale] = useState(() => new Animated.Value(1));
+  const [cardOpacity] = useState(() => new Animated.Value(1));
+
+  // Card opens with a quick, gentle scale-up.
+  useEffect(() => {
+    if (!config.visible) return;
+    cardScale.setValue(0.96);
+    cardOpacity.setValue(0);
+    Animated.parallel([
+      Animated.spring(cardScale, { toValue: 1, tension: 160, friction: 14, useNativeDriver: useNative }),
+      Animated.timing(cardOpacity, { toValue: 1, duration: 140, easing: Easing.out(Easing.quad), useNativeDriver: useNative }),
+    ]).start();
+  }, [config.visible, config.title, config.message, cardScale, cardOpacity, useNative]);
 
   useEffect(() => {
     const listener: AlertListener = (newConfig) => {
@@ -306,43 +326,48 @@ export function AlertHost() {
     if (res) res(false);
   };
 
-  const renderIcon = () => {
-    switch (config.type) {
-      case 'success':
-        return (
-          <View style={[styles.iconAura, { backgroundColor: 'rgba(34, 197, 94, 0.15)' }]}>
-            <View style={[styles.iconInner, { backgroundColor: '#DCFCE7' }]}>
-              <Ionicons name="checkmark-circle" size={34} color="#16A34A" />
-            </View>
-          </View>
-        );
-      case 'warning':
-        return (
-          <View style={[styles.iconAura, { backgroundColor: 'rgba(217, 119, 6, 0.15)' }]}>
-            <View style={[styles.iconInner, { backgroundColor: '#FEF3C7' }]}>
-              <Ionicons name="alert-circle" size={34} color="#D97706" />
-            </View>
-          </View>
-        );
-      case 'error':
-        return (
-          <View style={[styles.iconAura, { backgroundColor: 'rgba(220, 38, 38, 0.15)' }]}>
-            <View style={[styles.iconInner, { backgroundColor: '#FEE2E2' }]}>
-              <Ionicons name="close-circle" size={34} color="#DC2626" />
-            </View>
-          </View>
-        );
-      case 'info':
-      default:
-        return (
-          <View style={[styles.iconAura, { backgroundColor: 'rgba(37, 99, 235, 0.15)' }]}>
-            <View style={[styles.iconInner, { backgroundColor: '#EFF6FF' }]}>
-              <Ionicons name="information-circle" size={34} color="#2563EB" />
-            </View>
-          </View>
-        );
-    }
+  // Colour follows the action: destructive confirms are red whatever their type.
+  const tone = config.isDestructive ? 'error' : config.type;
+  const TONES: Record<AlertType, { bg: string; fg: string; icon: AlertConfig['icon'] }> = {
+    success: { bg: '#DCFCE7', fg: '#16A34A', icon: 'checkmark-circle-outline' },
+    warning: { bg: '#FEF3C7', fg: '#D97706', icon: 'alert-circle-outline' },
+    error: { bg: '#FEE2E2', fg: '#DC2626', icon: config.isDestructive ? 'alert-circle-outline' : 'close-circle-outline' },
+    info: { bg: '#EAF0FF', fg: '#2B5BFF', icon: 'information-circle-outline' },
   };
+  const palette = TONES[tone] ?? TONES.info;
+  const primaryColor = config.isDestructive || (!config.isConfirm && config.type === 'error') ? '#DC2626' : '#2B5BFF';
+
+  const primaryButton = (
+    <Pressable
+      style={({ pressed }) => [
+        styles.button,
+        isPhone ? styles.buttonPhone : styles.buttonDesktop,
+        { backgroundColor: primaryColor },
+        pressed && styles.buttonPressed,
+      ]}
+      onPress={handleConfirm}
+      accessibilityRole="button"
+      accessibilityLabel={config.confirmText}
+    >
+      <Text style={styles.primaryButtonText}>{config.confirmText}</Text>
+    </Pressable>
+  );
+
+  const cancelButton = config.isConfirm ? (
+    <Pressable
+      style={({ pressed }) => [
+        styles.button,
+        isPhone ? styles.buttonPhone : styles.buttonDesktop,
+        styles.cancelButton,
+        pressed && styles.buttonPressed,
+      ]}
+      onPress={handleCancel}
+      accessibilityRole="button"
+      accessibilityLabel={config.cancelText}
+    >
+      <Text style={styles.cancelButtonText}>{config.cancelText}</Text>
+    </Pressable>
+  ) : null;
 
   return (
     <>
@@ -360,59 +385,26 @@ export function AlertHost() {
           accessibilityLabel="Dismiss modal"
         />
 
-        <View style={styles.card}>
-          {/* Header Graphic */}
-          <View style={styles.headerGraphicBox}>{renderIcon()}</View>
+        <Animated.View
+          style={[styles.card, { opacity: cardOpacity, transform: [{ scale: cardScale }] }]}
+          accessibilityRole="alert"
+        >
+          <View style={styles.headerRow}>
+            <View style={[styles.iconBox, { backgroundColor: palette.bg }]}>
+              <Ionicons name={config.icon ?? palette.icon} size={22} color={palette.fg} />
+            </View>
+            <Text style={styles.titleText}>{config.title}</Text>
+          </View>
 
-          {/* Title */}
-          <Text style={styles.titleText}>{config.title}</Text>
-
-          {/* Message */}
           <Text style={styles.messageText}>{config.message}</Text>
 
-          {/* Action Buttons */}
-          {config.isConfirm ? (
-            <View style={styles.confirmButtonsRow}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.cancelButton,
-                  pressed && styles.buttonPressed,
-                ]}
-                onPress={handleCancel}
-                accessibilityRole="button"
-                accessibilityLabel={config.cancelText}
-              >
-                <Text style={styles.cancelButtonText}>{config.cancelText}</Text>
-              </Pressable>
-
-              <Pressable
-                style={({ pressed }) => [
-                  styles.confirmButton,
-                  config.isDestructive && { backgroundColor: '#DC2626' },
-                  pressed && styles.buttonPressed,
-                ]}
-                onPress={handleConfirm}
-                accessibilityRole="button"
-                accessibilityLabel={config.confirmText}
-              >
-                <Text style={styles.confirmButtonText}>{config.confirmText}</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <Pressable
-              style={({ pressed }) => [
-                styles.singlePrimaryButton,
-                config.type === 'error' && { backgroundColor: '#DC2626' },
-                pressed && styles.buttonPressed,
-              ]}
-              onPress={handleConfirm}
-              accessibilityRole="button"
-              accessibilityLabel={config.confirmText}
-            >
-              <Text style={styles.singlePrimaryButtonText}>{config.confirmText}</Text>
-            </Pressable>
-          )}
-        </View>
+          {/* Desktop: small buttons on the right, main action last.
+              Phone: full width, stacked, main action at the bottom. */}
+          <View style={isPhone ? styles.buttonsPhone : styles.buttonsDesktop}>
+            {cancelButton}
+            {primaryButton}
+          </View>
+        </Animated.View>
       </View>
       </Modal>
     </>
@@ -496,69 +488,62 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    paddingHorizontal: 24,
-    paddingTop: 28,
-    paddingBottom: 22,
+    borderRadius: 20,
+    padding: 22,
     width: '100%',
-    maxWidth: 380,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#EDF2F7',
+    maxWidth: 400,
     ...Platform.select({
       web: {
-        boxShadow: '0 20px 40px -10px rgba(0, 0, 0, 0.15)',
+        boxShadow: '0 24px 48px -12px rgba(15, 23, 42, 0.25), 0 2px 6px rgba(15, 23, 42, 0.06)',
       } as any,
       default: {
-        elevation: 6,
-        shadowColor: '#000000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.12,
-        shadowRadius: 20,
+        elevation: 8,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 12 },
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
       },
     }),
   },
-  headerGraphicBox: {
+  headerRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
+    gap: 12,
+    marginBottom: 12,
   },
-  iconAura: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconInner: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+  iconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   titleText: {
+    flex: 1,
     ...fontStyle('outfit', 'bold'),
-    fontSize: 20,
+    fontSize: 18,
     color: '#0F172A',
-    textAlign: 'center',
-    letterSpacing: -0.3,
-    marginBottom: 8,
+    letterSpacing: -0.2,
   },
   messageText: {
     ...fontStyle('inter', 'regular'),
     fontSize: 14,
-    color: '#64748B',
-    textAlign: 'center',
+    color: '#475569',
     lineHeight: 21,
-    marginBottom: 24,
-    paddingHorizontal: 4,
+    marginBottom: 22,
   },
-  singlePrimaryButton: {
-    width: '100%',
-    height: 48,
-    backgroundColor: '#0057FF',
-    borderRadius: 16,
+  buttonsDesktop: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+  },
+  buttonsPhone: {
+    flexDirection: 'column',
+    gap: 8,
+  },
+  button: {
+    height: 42,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     ...Platform.select({
@@ -567,55 +552,28 @@ const styles = StyleSheet.create({
       } as any,
     }),
   },
-  singlePrimaryButtonText: {
-    ...fontStyle('inter', 'semiBold'),
-    fontSize: 15,
-    color: '#FFFFFF',
+  buttonDesktop: {
+    minWidth: 104,
+    paddingHorizontal: 18,
   },
-  confirmButtonsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  buttonPhone: {
     width: '100%',
-    gap: 12,
+    height: 46,
   },
   cancelButton: {
-    flex: 1,
-    height: 48,
     backgroundColor: '#F1F5F9',
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...Platform.select({
-      web: {
-        cursor: 'pointer',
-      } as any,
-    }),
   },
   cancelButtonText: {
     ...fontStyle('inter', 'semiBold'),
     fontSize: 14,
-    color: '#475569',
+    color: '#334155',
   },
-  confirmButton: {
-    flex: 1,
-    height: 48,
-    backgroundColor: '#0057FF',
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...Platform.select({
-      web: {
-        cursor: 'pointer',
-      } as any,
-    }),
-  },
-  confirmButtonText: {
+  primaryButtonText: {
     ...fontStyle('inter', 'semiBold'),
     fontSize: 14,
     color: '#FFFFFF',
   },
   buttonPressed: {
     opacity: 0.85,
-    transform: [{ scale: 0.98 }],
   },
 });

@@ -323,6 +323,7 @@ function AccountScreen() {
       cancelText: 'Cancel',
       type: 'warning',
       isDestructive: true,
+      icon: 'log-out-outline',
     });
     if (!confirmed) return;
 
