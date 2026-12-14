@@ -1,6 +1,8 @@
 # Gate: Notifications Phase 3, Part A (in-app channel)
 
-Branch `feat/notifications-foundations` (local, not pushed). Plan: `docs/superpowers/plans/2026-12-13-notifications-phase-3a-in-app.md`. Spec: `docs/superpowers/specs/2026-12-13-notifications-phase-3-design.md` (Part A). Designs: https://claude.ai/artifact/5JQpvhzyAaMSYKEPGztj7s.
+**Status: APPROVED by the product owner on 2026-12-14.** Merged into `development` in PR #49. Nothing has been sent for real yet.
+
+Branch `feat/notifications-foundations` (merged into `development`, PR #49). Plan: `docs/superpowers/plans/2026-12-13-notifications-phase-3a-in-app.md`. Spec: `docs/superpowers/specs/2026-12-13-notifications-phase-3-design.md` (Part A). Designs: https://claude.ai/artifact/5JQpvhzyAaMSYKEPGztj7s.
 
 ## What was built
 

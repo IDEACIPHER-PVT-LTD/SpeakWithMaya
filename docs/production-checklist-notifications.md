@@ -1,12 +1,13 @@
 # Production checklist: notifications, email and admin
 
-What is still needed before the work on `feat/notifications-foundations` goes live. The details of each part are in `docs/gates/notifications-*.md`.
+What is still needed before the notifications work (merged into `development` in PR #49) goes live. The details of each part are in `docs/gates/notifications-*.md`.
 
 Status on 2026-12-14: everything is built and tested locally with the fake push and email senders. Nothing has been sent for real yet.
 
 ## 1. Sign-offs
 
-- [ ] Approve Phase 3 parts A, B, C1 and C2 and the admin pages. Only Phases 1 and 2 are approved so far.
+- [x] Phase 3 parts A, B, C1 and C2: approved on 2026-12-14.
+- [ ] Approve the admin pages (`docs/gates/notifications-admin.md`).
 - [ ] Approve the draft wording for "Also send by email":
   - the switch hints in admin
   - the email footer
@@ -14,6 +15,7 @@ Status on 2026-12-14: everything is built and tested locally with the fake push 
   - the unsubscribe pages
 
   See `docs/gates/notifications-admin.md`.
+- [ ] Approve the talk-time card captions "talk time" and "hints left" (Home on phones and the desktop sidebar).
 - [ ] Confirm the prices in the welcome email's 20% box match the plan: LKR 2,880 a month for 3 months, then LKR 3,600.
 
 Already approved on 2026-12-14: the 12 English automatic messages, the email texts, and the Sinhala in-app texts (two reworded).
