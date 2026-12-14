@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_FROM, FROM_FOR_KIND, fromAddresses } from './email-from.js';
 
 describe('which address each email comes from', () => {
-  it('sends account, billing and app-notification email from their own addresses', () => {
+  it('sends account, billing, app-notification, news and offer email from their own addresses', () => {
     expect(FROM_FOR_KIND).toEqual({
       welcome: 'account',
       premium_welcome: 'billing',
@@ -13,6 +13,8 @@ describe('which address each email comes from', () => {
       weekly_report: 'notifications',
       week_away: 'notifications',
       something_new: 'notifications',
+      admin_news: 'newsletter',
+      admin_offer: 'marketing',
     });
   });
 

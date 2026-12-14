@@ -54,6 +54,13 @@ describe('NotificationsAdminController', () => {
     expect(admin.sends[0]).toMatchObject({ si: { title: 'Hi', body: 'There' }, en: null, link: null, audience: { kind: 'all', plan: 'all' } });
   });
 
+  it('"Also send by email" is kept with the send; off when not asked', async () => {
+    const { ctrl, admin } = setup();
+    await ctrl.send({ title: 'Hi', body: 'There', kind: 'news', email: true, audience: { kind: 'all' } } as any);
+    await ctrl.send({ title: 'Hi', body: 'There', kind: 'news', audience: { kind: 'all' } });
+    expect(admin.sends.map((s) => s.email)).toEqual([false, true]);
+  });
+
   it('overview reports the kill switch', async () => {
     const { ctrl, store } = setup();
     await store.setKillSwitch(true);

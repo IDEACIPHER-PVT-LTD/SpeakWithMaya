@@ -162,8 +162,15 @@ describe('SupabaseEmailStore address state', () => {
   it('marketingSentSince counts sent marketing rows', async () => {
     const { db, calls } = fakeDb({ data: null, error: null, count: 2 } as any);
     expect(await new SupabaseEmailStore(db).marketingSentSince('u1', now)).toBe(2);
-    expect(calls).toContainEqual(['in', ['kind', ['weekly_report', 'week_away', 'something_new']]]);
+    expect(calls).toContainEqual(['in', ['kind', ['weekly_report', 'week_away', 'something_new', 'admin_news', 'admin_offer']]]);
     expect(calls).toContainEqual(['gte', ['sent_at', now.toISOString()]]);
+  });
+
+  it('statusCounts counts each state for keys starting with the prefix, with LIKE wildcards escaped', async () => {
+    const { db, calls } = fakeDb({ data: null, error: null, count: 3 } as any);
+    expect(await new SupabaseEmailStore(db).statusCounts('admin/a_b/')).toEqual({ queued: 3, sent: 3, skipped: 3, failed: 3 });
+    expect(calls).toContainEqual(['like', ['idem_key', 'admin/a\\_b/%']]);
+    expect(calls).toContainEqual(['eq', ['status', 'skipped']]);
   });
 
   it('markBounced matches the address without case', async () => {

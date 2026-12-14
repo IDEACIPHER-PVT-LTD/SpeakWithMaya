@@ -25,6 +25,8 @@ export const FROM_FOR_KIND: Record<EmailKind, FromAddress> = {
   weekly_report: 'notifications',
   week_away: 'notifications',
   something_new: 'notifications',
+  admin_news: 'newsletter',
+  admin_offer: 'marketing',
 };
 
 export const DEFAULT_FROM_NAME = 'Maya';

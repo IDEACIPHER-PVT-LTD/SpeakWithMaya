@@ -284,17 +284,24 @@ describe('NotificationsController offer viewed', () => {
 describe('email preferences', () => {
   it('reads both email kinds as on until the learner unsubscribes', async () => {
     const { controller, emailStore } = setup();
-    expect(await controller.getEmailPreferences('Bearer good')).toEqual({ weeklyReport: true, reminders: true });
+    expect(await controller.getEmailPreferences('Bearer good')).toEqual({ weeklyReport: true, reminders: true, newsAndOffers: true });
     await emailStore.unsubscribe('user-1', 'progress');
-    expect(await controller.getEmailPreferences('Bearer good')).toEqual({ weeklyReport: false, reminders: true });
+    expect(await controller.getEmailPreferences('Bearer good')).toEqual({ weeklyReport: false, reminders: true, newsAndOffers: true });
   });
 
   it('turns each kind off and back on, and answers with the new state', async () => {
     const { controller, emailStore } = setup();
-    expect(await controller.updateEmailPreferences({ reminders: false }, 'Bearer good')).toEqual({ weeklyReport: true, reminders: false });
+    expect(await controller.updateEmailPreferences({ reminders: false }, 'Bearer good')).toEqual({ weeklyReport: true, reminders: false, newsAndOffers: true });
     expect(await emailStore.isUnsubscribed('user-1', 'reminders')).toBe(true);
-    expect(await controller.updateEmailPreferences({ reminders: true, weeklyReport: false }, 'Bearer good')).toEqual({ weeklyReport: false, reminders: true });
+    expect(await controller.updateEmailPreferences({ reminders: true, weeklyReport: false }, 'Bearer good')).toEqual({ weeklyReport: false, reminders: true, newsAndOffers: true });
     expect(await emailStore.isUnsubscribed('user-1', 'reminders')).toBe(false);
+  });
+
+  it('turns news and offer emails off and on', async () => {
+    const { controller, emailStore } = setup();
+    expect(await controller.updateEmailPreferences({ newsAndOffers: false }, 'Bearer good')).toMatchObject({ newsAndOffers: false });
+    expect(await emailStore.isUnsubscribed('user-1', 'news')).toBe(true);
+    expect(await controller.updateEmailPreferences({ newsAndOffers: true }, 'Bearer good')).toMatchObject({ newsAndOffers: true });
   });
 
   it('needs a signed-in learner and rejects unknown fields', async () => {

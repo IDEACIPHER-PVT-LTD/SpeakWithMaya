@@ -238,6 +238,46 @@ describe('EmailService address rules', () => {
     expect(sender.sent[0].html).toContain(`href="https://api.example.com/v1/email/unsubscribe?token=${m![1]}"`);
   });
 
+  it('sends your news message as typed, from newsletter@, with a button to its link and a news-and-offers unsubscribe', async () => {
+    const { store, sender, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.enqueue('u1', 'admin_news', { title: 'New lessons <3', body: 'Try the job interview set.\nIt is short.', link: '/roadmap' }, 'admin/s1/u1');
+    expect(await svc.flush(t0)).toMatchObject({ sent: 1 });
+    const m = sender.sent[0];
+    expect(m.from).toBe('Maya <newsletter@speakwithmaya.com>');
+    expect(m.subject).toBe('New lessons <3');
+    expect(m.html).toContain('New lessons &lt;3');
+    expect(m.html).toContain('Try the job interview set.');
+    expect(m.html).toContain('href="https://app.example.com/roadmap"');
+    expect(m.text).toContain('It is short.');
+    const t = /token=([^>]+)>$/.exec(m.headers!['List-Unsubscribe'])!;
+    expect(verifyToken('test-secret', decodeURIComponent(t[1]), t0)).toMatchObject({ c: 'news' });
+  });
+
+  it('sends an offer from marketing@, and none to a learner who stopped news and offers', async () => {
+    const { store, sender, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.enqueue('u1', 'admin_offer', { title: '20% off', body: 'This week only.', link: null }, 'admin/s2/u1');
+    await svc.flush(t0);
+    expect(sender.sent[0].from).toBe('Maya <marketing@speakwithmaya.com>');
+    expect(sender.sent[0].html).toContain('href="https://app.example.com/dashboard"');
+    await store.unsubscribe('u1', 'news');
+    await svc.enqueue('u1', 'admin_offer', { title: '20% off', body: 'Again.', link: null }, 'admin/s3/u1');
+    expect(await svc.flush(t0)).toMatchObject({ skipped: 1 });
+  });
+
+  it('counts the emails of one admin message by what happened to them', async () => {
+    const { store, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    store.recipients.set('u2', { email: null, name: null, phone: '+94770000000' });
+    await svc.enqueue('u1', 'admin_news', { title: 'A', body: 'B', link: null }, 'admin/s1/u1');
+    await svc.enqueue('u2', 'admin_news', { title: 'A', body: 'B', link: null }, 'admin/s1/u2');
+    await svc.enqueue('u1', 'admin_news', { title: 'A', body: 'B', link: null }, 'admin/s9/u1');
+    expect(await svc.outboxStats('admin/s1/')).toEqual({ queued: 2, sent: 0, skipped: 0, failed: 0 });
+    await svc.flush(t0);
+    expect(await svc.outboxStats('admin/s1/')).toEqual({ queued: 0, sent: 1, skipped: 1, failed: 0 });
+  });
+
   it('a week away unsubscribes from reminders', async () => {
     const { store, sender, svc } = setup();
     store.recipients.set('u1', confirmed);

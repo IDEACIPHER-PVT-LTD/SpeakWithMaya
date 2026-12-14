@@ -84,6 +84,9 @@ export class AdminCustomSendDto extends AdminAudiencePreviewDto {
 
   @IsIn(['news', 'offer'])
   kind!: 'news' | 'offer';
+
+  /** Also email each learner: news from newsletter@, offers from marketing@. */
+  @IsOptional() @IsBoolean() email?: boolean;
 }
 
 export class RecurringIdParam {
@@ -124,6 +127,9 @@ export class RecurringMessageDto {
   @IsOptional() @IsInt() @Min(0) @Max(6) weekday?: number | null;
 
   @IsOptional() @IsInt() @Min(1) @Max(LAST_MONTH_DAY) monthDay?: number | null;
+
+  /** Each run is also emailed. */
+  @IsOptional() @IsBoolean() email?: boolean;
 
   @IsBoolean()
   enabled!: boolean;

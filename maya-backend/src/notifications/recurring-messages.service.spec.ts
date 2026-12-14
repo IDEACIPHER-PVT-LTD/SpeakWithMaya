@@ -83,6 +83,15 @@ describe('RecurringMessagesService', () => {
     expect(admin.sends).toHaveLength(2);
   });
 
+  it('a message set to also go by email makes sends that are emailed', async () => {
+    const { svc, admin, clock } = setup();
+    await svc.create(input({ email: true }), 'admin');
+    clock.now = MON_1800;
+    await svc.runDue();
+    expect(admin.sends[0].email).toBe(true);
+    expect((await svc.list())[0].email).toBe(true);
+  });
+
   it('weekly and monthly go only on their day', async () => {
     const { svc, clock } = setup();
     await svc.create(input({ frequency: 'weekly', weekday: 2 }), 'a'); // Tuesday

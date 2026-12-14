@@ -85,8 +85,7 @@ export class EmailController {
     } else if (event.type === 'email.complained') {
       for (const a of to) {
         for (const userId of await this.store.usersWithEmail(a)) {
-          await this.store.unsubscribe(userId, 'progress');
-          await this.store.unsubscribe(userId, 'reminders');
+          for (const c of ALL_CATEGORIES) await this.store.unsubscribe(userId, c);
         }
         this.logger.warn(`Spam complaint from ${emailHash(a)}: marketing email stopped`);
       }

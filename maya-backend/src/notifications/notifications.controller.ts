@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, 
 import type { ValidationPipeOptions } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
-import { EMAIL_STORE, type EmailStore } from '../email/email-store.js';
+import { EMAIL_STORE, type EmailCategory, type EmailStore } from '../email/email-store.js';
 import { NotificationsService, type PreferencesPatch } from './notifications.service.js';
 import { NotificationScheduler } from './notification-scheduler.js';
 import { expiryFor } from './messages.js';
@@ -23,6 +23,10 @@ import {
 } from './dto/notifications.dto.js';
 
 export const NOTIFICATIONS_VALIDATION: ValidationPipeOptions = { whitelist: true, forbidNonWhitelisted: true, transform: true };
+
+
+/** The learner's email switches (Account › Notifications). */
+type EmailPrefs = { weeklyReport: boolean; reminders: boolean; newsAndOffers: boolean };
 
 @Controller('v1')
 @UsePipes(new ValidationPipe(NOTIFICATIONS_VALIDATION))
@@ -71,14 +75,14 @@ export class NotificationsController {
 
   /** Which emails the learner gets: true = subscribed. The same rows the unsubscribe links write. */
   @Get('notifications/email-preferences')
-  async getEmailPreferences(@Headers('authorization') auth?: string): Promise<{ weeklyReport: boolean; reminders: boolean }> {
+  async getEmailPreferences(@Headers('authorization') auth?: string): Promise<EmailPrefs> {
     return this.emailPrefs(this.userFrom(auth));
   }
 
   @Put('notifications/email-preferences')
   async updateEmailPreferences(@Body() dto: UpdateEmailPreferencesDto, @Headers('authorization') auth?: string) {
     const userId = this.userFrom(auth);
-    const changes: [boolean | undefined, 'progress' | 'reminders'][] = [[dto.weeklyReport, 'progress'], [dto.reminders, 'reminders']];
+    const changes: [boolean | undefined, EmailCategory][] = [[dto.weeklyReport, 'progress'], [dto.reminders, 'reminders'], [dto.newsAndOffers, 'news']];
     for (const [on, category] of changes) {
       if (on === true) await this.emailStore.resubscribe(userId, category);
       if (on === false) await this.emailStore.unsubscribe(userId, category);
@@ -86,9 +90,11 @@ export class NotificationsController {
     return this.emailPrefs(userId);
   }
 
-  private async emailPrefs(userId: string): Promise<{ weeklyReport: boolean; reminders: boolean }> {
-    const [progressOff, remindersOff] = await Promise.all([this.emailStore.isUnsubscribed(userId, 'progress'), this.emailStore.isUnsubscribed(userId, 'reminders')]);
-    return { weeklyReport: !progressOff, reminders: !remindersOff };
+  private async emailPrefs(userId: string): Promise<EmailPrefs> {
+    const [progressOff, remindersOff, newsOff] = await Promise.all(
+      (['progress', 'reminders', 'news'] as const).map((c) => this.emailStore.isUnsubscribed(userId, c)),
+    );
+    return { weeklyReport: !progressOff, reminders: !remindersOff, newsAndOffers: !newsOff };
   }
 
   @Post('notifications/events')

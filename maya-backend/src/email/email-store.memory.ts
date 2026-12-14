@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
-import { MARKETING_KINDS, type EmailCategory, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type Recipient, type SubFacts, type WelcomeFacts } from './email-store.js';
+import { MARKETING_KINDS, type EmailCategory, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type OutboxStatus, type Recipient, type SubFacts, type WelcomeFacts } from './email-store.js';
 
 const hashOf = (email: string) => createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 12);
 
@@ -84,6 +84,12 @@ export class MemoryEmailStore implements EmailStore {
 
   async unsubscribe(userId: string, category: EmailCategory): Promise<void> {
     this.unsubscribes.add(`${userId}:${category}`);
+  }
+
+  async statusCounts(prefix: string): Promise<Record<OutboxStatus, number>> {
+    const out: Record<OutboxStatus, number> = { queued: 0, sent: 0, skipped: 0, failed: 0 };
+    for (const r of this.outbox) if (r.idemKey.startsWith(prefix)) out[r.status]++;
+    return out;
   }
 
   async marketingSentSince(userId: string, since: Date): Promise<number> {

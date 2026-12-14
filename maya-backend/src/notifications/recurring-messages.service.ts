@@ -62,7 +62,7 @@ export class RecurringMessagesService {
       const users = [...new Set(await this.sends.audienceIds(r.audience))];
       if (!users.length) continue;
       await this.admin.insertSend(
-        { si: r.si, en: r.en, link: r.link, kind: r.kind, audience: r.audience, learners: users.length, createdAt: now, recurringId: r.id },
+        { si: r.si, en: r.en, link: r.link, kind: r.kind, audience: r.audience, learners: users.length, createdAt: now, recurringId: r.id, email: !!r.email },
         BY_SCHEDULE,
         users,
       );

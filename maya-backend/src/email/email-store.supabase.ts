@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
 import { isPaidTier } from '../billing/plan-rules.js';
-import { MARKETING_KINDS, type WelcomeFacts, type EmailCategory, type EmailKind, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type Recipient, type SubFacts } from './email-store.js';
+import { MARKETING_KINDS, type WelcomeFacts, type EmailCategory, type EmailKind, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type OutboxStatus, type Recipient, type SubFacts } from './email-store.js';
 
 const MISSING_COLUMN = /42703|PGRST204|column/i;
 /** Escapes % and _ so an address is matched literally by ILIKE. */
@@ -149,6 +149,19 @@ export class SupabaseEmailStore implements EmailStore {
       .from('email_unsubscribes')
       .upsert({ user_id: userId, category }, { onConflict: 'user_id,category', ignoreDuplicates: true });
     if (error) fail('email_unsubscribes write', error);
+  }
+
+  async statusCounts(prefix: string): Promise<Record<OutboxStatus, number>> {
+    const like = `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const statuses: OutboxStatus[] = ['queued', 'sent', 'skipped', 'failed'];
+    const counts = await Promise.all(
+      statuses.map(async (s) => {
+        const { count, error } = await this.db.from('email_outbox').select('id', { count: 'exact', head: true }).like('idem_key', like).eq('status', s);
+        if (error) fail('email_outbox count', error);
+        return count ?? 0;
+      }),
+    );
+    return Object.fromEntries(statuses.map((s, i) => [s, counts[i]])) as Record<OutboxStatus, number>;
   }
 
   async marketingSentSince(userId: string, since: Date): Promise<number> {

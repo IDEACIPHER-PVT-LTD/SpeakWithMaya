@@ -26,6 +26,8 @@ export interface AdminSendRow {
   createdAt: Date;
   /** Set when an admin's own automatic message made this send. */
   recurringId?: string | null;
+  /** "Also send by email": each learner also gets it by email (news from newsletter@, offers from marketing@). */
+  email?: boolean;
 }
 
 /** An admin's own automatic message: Sinhala and English text, sent on a schedule to a group. */
@@ -38,6 +40,8 @@ export interface RecurringRow extends Schedule {
   kind: SendKind;
   /** Re-read at every run. Never one learner. */
   audience: Exclude<Audience, { kind: 'user' }>;
+  /** Each run is also emailed. */
+  email?: boolean;
   enabled: boolean;
   /** Colombo date of the last run. */
   lastRunOn: string | null;

@@ -52,6 +52,7 @@ export class UpdatePreferencesDto {
 export class UpdateEmailPreferencesDto {
   @IsOptional() @IsBoolean() weeklyReport?: boolean;
   @IsOptional() @IsBoolean() reminders?: boolean;
+  @IsOptional() @IsBoolean() newsAndOffers?: boolean;
 }
 
 export class NotificationEventDto {

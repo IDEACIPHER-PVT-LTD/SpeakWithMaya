@@ -7,16 +7,21 @@ export type EmailKind =
   | 'welcome'
   | 'weekly_report'
   | 'week_away'
-  | 'something_new';
+  | 'something_new'
+  /** Messages you send from Admin › Notifications with "Also send by email". */
+  | 'admin_news'
+  | 'admin_offer';
 
 /** Email categories a learner can unsubscribe from. Billing and welcome email have none. */
-export type EmailCategory = 'progress' | 'reminders';
+export type EmailCategory = 'progress' | 'reminders' | 'news';
 
 /** Marketing kinds and their unsubscribe category: confirmed addresses only, capped, quiet hours. */
 export const MARKETING_CATEGORY: Partial<Record<EmailKind, EmailCategory>> = {
   weekly_report: 'progress',
   week_away: 'reminders',
   something_new: 'reminders',
+  admin_news: 'news',
+  admin_offer: 'news',
 };
 export const MARKETING_KINDS = Object.keys(MARKETING_CATEGORY) as EmailKind[];
 export type OutboxStatus = 'queued' | 'sent' | 'failed' | 'skipped';
@@ -115,6 +120,8 @@ export interface EmailStore {
   uninvoicedOrders(since: Date, limit: number): Promise<OrderFacts[]>;
   subscriptionFacts(subscriptionId: string | null, userId: string): Promise<SubFacts | null>;
   isUnsubscribed(userId: string, category: EmailCategory): Promise<boolean>;
+  /** How many emails whose key starts with `prefix` are in each state. */
+  statusCounts(prefix: string): Promise<Record<OutboxStatus, number>>;
   /** Idempotent. */
   unsubscribe(userId: string, category: EmailCategory): Promise<void>;
   /** The learner's invoices, newest first. */

@@ -78,7 +78,7 @@ export class NotificationsAdminController {
   async send(@Body() dto: AdminCustomSendDto): Promise<{ id: string; learners: number }> {
     const audience = await this.audience(dto.audience);
     // One text, as typed: everyone gets it whatever the language setting.
-    return this.sends.send({ si: { title: dto.title.trim(), body: dto.body.trim() }, en: null, link: dto.link || null, kind: dto.kind, audience }, BY);
+    return this.sends.send({ si: { title: dto.title.trim(), body: dto.body.trim() }, en: null, link: dto.link || null, kind: dto.kind, email: dto.email === true, audience }, BY);
   }
 
   /** The admin's own automatic messages, oldest first. */
@@ -120,6 +120,7 @@ export class NotificationsAdminController {
       hour: dto.hour,
       weekday: dto.weekday ?? null,
       monthDay: dto.monthDay ?? null,
+      email: dto.email === true,
       enabled: dto.enabled,
     };
   }

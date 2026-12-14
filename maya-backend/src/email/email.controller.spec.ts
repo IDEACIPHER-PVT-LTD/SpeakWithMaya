@@ -101,7 +101,7 @@ describe('/v1/email/unsubscribe', () => {
     const res = fakeRes();
     await ctrl.unsubscribePage(token, res as any);
     expect(res.statusCode).toBe(200);
-    for (const s of ['Stop weekly reports?', 'your progress email every Sunday', `<form method="post" action="${action}"`, 'name="also" value="1"', 'Also stop reminder emails', '>Unsubscribe<', 'Keep getting them', 'src="https://app.x/email/waving.png"']) {
+    for (const s of ['Stop weekly reports?', 'your progress email every Sunday', `<form method="post" action="${action}"`, 'name="also" value="1"', 'Also stop reminder emails and news and offer emails', '>Unsubscribe<', 'Keep getting them', 'src="https://app.x/email/waving.png"']) {
       expect(res.body, s).toContain(s);
     }
     expect(res.headers['Content-Security-Policy']).toContain("default-src 'none'");
@@ -120,12 +120,13 @@ describe('/v1/email/unsubscribe', () => {
     expect(await store.isUnsubscribed('u1', 'reminders')).toBe(false);
   });
 
-  it('POST with the box ticked stops both; one-click from a mail app stops only the link’s category', async () => {
+  it('POST with the box ticked stops all three; one-click from a mail app stops only the link’s category', async () => {
     const { store, ctrl } = setup();
     const res = fakeRes();
     await ctrl.unsubscribe(token, { also: '1' }, res as any);
-    expect(res.body).toContain('You won’t get weekly reports or reminder emails any more.');
+    expect(res.body).toContain('You won’t get weekly reports, reminder emails or news and offer emails any more.');
     expect(await store.isUnsubscribed('u1', 'reminders')).toBe(true);
+    expect(await store.isUnsubscribed('u1', 'news')).toBe(true);
 
     const other = setup();
     await other.ctrl.unsubscribe(signToken('ls', { u: 'u1', p: 'unsub', c: 'reminders' }), { 'List-Unsubscribe': 'One-Click' }, fakeRes() as any);
@@ -178,11 +179,12 @@ describe('POST /v1/email/resend-webhook', () => {
     expect((await store.recipient('u1')).bouncedAt).toBeNull();
   });
 
-  it('a spam complaint unsubscribes that address from both kinds of marketing email', async () => {
+  it('a spam complaint unsubscribes that address from every kind of marketing email', async () => {
     const { store, ctrl } = setup();
     await post(ctrl, { type: 'email.complained', data: { to: ['learner@example.com'] } });
     expect(await store.isUnsubscribed('u1', 'progress')).toBe(true);
     expect(await store.isUnsubscribed('u1', 'reminders')).toBe(true);
+    expect(await store.isUnsubscribed('u1', 'news')).toBe(true);
     expect(await store.isUnsubscribed('u2', 'progress')).toBe(false);
   });
 

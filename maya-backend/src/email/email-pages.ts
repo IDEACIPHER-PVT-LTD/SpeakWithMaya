@@ -9,11 +9,15 @@ import { esc } from './templates.js';
 export const CATEGORY_INFO: Record<EmailCategory, { name: string; what: string }> = {
   progress: { name: 'weekly reports', what: 'your progress email every Sunday' },
   reminders: { name: 'reminder emails', what: 'emails when you’ve been away for a while' },
+  news: { name: 'news and offer emails', what: 'news and offers from Maya' },
 };
 
-export const ALL_CATEGORIES: EmailCategory[] = ['progress', 'reminders'];
+export const ALL_CATEGORIES: EmailCategory[] = ['progress', 'reminders', 'news'];
 
-const names = (cats: EmailCategory[], joiner: 'and' | 'or') => cats.map((c) => CATEGORY_INFO[c].name).join(` ${joiner} `);
+const names = (cats: EmailCategory[], joiner: 'and' | 'or') => {
+  const n = cats.map((c) => CATEGORY_INFO[c].name);
+  return n.length > 1 ? `${n.slice(0, -1).join(', ')} ${joiner} ${n[n.length - 1]}` : (n[0] ?? '');
+};
 const ACCOUNT_LINE = 'Receipts and emails about your account still come.';
 
 export interface PageSite {
@@ -67,10 +71,10 @@ const formAction = (token: string) => `/v1/email/unsubscribe?token=${encodeURICo
 
 /** GET: asks first, so a mail scanner opening the link changes nothing. */
 export function unsubscribeAskPage(site: PageSite, token: string, category: EmailCategory): Page {
-  const other = ALL_CATEGORIES.find((c) => c !== category)!;
+  const others = ALL_CATEGORIES.filter((c) => c !== category);
   const name = CATEGORY_INFO[category].name;
   const content = `<form method="post" action="${esc(formAction(token))}">
-<label class="check"><input type="checkbox" name="also" value="1"><span>Also stop ${esc(CATEGORY_INFO[other].name)} (${esc(CATEGORY_INFO[other].what)})</span></label>
+<label class="check"><input type="checkbox" name="also" value="1"><span>Also stop ${esc(names(others, 'and'))}</span></label>
 <div class="actions"><button class="btn" type="submit">Unsubscribe</button><a class="link" href="${esc(site.webOrigin.replace(/\/+$/, ''))}/dashboard">Keep getting them</a></div>
 </form>`;
   return page(site, 200, {

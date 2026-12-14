@@ -32,6 +32,7 @@ function toSend(r: any): AdminSendRow {
     learners: r.learners ?? 0,
     createdAt: new Date(r.created_at),
     recurringId: r.recurring_id ?? null,
+    email: !!r.email,
   };
 }
 
@@ -50,6 +51,7 @@ function toRecurring(r: any): RecurringRow {
     hour: r.hour,
     weekday: r.weekday ?? null,
     monthDay: r.month_day ?? null,
+    email: !!r.email,
     enabled: !!r.enabled,
     lastRunOn: r.last_run_on ?? null,
     createdAt: new Date(r.created_at),
@@ -71,6 +73,7 @@ function recurringColumns(row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdA
     hour: row.hour,
     weekday: row.weekday,
     month_day: row.monthDay,
+    email: !!row.email,
     enabled: row.enabled,
     updated_at: now.toISOString(),
     updated_by: by,
@@ -79,7 +82,7 @@ function recurringColumns(row: Omit<RecurringRow, 'id' | 'lastRunOn' | 'createdA
 const text = (title: string | null, body: string | null) => (title !== null && body !== null ? { title, body } : null);
 
 // title/body hold the Sinhala text (migration 042); en_title/en_body the English (migration 043).
-const SEND_COLUMNS = 'id, title, body, en_title, en_body, link, kind, audience, learners, created_at, recurring_id';
+const SEND_COLUMNS = 'id, title, body, en_title, en_body, link, kind, audience, learners, created_at, recurring_id, email';
 
 /** NotificationAdminStore on notification_texts and notification_admin_sends (migration 042). */
 export class SupabaseNotificationAdminStore implements NotificationAdminStore {
@@ -153,6 +156,7 @@ export class SupabaseNotificationAdminStore implements NotificationAdminStore {
         en_title: row.en?.title ?? null,
         en_body: row.en?.body ?? null,
         recurring_id: row.recurringId ?? null,
+        email: !!row.email,
         link: row.link,
         kind: row.kind,
         audience: row.audience,

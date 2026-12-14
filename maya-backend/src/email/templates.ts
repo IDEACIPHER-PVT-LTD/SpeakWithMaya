@@ -18,7 +18,9 @@ export type EmailCtx =
   | { kind: 'welcome'; name: string | null; starter: string[] | null; offer: WelcomeOffer | null; confirmUrl: string | null }
   | { kind: 'weekly_report'; name: string | null; days: number; minutes: number; xp: number; unsubscribeUrl: string }
   | { kind: 'week_away'; name: string | null; streak: number; unsubscribeUrl: string }
-  | { kind: 'something_new'; name: string | null; unsubscribeUrl: string };
+  | { kind: 'something_new'; name: string | null; unsubscribeUrl: string }
+  /** Your message from Admin › Notifications, as typed. `link` is an app path, or null for the home screen. */
+  | { kind: 'admin_news' | 'admin_offer'; name: string | null; title: string; body: string; link: string | null; unsubscribeUrl: string };
 
 /** The first-time Premium offer, from the plan settings at send time. */
 export interface WelcomeOffer {
@@ -50,6 +52,8 @@ const _kindCheck: Record<EmailKind, true> = {
   weekly_report: true,
   week_away: true,
   something_new: true,
+  admin_news: true,
+  admin_offer: true,
 };
 void _kindCheck;
 
@@ -373,6 +377,21 @@ export function renderEmail(ctx: EmailCtx, site: SiteInfo): RenderedEmail {
         [footLine('You get this when you have been away for a while.', [['Stop these reminders', ctx.unsubscribeUrl], ['Manage emails', `${origin}/account`]])],
       );
       return { subject: 'New conversations are waiting for you on Maya', html, text };
+    }
+    case 'admin_news':
+    case 'admin_offer': {
+      const path = ctx.link && ctx.link.startsWith('/') ? ctx.link : '/dashboard';
+      const { html, text } = shell(
+        s,
+        { image: ctx.kind === 'admin_offer' ? 'celebrate.png' : 'waving.png', height: 204 },
+        [
+          heading(ctx.title),
+          ...ctx.body.split(/\n+/).map((line) => line.trim()).filter(Boolean).map((line) => para(line)),
+          button('Open Maya', `${origin}${path}`, '#0D4EFD'),
+        ],
+        [footLine('You get this because you get news and offers from Maya.', [['Stop news and offers', ctx.unsubscribeUrl], ['Manage emails', `${origin}/account`]])],
+      );
+      return { subject: ctx.title, html, text };
     }
   }
 }

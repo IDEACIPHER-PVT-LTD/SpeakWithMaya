@@ -13,6 +13,7 @@ import {
 import { NOTIFICATION_STORE, type NotificationStore } from './notification-store.js';
 import { NOTIFICATIONS_CLOCK, NotificationsService } from './notifications.service.js';
 import type { Text } from './notification-texts.js';
+import { EmailService } from '../email/email.service.js';
 
 const DAY = 86_400_000;
 /** A custom message lasts a week: its in-app item and push expire then, and learners still waiting are dropped. */
@@ -31,9 +32,31 @@ export interface CustomMessage {
   link: string | null;
   kind: SendKind;
   audience: Audience;
+  /** Also email each learner (the English text when there is one, else the text as typed). */
+  email?: boolean;
 }
 
-export type SendHistoryItem = AdminSendRow & { pushed: number; opened: number; delivered: number; waiting: number; failed: number; expired: number };
+/** How the emails of one send went; null when the send had no email. */
+export type EmailStats = { queued: number; sent: number; skipped: number; failed: number };
+
+export type SendHistoryItem = AdminSendRow & {
+  pushed: number;
+  opened: number;
+  delivered: number;
+  waiting: number;
+  failed: number;
+  expired: number;
+  /** How its emails went; null when it wasn't emailed. */
+  emails: EmailStats | null;
+};
+
+/** The part of EmailService this uses. */
+export interface AdminEmailQueue {
+  enqueue(userId: string, kind: 'admin_news' | 'admin_offer', payload: Record<string, unknown>, idemKey: string): Promise<void>;
+  outboxStats(prefix: string): Promise<EmailStats>;
+}
+
+const emailKey = (sendId: string, userId: string) => `admin/${sendId}/${userId}`;
 
 export interface QueueRun {
   delivered: number;
@@ -66,6 +89,7 @@ export class AdminSendsService {
     private readonly notifications: NotificationsService,
     @Optional() @Inject(NOTIFICATIONS_CLOCK) private readonly clock: () => Date = () => new Date(),
     @Optional() @Inject(ADMIN_SENDS_BATCH) private readonly batch: number = DEFAULT_BATCH,
+    @Optional() @Inject(EmailService) private readonly email: AdminEmailQueue | null = null,
   ) {}
 
   async audienceIds(a: Audience): Promise<string[]> {
@@ -92,9 +116,10 @@ export class AdminSendsService {
   async history(): Promise<SendHistoryItem[]> {
     const rows = await this.admin.listSends(HISTORY);
     const stats = await this.admin.sendStats(rows.map((r) => r.id));
-    return rows.map((r) => {
+    const email = await Promise.all(rows.map((r) => (r.email && this.email ? this.email.outboxStats(`admin/${r.id}/`).catch(() => null) : null)));
+    return rows.map((r, i) => {
       const s = stats.get(r.id) ?? { pushed: 0, opened: 0, waiting: 0, failed: 0, expired: 0 };
-      return { ...r, ...s, delivered: Math.max(0, r.learners - s.waiting - s.failed - s.expired) };
+      return { ...r, ...s, delivered: Math.max(0, r.learners - s.waiting - s.failed - s.expired), emails: email[i] };
     });
   }
 
@@ -175,6 +200,11 @@ export class AdminSendsService {
           back.push(u);
         } else {
           done.push(u);
+          if (send.email && this.email) {
+            // Emails are in English (as all Maya email is), else the text as typed. The key stops a second email.
+            const t = (send.en ?? send.si)!;
+            await this.email.enqueue(u, send.kind === 'offer' ? 'admin_offer' : 'admin_news', { title: t.title, body: t.body, link: send.link }, emailKey(send.id, u));
+          }
         }
       } catch (e) {
         failed.push(u);

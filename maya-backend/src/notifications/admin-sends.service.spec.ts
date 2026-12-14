@@ -30,6 +30,17 @@ class Sender implements PushSender {
   }
 }
 
+class FakeEmail {
+  queued: Array<{ userId: string; kind: string; payload: Record<string, unknown>; key: string }> = [];
+  async enqueue(userId: string, kind: 'admin_news' | 'admin_offer', payload: Record<string, unknown>, key: string): Promise<void> {
+    if (!this.queued.some((q) => q.key === key)) this.queued.push({ userId, kind, payload, key });
+  }
+  async outboxStats(prefix: string) {
+    const n = this.queued.filter((q) => q.key.startsWith(prefix)).length;
+    return { queued: 0, sent: n, skipped: 0, failed: 0 };
+  }
+}
+
 function setup(opts: { batch?: number } = {}) {
   const clock = { now: NOW };
   const admin = new MemoryNotificationAdminStore();
@@ -39,7 +50,8 @@ function setup(opts: { batch?: number } = {}) {
   const inboxStore = new MemoryInboxStore();
   const notifications = new NotificationsService(store, sender, new InboxService(inboxStore, events as any, () => clock.now), events as any, () => clock.now);
   /** A fresh service on the same database: what a server restart looks like. */
-  const restart = () => new AdminSendsService(store, admin, notifications, () => clock.now, opts.batch);
+  const email = new FakeEmail();
+  const restart = () => new AdminSendsService(store, admin, notifications, () => clock.now, opts.batch, email);
   const svc = restart();
   const old = new Date(NOW.getTime() - 60 * DAY);
   admin.learners = [
@@ -52,7 +64,7 @@ function setup(opts: { batch?: number } = {}) {
   store.sessions.set('starter-active', chat);
   store.sessions.set('premium-active', chat);
   store.sessions.set('starter-away', [{ startTime: new Date(NOW.getTime() - 20 * DAY), durationSeconds: 300 }]);
-  return { admin, store, sender, inboxStore, svc, restart, clock, notifications };
+  return { admin, store, sender, inboxStore, svc, restart, clock, notifications, email };
 }
 
 describe('AdminSendsService audiences', () => {
@@ -252,5 +264,42 @@ describe('AdminSendsService languages', () => {
     await svc.send({ si: { title: 'Hello all', body: 'Same for everyone' }, en: null, link: null, kind: 'news', audience: { kind: 'active', days: 7, plan: 'all' } }, 'admin');
     await svc.processQueue();
     expect(inboxStore.rows.map((r) => r.title)).toEqual(['Hello all', 'Hello all']);
+  });
+});
+
+describe('AdminSendsService email', () => {
+  const both = { si: { title: 'සුබ දවසක්', body: 'අලුත් පාඩම්' }, en: { title: 'New lessons', body: 'Try them today' } };
+
+  it('with "Also send by email", every learner also gets an email, in English when there is an English text', async () => {
+    const { svc, email, admin } = setup();
+    const r = await svc.send({ ...both, link: '/roadmap', kind: 'news', email: true, audience: { kind: 'all', plan: 'all' } }, 'admin');
+    await svc.processQueue();
+    expect(admin.sends[0].email).toBe(true);
+    expect(email.queued).toHaveLength(4);
+    expect(email.queued[0]).toEqual({ userId: email.queued[0].userId, kind: 'admin_news', payload: { title: 'New lessons', body: 'Try them today', link: '/roadmap' }, key: `admin/${r.id}/${email.queued[0].userId}` });
+  });
+
+  it('an offer goes as an offer email, and a one-text message as typed', async () => {
+    const { svc, email } = setup();
+    await svc.send({ si: { title: '20% off', body: 'This week' }, en: null, link: null, kind: 'offer', email: true, audience: { kind: 'user', userId: 'starter-away' } }, 'admin');
+    await svc.processQueue();
+    expect(email.queued).toEqual([{ userId: 'starter-away', kind: 'admin_offer', payload: { title: '20% off', body: 'This week', link: null }, key: expect.stringMatching(/^admin\/.+\/starter-away$/) }]);
+  });
+
+  it('sends no email unless asked', async () => {
+    const { svc, email } = setup();
+    await svc.send({ ...both, link: null, kind: 'news', audience: { kind: 'all', plan: 'all' } }, 'admin');
+    await svc.processQueue();
+    expect(email.queued).toHaveLength(0);
+  });
+
+  it('history shows how the emails went, only for sends that had email', async () => {
+    const { svc } = setup();
+    const a = await svc.send({ ...both, link: null, kind: 'news', email: true, audience: { kind: 'all', plan: 'all' } }, 'admin');
+    const b = await svc.send({ ...both, link: null, kind: 'news', audience: { kind: 'all', plan: 'all' } }, 'admin');
+    await svc.processQueue();
+    const h = await svc.history();
+    expect(h.find((x) => x.id === a.id)?.emails).toEqual({ queued: 0, sent: 4, skipped: 0, failed: 0 });
+    expect(h.find((x) => x.id === b.id)?.emails).toBeNull();
   });
 });

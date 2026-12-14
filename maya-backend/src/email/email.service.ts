@@ -5,7 +5,7 @@ import { STARTER_DAILY_MINUTES } from '../notifications/catalogue-schedule.js';
 import { Cron } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
 import { EMAIL_SENDER, type EmailAttachment, type EmailSender } from './email-sender.js';
-import { EMAIL_STORE, MARKETING_CATEGORY, RECEIPT_KINDS, type EmailKind, type EmailStore, type OutboxRow, type Recipient } from './email-store.js';
+import { EMAIL_STORE, MARKETING_CATEGORY, RECEIPT_KINDS, type EmailKind, type EmailStore, type OutboxRow, type OutboxStatus, type Recipient } from './email-store.js';
 import { DEFAULT_FROM, FROM_FOR_KIND, type FromAddress } from './email-from.js';
 import { signToken } from './link-token.js';
 import { renderInvoicePdf, type InvoiceHeader } from './invoice-pdf.js';
@@ -96,6 +96,11 @@ export class EmailService {
   ) {}
 
   /** Queues one email. The same key never queues twice. Never throws: billing flows must not fail on email. */
+  /** How many emails whose key starts with `prefix` are queued, sent, skipped or failed. */
+  outboxStats(prefix: string): Promise<Record<OutboxStatus, number>> {
+    return this.store.statusCounts(prefix);
+  }
+
   async enqueue(userId: string, kind: EmailKind, payload: Record<string, unknown>, idemKey: string): Promise<void> {
     try {
       const added = await this.store.enqueue({ userId, kind, idemKey, payload });
@@ -273,6 +278,13 @@ export class EmailService {
         return { ctx: { kind: 'week_away', name, streak: Number(p.streak) || 0, unsubscribeUrl }, headers };
       case 'something_new':
         return { ctx: { kind: 'something_new', name, unsubscribeUrl }, headers };
+      case 'admin_news':
+      case 'admin_offer': {
+        const title = String(p.title ?? '').trim();
+        const body = String(p.body ?? '').trim();
+        if (!title || !body) return { error: 'message has no text' };
+        return { ctx: { kind: row.kind, name, title, body, link: typeof p.link === 'string' ? p.link : null, unsubscribeUrl }, headers };
+      }
       case 'premium_welcome':
       case 'receipt': {
         const invoice = await this.store.invoice(String(p.invoiceNo ?? ''));
