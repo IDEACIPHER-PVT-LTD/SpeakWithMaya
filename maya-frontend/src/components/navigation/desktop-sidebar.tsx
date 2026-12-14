@@ -137,13 +137,11 @@ export function DesktopSidebar({
   const isExceeded = !isInactive && currentTotal > 0 && currentUsed >= currentTotal;
   const isNearLimit = !isInactive && !isExceeded && percentFilled >= 80;
 
-  const buttonBorderColor = isInactive
-    ? '#FCA5A5'
-    : isExceeded
-    ? '#EF4444'
+  const buttonSoftFill = isInactive || isExceeded
+    ? '#FEE2E2'
     : isNearLimit
-    ? '#F59E0B'
-    : '#2B5BFF';
+    ? '#FEF3C7'
+    : '#EEF2FF';
 
   const buttonTextColor = isInactive
     ? '#DC2626'
@@ -320,8 +318,8 @@ export function DesktopSidebar({
         <Pressable
           style={[
             styles.extraTimeButton,
-            { borderColor: buttonBorderColor },
-            isInactive && styles.extraTimeButtonInactive,
+            // Soft fill (no outline) to match the Premium card; the tint still warns when time runs low.
+            { borderWidth: 0, backgroundColor: buttonSoftFill },
             isCompact && styles.extraTimeButtonCompact,
           ]}
           onPress={isInactive ? (onReactivate || openUpgrade) : openUpgrade}
@@ -518,7 +516,7 @@ const styles = StyleSheet.create({
   },
   talkTimeMinutes: {
     ...fontStyle('inter', 'extraBold'),
-    fontSize: 28,
+    fontSize: 24,
     color: '#0f172a',
     marginTop: 8,
   },
@@ -703,7 +701,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   talkTimeMinutesCompact: {
-    fontSize: 22,
+    fontSize: 20,
     marginTop: 4,
   },
   talkTimeTotalCompact: {
