@@ -116,6 +116,7 @@ import {
   CookieStorage,
 } from '@/utils/encrypted-storage';
 import { AppStorage, SecureTokenStorage } from '@/services/storage/storage-adapter';
+import { isPreAuthRoute, isResumableOnboardingRoute, mergeServerProgress } from './onboarding-resume';
 
 // Hydration tracking - resolves once encrypted storage has been fully loaded
 let hydrationResolve: (() => void) | null = null;
@@ -138,23 +139,6 @@ function markHydrated() {
   notify();
 }
 
-const PRE_AUTH_ROUTES = ['/', '/onboarding/create-account', '/onboarding/name', '/onboarding/phone', '/onboarding/otp'];
-const POST_INTRO_COMPLETION_ROUTES = [
-  '/onboarding/complete',
-  '/(tabs)/dashboard',
-];
-
-function isPreAuthRoute(route?: string | null): boolean {
-  if (!route) return true;
-  if (PRE_AUTH_ROUTES.includes(route)) return true;
-  return (
-    route.startsWith('/onboarding/create-account') ||
-    route.startsWith('/onboarding/name') ||
-    route.startsWith('/onboarding/phone') ||
-    route.startsWith('/onboarding/otp')
-  );
-}
-
 function sanitizePersistedState(parsed: any): OnboardingState {
   const cookieToken = CookieStorage.get('maya_auth_token');
   const accessToken = parsed?.accessToken || cookieToken || null;
@@ -168,17 +152,8 @@ function sanitizePersistedState(parsed: any): OnboardingState {
     ? parsed.user.lastActiveStep
     : null;
 
-  const reachedPostIntro = Boolean(
-    (rawLastRoute && POST_INTRO_COMPLETION_ROUTES.includes(rawLastRoute)) ||
-    (parsed?.lastActiveRoute && POST_INTRO_COMPLETION_ROUTES.includes(parsed.lastActiveRoute)) ||
-    (parsed?.user?.lastActiveStep && POST_INTRO_COMPLETION_ROUTES.includes(parsed.user.lastActiveStep)),
-  );
-
-  const isCompleted = Boolean(
-    parsed?.isCompleted ||
-    parsed?.user?.isCompleted ||
-    (isAuthenticated && reachedPostIntro),
-  );
+  // Cached copy of the server's answer only: the next /v1/auth/me read corrects it
+  const isCompleted = Boolean(parsed?.isCompleted || parsed?.user?.isCompleted);
 
   let lastActiveRoute: string | null = null;
   if (isCompleted && isAuthenticated) {
@@ -346,18 +321,12 @@ export const OnboardingStore = {
    * Ensures the user never has to log in again.
    */
   setAuthSession(token: string, user: UserSessionData) {
-    const reachedPostIntro = Boolean(
-      user.lastActiveStep && POST_INTRO_COMPLETION_ROUTES.includes(user.lastActiveStep),
+    // `user` comes from the server (login or /v1/auth/me): its completion flag and step win over
+    // this cache, so a stale local "finished" can no longer skip the learner to the dashboard.
+    const { isCompleted, lastActiveRoute: nextLastActiveRoute } = mergeServerProgress(
+      { isCompleted: memoryState.isCompleted, lastActiveRoute: memoryState.lastActiveRoute },
+      { isCompleted: user.isCompleted, lastActiveStep: user.lastActiveStep },
     );
-    const isCompleted = Boolean(user.isCompleted || memoryState.isCompleted || reachedPostIntro);
-    let nextLastActiveRoute = memoryState.lastActiveRoute;
-    if (isCompleted) {
-      nextLastActiveRoute = '/(tabs)/dashboard';
-    } else if (user.lastActiveStep && !isPreAuthRoute(user.lastActiveStep)) {
-      nextLastActiveRoute = user.lastActiveStep;
-    } else if (isPreAuthRoute(nextLastActiveRoute)) {
-      nextLastActiveRoute = '/onboarding/goal';
-    }
 
     const updated: OnboardingState = {
       ...memoryState,
@@ -381,7 +350,7 @@ export const OnboardingStore = {
       dailyGoalMinutes: user.dailyGoalMinutes || memoryState.dailyGoalMinutes,
       nativeLanguage: (user.nativeLanguage as any) || memoryState.nativeLanguage,
       isCompleted,
-      hasEnteredDashboard: Boolean(memoryState.hasEnteredDashboard),
+      hasEnteredDashboard: isCompleted && Boolean(memoryState.hasEnteredDashboard),
       lastActiveRoute: nextLastActiveRoute,
     };
     persistState(updated);
@@ -407,10 +376,9 @@ export const OnboardingStore = {
       return;
     }
 
-    // Once user reaches the intro call (or any post-call step) or has completed onboarding,
-    // mark onboarding completed so closing and reopening skips the intro call straight to dashboard.
-    if (memoryState.isCompleted || POST_INTRO_COMPLETION_ROUTES.includes(route)) {
-      this.setOnboardingCompleted();
+    // Only onboarding steps are remembered. Reaching the dashboard never finishes onboarding here:
+    // the server does that (authService.completeOnboarding) and setAuthSession mirrors it.
+    if (memoryState.isCompleted || !isResumableOnboardingRoute(route)) {
       return;
     }
 

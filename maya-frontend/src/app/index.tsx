@@ -26,49 +26,29 @@ import {
 import { MayaPrimaryButton } from '@/components/ui';
 import { OfficialStoreBadges } from '@/components/ui/official-store-badges';
 import { OnboardingStore } from '@/services/store/onboarding-store';
+import { resumeRouteFor } from '@/services/store/onboarding-resume';
+import { authService } from '@/services/auth/auth-service';
+import { withTimeout } from '@/utils/with-timeout';
 
 export default function WelcomeScreen() {
   const { isDesktop, isTablet } = useBreakpoint();
   const [isSpeaking, setIsSpeaking] = useState(false);
 
-  // Post-auth routes require a valid session to resume into
-  const POST_AUTH_ROUTES = [
-    '/onboarding/goal', '/onboarding/challenge', '/onboarding/level',
-    '/onboarding/language', '/onboarding/employment', '/onboarding/daily-goal',
-    '/onboarding/social-proof', '/onboarding/call', '/onboarding/connecting',
-    '/onboarding/analyzing', '/onboarding/feedback', '/onboarding/session-review',
-    '/onboarding/building-plan', '/onboarding/special-offer', '/onboarding/claim-discount',
-    '/onboarding/personalized-plan', '/onboarding/complete',
-  ];
-
-  // Auto-resume check on app open: waits for encrypted storage hydration first.
-  // If user already finished onboarding, go straight to dashboard.
-  // If user dropped off mid-onboarding (e.g. at /onboarding/personalized-plan), resume right there.
+  // Auto-resume on app open: once storage is loaded, a signed-in learner goes where the server
+  // says: the dashboard if onboarding is finished, otherwise the step they reached (e.g.
+  // /onboarding/personalized-plan). The cached copy is used only if the server does not answer
+  // in time (offline).
   useEffect(() => {
     let mounted = true;
 
-    OnboardingStore.waitForHydration().then(() => {
+    OnboardingStore.waitForHydration().then(async () => {
+      if (!mounted || !OnboardingStore.getState().isAuthenticated) return;
+      await withTimeout(authService.fetchUserProfile(), 6000);
       if (!mounted) return;
       const state = OnboardingStore.getState();
-
-      if (state.isAuthenticated) {
-        if (state.isCompleted) {
-          router.replace('/(tabs)/dashboard');
-          return;
-        }
-
-        if (
-          state.lastActiveRoute &&
-          (POST_AUTH_ROUTES.includes(state.lastActiveRoute) ||
-            state.lastActiveRoute.startsWith('/(tabs)'))
-        ) {
-          router.replace(state.lastActiveRoute as any);
-          return;
-        }
-
-        router.replace('/onboarding/goal');
-        return;
-      }
+      // A 401/404 profile read signs the learner out: stay on the welcome screen
+      if (!state.isAuthenticated) return;
+      router.replace(resumeRouteFor(state) as any);
     });
 
     return () => { mounted = false; };

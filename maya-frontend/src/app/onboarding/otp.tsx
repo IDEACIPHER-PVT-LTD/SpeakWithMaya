@@ -22,6 +22,7 @@ import { MayaPrimaryButton } from '@/components/ui';
 import { mayaAlert } from '@/components/ui/alert-modal';
 import { authService } from '@/services/auth/auth-service';
 import { OnboardingStore } from '@/services/store/onboarding-store';
+import { resumeRouteFor } from '@/services/store/onboarding-resume';
 import { trackCompleteRegistration, trackSignUp } from '@/utils/analytics';
 
 const OTP_LENGTH = 6;
@@ -222,29 +223,16 @@ export default function OtpScreen() {
         });
       }
 
-      // If user had finished onboarding or logged in as existing user:
-      // When isLoginMode or isCompleted is true, direct straight to dashboard.
-      // Otherwise resume at the exact step they reached, or proceed to /onboarding/goal
-      let nextRoute = '/onboarding/goal';
-      if (res.isCompleted || isLoginMode) {
-        nextRoute = '/(tabs)/dashboard';
-        OnboardingStore.setOnboardingCompleted();
-      } else if (
-        res.lastActiveRoute &&
-        res.lastActiveRoute !== '/' &&
-        res.lastActiveRoute !== '/onboarding/name' &&
-        res.lastActiveRoute !== '/onboarding/phone' &&
-        res.lastActiveRoute !== '/onboarding/otp' &&
-        !res.lastActiveRoute.startsWith('/onboarding/phone') &&
-        !res.lastActiveRoute.startsWith('/onboarding/otp')
-      ) {
-        nextRoute = res.lastActiveRoute;
+      // The server decides where this learner goes, for a login as for a new account: the
+      // dashboard only if onboarding is finished, otherwise the step they reached.
+      const nextRoute = resumeRouteFor({
+        isCompleted: Boolean(res.isCompleted),
+        lastActiveRoute: res.lastActiveRoute ?? null,
+      });
+      if (!res.isCompleted) {
         OnboardingStore.setLastActiveRoute(nextRoute);
-      } else {
-        OnboardingStore.setLastActiveRoute('/onboarding/goal');
+        authService.syncStep(nextRoute);
       }
-
-      authService.syncStep(nextRoute);
       router.replace(nextRoute as any);
     } catch (err: any) {
       mayaAlert.toast(err.message || 'Invalid verification code. Please try again.', 'error');

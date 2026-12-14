@@ -258,8 +258,9 @@ function AccountScreen() {
       setIsEditProfileModalOpen(false);
       mayaAlert.toast('Profile updated successfully!', 'success');
       if (goalChanged) ReminderAsk.askAfterGoalChange();
-    } catch {
-      mayaAlert.toast('Could not save changes. Please try again.', 'error');
+    } catch (err: any) {
+      // e.g. "This email is already used by another account. Please use a different email."
+      mayaAlert.toast(err?.message || 'Could not save changes. Please try again.', 'error');
     } finally {
       setIsSaving(false);
     }

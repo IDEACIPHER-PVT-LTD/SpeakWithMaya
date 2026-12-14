@@ -63,6 +63,11 @@ export function emailHash(email: string): string {
   return createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 12);
 }
 
+/** One welcome email per learner and address, whichever path queues it first. */
+function welcomeKey(userId: string, email: string): string {
+  return `welcome/${userId}/${emailHash(email)}`;
+}
+
 function nextUtcMidnight(now: Date): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 }
@@ -110,8 +115,11 @@ export class EmailService {
     }
   }
 
-  /** A new or changed address: forget its confirmation and bounce, and send the welcome email (once per address). */
-  async addressChanged(userId: string, email: string): Promise<void> {
+  /**
+   * A new or changed address: forget its confirmation and bounce, and send the welcome email (once
+   * per address). A learner still in onboarding gets it later, from onboardingFinished().
+   */
+  async addressChanged(userId: string, email: string, opts: { sendWelcome?: boolean } = {}): Promise<void> {
     const clean = email.trim().toLowerCase();
     if (!EMAIL_RE.test(clean)) return;
     try {
@@ -120,7 +128,15 @@ export class EmailService {
       this.logger.error(`Email address reset failed for ${emailHash(clean)}: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
-    await this.enqueue(userId, 'welcome', {}, `welcome/${userId}/${emailHash(clean)}`);
+    if (opts.sendWelcome === false) return;
+    await this.enqueue(userId, 'welcome', {}, welcomeKey(userId, clean));
+  }
+
+  /** Onboarding just finished: the welcome email for the learner's address (still once per address). */
+  async onboardingFinished(userId: string, email: string): Promise<void> {
+    const clean = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(clean)) return;
+    await this.enqueue(userId, 'welcome', {}, welcomeKey(userId, clean));
   }
 
   @Cron('30 * * * * *')
