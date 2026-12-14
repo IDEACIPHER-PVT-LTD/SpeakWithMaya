@@ -13,6 +13,7 @@ import {
   CrownSolidIcon,
 } from '@/components/icons/nav-icons';
 import { usePremiumState, openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
+import { PremiumAllowance, PremiumPill } from '@/components/premium/premium-allowance';
 
 export type DashboardTab = 'home' | 'roadmap' | 'history' | 'account' | 'upgrade';
 
@@ -260,14 +261,10 @@ export function DesktopSidebar({
         <View ref={talkTimeTourRef} collapsable={false} style={[styles.talkTimeCard, isCompact && styles.talkTimeCardCompact]}>
           <View style={styles.talkTimeHeader}>
             <Text style={[styles.talkTimeTitle, isCompact && styles.talkTimeTitleCompact]}>Your Talk Time</Text>
-            <Text style={[styles.talkTimeReset, isCompact && styles.talkTimeResetCompact]}>Premium</Text>
+            <PremiumPill />
           </View>
-          <Text style={[styles.talkTimeMinutes, isCompact && styles.talkTimeMinutesCompact]}>
-            Unlimited
-          </Text>
-          <Text style={[styles.talkTimeTotal, { marginBottom: 10 }]}>
-            {typeof hintsLeft === 'number' ? `${hintsLeft} hints left` : 'Practise as much as you want'}
-          </Text>
+          <PremiumAllowance hintsLeft={hintsLeft} layout="rows" compact={isCompact} />
+          <View style={{ height: isCompact ? 8 : 12 }} />
           <Pressable
             style={[styles.extraTimeButton, { borderColor: '#C7D4FF' }, isCompact && styles.extraTimeButtonCompact]}
             onPress={openExtra}

@@ -43,6 +43,7 @@ import { authService } from '@/services/auth/auth-service';
 import { ReminderAsk } from '@/services/notifications/reminder-ask';
 import { useUserStats } from '@/hooks/useUserStats';
 import { UserLevelBadge } from '@/components/ui/user-level-badge';
+import { PremiumAllowance, PremiumPill } from '@/components/premium/premium-allowance';
 import { useActiveConversation, ActiveConversationStore, isRoadmapOrIntroTopic, isValidConversationSummary } from '@/services/store/active-conversation-store';
 import { fetchResumeCandidates } from '@/services/supabase';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -1045,10 +1046,7 @@ function DashboardScreen() {
                     <View style={styles.talkTimeHeader}>
                       <Text style={styles.talkTimeTitle}>Your Talk Time</Text>
                       {isUnlimitedMobile ? (
-                        <View style={styles.premiumPillMobile}>
-                          <Ionicons name="diamond" size={11} color="#2B5BFF" />
-                          <Text style={styles.premiumPillTextMobile}>Premium</Text>
-                        </View>
+                        <PremiumPill />
                       ) : isInactiveMobile ? (
                         <View style={styles.inactiveResetBadgeMobile}>
                           <View style={styles.inactiveResetDotMobile} />
@@ -1069,28 +1067,7 @@ function DashboardScreen() {
 
                     {isUnlimitedMobile ? (
                       // Premium: two small tiles instead of a big "Unlimited" and an always-full bar.
-                      <View style={styles.unlimitedTilesMobile}>
-                        <View style={styles.unlimitedTileMobile}>
-                          <View style={styles.unlimitedTileIconMobile}>
-                            <Ionicons name="infinite" size={18} color="#2B5BFF" />
-                          </View>
-                          <View style={{ flexShrink: 1 }}>
-                            <Text style={styles.unlimitedTileValueMobile} numberOfLines={1}>Unlimited</Text>
-                            <Text style={styles.unlimitedTileLabelMobile} numberOfLines={1}>talk time</Text>
-                          </View>
-                        </View>
-                        <View style={styles.unlimitedTileMobile}>
-                          <View style={[styles.unlimitedTileIconMobile, { backgroundColor: '#FEF3C7' }]}>
-                            <Ionicons name="bulb-outline" size={17} color="#D97706" />
-                          </View>
-                          <View style={{ flexShrink: 1 }}>
-                            <Text style={styles.unlimitedTileValueMobile} numberOfLines={1}>
-                              {typeof premiumState.myPlan?.hints.total === 'number' ? premiumState.myPlan?.hints.total : '–'}
-                            </Text>
-                            <Text style={styles.unlimitedTileLabelMobile} numberOfLines={1}>hints left</Text>
-                          </View>
-                        </View>
-                      </View>
+                      <PremiumAllowance hintsLeft={premiumState.myPlan?.hints.total} />
                     ) : (
                       <>
                       <Text
@@ -1415,56 +1392,6 @@ const styles = StyleSheet.create({
     fontSize: 26,
     color: '#0f172a',
     marginTop: 8,
-  },
-  premiumPillMobile: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: '#EEF2FF',
-  },
-  premiumPillTextMobile: {
-    ...fontStyle('inter', 'semiBold'),
-    fontSize: 11,
-    color: '#2B5BFF',
-  },
-  unlimitedTilesMobile: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 12,
-  },
-  unlimitedTileMobile: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#EEF2F7',
-  },
-  unlimitedTileIconMobile: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#EEF2FF',
-  },
-  unlimitedTileValueMobile: {
-    ...fontStyle('inter', 'bold'),
-    fontSize: 15,
-    color: '#0f172a',
-  },
-  unlimitedTileLabelMobile: {
-    ...fontStyle('inter', 'regular'),
-    fontSize: 11.5,
-    color: '#64748b',
-    marginTop: 1,
   },
   talkTimeTotal: {
     ...fontStyle('inter', 'medium'),
