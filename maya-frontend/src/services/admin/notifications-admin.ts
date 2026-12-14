@@ -66,6 +66,31 @@ export interface SendHistoryItem {
   failed: number;
   /** Still waiting when the message's 7 days ran out. */
   expired: number;
+  /** "Also send by email" was on. */
+  email?: boolean;
+  /** How its emails went; null when it wasn't emailed. */
+  emails?: EmailStats | null;
+}
+
+export interface EmailStats {
+  queued: number;
+  sent: number;
+  /** No address, emails of this kind turned off, not confirmed, or the 2-a-week limit. */
+  skipped: number;
+  failed: number;
+}
+
+/** The address "Also send by email" sends from, by type. */
+export const EMAIL_FROM = { news: 'newsletter@speakwithmaya.com', offer: 'marketing@speakwithmaya.com' } as const;
+
+export function emailLine(e: EmailStats): string {
+  const parts = [
+    e.sent ? `${e.sent} sent` : '',
+    e.skipped ? `${e.skipped} not sent (no address, turned off or limit reached)` : '',
+    e.queued ? `${e.queued} waiting` : '',
+    e.failed ? `${e.failed} failed` : '',
+  ].filter(Boolean);
+  return `Email: ${parts.length ? parts.join(' · ') : 'none yet'}`;
 }
 
 /** "120 of 500 reached · 380 waiting · 2 failed" */
@@ -216,6 +241,8 @@ export interface RecurringMessage extends Schedule {
   link: string | null;
   kind: 'news' | 'offer';
   audience: Exclude<StoredAudience, { kind: 'user' }>;
+  /** Each run is also emailed. */
+  email?: boolean;
   enabled: boolean;
   lastRunOn: string | null;
 }

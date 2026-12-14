@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SYSTEM_MESSAGES, maintenanceWindow, audienceSummary, buildAudience, hourLabel, recurringProblem, scheduleSummary, languagesSent, progressLine, textCounts, textStatus, unknownPlaceholders, type AdminTextItem } from './notifications-admin';
+import { EMAIL_FROM, emailLine, SYSTEM_MESSAGES, maintenanceWindow, audienceSummary, buildAudience, hourLabel, recurringProblem, scheduleSummary, languagesSent, progressLine, textCounts, textStatus, unknownPlaceholders, type AdminTextItem } from './notifications-admin';
 
 const item = (o: Partial<AdminTextItem> = {}): AdminTextItem => ({
   key: 'streak_risk',
@@ -134,5 +134,20 @@ describe('recurringProblem', () => {
     expect(recurringProblem({ ...ok, weekday: null })).toBe('Pick the day of the week.');
     expect(recurringProblem({ ...ok, frequency: 'monthly', monthDay: '31' })).toBe('Pick a day of the month from 1 to 28.');
     expect(recurringProblem({ ...ok, frequency: 'monthly', monthDay: '15' })).toBeNull();
+  });
+});
+
+describe('emailLine', () => {
+  it('says how the emails of a send went, leaving out what is zero', () => {
+    expect(emailLine({ queued: 0, sent: 120, skipped: 30, failed: 0 })).toBe('Email: 120 sent · 30 not sent (no address, turned off or limit reached)');
+    expect(emailLine({ queued: 5, sent: 1, skipped: 0, failed: 2 })).toBe('Email: 1 sent · 5 waiting · 2 failed');
+  });
+
+  it('says when nothing has gone yet', () => {
+    expect(emailLine({ queued: 0, sent: 0, skipped: 0, failed: 0 })).toBe('Email: none yet');
+  });
+
+  it('news comes from newsletter@ and offers from marketing@', () => {
+    expect(EMAIL_FROM).toEqual({ news: 'newsletter@speakwithmaya.com', offer: 'marketing@speakwithmaya.com' });
   });
 });

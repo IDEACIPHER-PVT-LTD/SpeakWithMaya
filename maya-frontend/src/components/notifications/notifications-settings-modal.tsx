@@ -257,6 +257,16 @@ export function NotificationsSettingsModal({ visible }: { visible: boolean }) {
                   </View>
                   <MayaSwitch label="Reminder emails" value={emailPrefs.reminders} onChange={(v) => changeEmail({ reminders: v })} />
                 </View>
+                <View style={[styles.rowCard, styles.rowInner]}>
+                  <View style={[styles.iconBox, { backgroundColor: '#FEF3C7' }]}>
+                    <Feather name="gift" size={19} color="#D97706" />
+                  </View>
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowTitle}>News and offers</Text>
+                    <Text style={styles.rowSubtitle}>New features and special offers from Maya, now and then.</Text>
+                  </View>
+                  <MayaSwitch label="News and offers email" value={emailPrefs.newsAndOffers ?? true} onChange={(v) => changeEmail({ newsAndOffers: v })} />
+                </View>
               </>
             )}
 

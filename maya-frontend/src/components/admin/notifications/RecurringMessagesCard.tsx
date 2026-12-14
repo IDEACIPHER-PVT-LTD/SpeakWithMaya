@@ -5,6 +5,7 @@ import { fontStyle } from '@/theme/fonts';
 import { mayaAlert } from '@/components/ui/alert-modal';
 import { notificationsAdminApi, type RecurringBody } from '@/services/admin/notifications-admin-api';
 import {
+  EMAIL_FROM,
   HOURS,
   LANG_NAME,
   WEEKDAYS,
@@ -68,6 +69,7 @@ export function RecurringMessagesCard({ items, languageMode, stacked, onChanged 
                   <Text style={s.rowTitle}>{r.name}</Text>
                   <Tag label={r.enabled ? 'On' : 'Off'} tone={r.enabled ? 'teal' : 'red'} />
                   {r.kind === 'offer' && <Tag label="Offer" tone="amber" />}
+                  {r.email && <Tag label="Email too" />}
                 </View>
                 <Text style={s.rowMeta}>
                   {scheduleSummary(r)} · {audienceSummary(r.audience)}
@@ -125,6 +127,7 @@ function Editor({ item, stacked, onClose, onSaved }: { item: RecurringMessage | 
   const [link, setLink] = useState(item?.link ?? '/dashboard');
   const [kind, setKind] = useState<'news' | 'offer'>(item?.kind ?? 'news');
   const [enabled, setEnabled] = useState(item?.enabled ?? true);
+  const [email, setEmail] = useState(item?.email ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -147,6 +150,7 @@ function Editor({ item, stacked, onClose, onSaved }: { item: RecurringMessage | 
       hour,
       weekday: frequency === 'weekly' ? weekday : null,
       monthDay: frequency === 'monthly' ? Number(monthDay) : null,
+      email,
       enabled,
     };
     setBusy(true);
@@ -251,6 +255,10 @@ function Editor({ item, stacked, onClose, onSaved }: { item: RecurringMessage | 
           />
         </Field>
       </Columns>
+
+      <Field label="Email" hint={email ? `From ${EMAIL_FROM[kind]}, in English when there is an English text. Only to learners with an email address who haven’t turned these emails off; at most 2 such emails a week each.` : 'Off: in the app and by push only.'}>
+        <Toggle on={email} onPress={() => setEmail(!email)} label="Also send by email" />
+      </Field>
 
       <Toggle on={enabled} onPress={() => setEnabled(!enabled)} label={enabled ? 'On: goes out on its schedule' : 'Off: kept, but not sent'} />
 

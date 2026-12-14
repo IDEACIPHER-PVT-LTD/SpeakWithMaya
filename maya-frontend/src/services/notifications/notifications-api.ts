@@ -102,6 +102,8 @@ export async function reportNotificationEvent(logId: string, event: 'opened' | '
 export interface EmailPreferences {
   weeklyReport: boolean;
   reminders: boolean;
+  /** Messages the Maya team sends from admin with "Also send by email". */
+  newsAndOffers: boolean;
 }
 
 export async function getEmailPreferences(): Promise<EmailPreferences> {

@@ -63,10 +63,19 @@ streak_milestone, level_complete, payment_failed, premium_ending, intro_ending, 
 - Checks: function run on the local database with sample learners (test account, receipt, failed send and a 40-day-old send all left out; holdout counted; your own message grouped under its title). Endpoint called on the local backend. Backend 885 passed, frontend 91 passed, tsc and eslint clean on the new files.
 - Not done: the tab was not opened in a browser.
 
+## "Also send by email" (added 2026-12-14)
+
+- Send message and your scheduled messages have an **Also send by email** switch. News goes from newsletter@speakwithmaya.com, offers from marketing@speakwithmaya.com. The email uses the English text when there is one (all Maya email is English), else the text as typed, with an **Open Maya** button to the chosen screen.
+- Same rules as the other non-essential email: learners with an email address only; outside Sri Lanka only once confirmed; unsubscribe link and one-click unsubscribe; held between 9 PM and 8 AM; at most 2 such emails a learner a week (shared with weekly reports and reminders).
+- New email setting **News and offers** (Account › Notifications, the unsubscribe pages and spam complaints), so learners can stop these and keep weekly reports. Migration **046**.
+- The Sent list shows how each send's emails went (sent, not sent, waiting, failed). Plan: Resend Pro (user, 2026-12-14); the free plan's 100 a day would spread a big send over days.
+- **Draft wording (needs your OK):** the switch hints in Send message and the scheduled-message editor; the email footer "You get this because you get news and offers from Maya." with "Stop news and offers"; the app's setting "News and offers / New features and special offers from Maya, now and then."; the unsubscribe pages' "news and offer emails".
+- Checks: backend 901 passed, frontend 94 passed, tsc and eslint clean on changed files. On the local backend: a message with email to one learner was queued as a news email and skipped for "no email address"; the test rows were then removed. No real email sent.
+
 ## Limits
 
 - None known beyond "Not done" above.
 
 ## Before deploy
 
-- Run migrations **042**, **043**, **044** and **045**, in order, on production after 035–041, before deploying the backend. Until 043 runs, the backend reads the language as Sinhala, but custom messages can't be saved.
+- Run migrations **042**, **043**, **044**, **045** and **046**, in order, on production after 035–041, before deploying the backend. Until 043 runs, the backend reads the language as Sinhala, but custom messages can't be saved.

@@ -14,6 +14,7 @@ export interface RecurringBody {
   hour: number;
   weekday: number | null;
   monthDay: number | null;
+  email: boolean;
   enabled: boolean;
 }
 
@@ -42,7 +43,7 @@ export const notificationsAdminApi = {
     call<{ override: TextOverride | null }>(`/texts/${encodeURIComponent(key)}`, { method: 'PUT', body: edit }),
   resetText: (key: string) => call<void>(`/texts/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   preview: (audience: AudienceInput) => call<{ learners: number }>('/custom/preview', { method: 'POST', body: { audience } }),
-  send: (m: { title: string; body: string; link?: string; kind: 'news' | 'offer'; audience: AudienceInput }) =>
+  send: (m: { title: string; body: string; link?: string; kind: 'news' | 'offer'; email: boolean; audience: AudienceInput }) =>
     call<{ id: string; learners: number }>('/custom', { method: 'POST', body: m }),
   history: () => call<SendHistoryItem[]>('/custom'),
   /** The heads-up before planned downtime (sent from Admin › Maintenance & SMS). */

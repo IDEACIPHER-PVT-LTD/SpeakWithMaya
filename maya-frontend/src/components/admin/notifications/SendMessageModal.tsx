@@ -3,8 +3,8 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 
 import { fontStyle } from '@/theme/fonts';
 import { mayaAlert } from '@/components/ui/alert-modal';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
-import { buildAudience, type PlanFilter, type Who } from '@/services/admin/notifications-admin';
-import { AdminModal, Chips, Columns, Field, TEAL_DARK, adminStyles as s } from './shared';
+import { EMAIL_FROM, buildAudience, type PlanFilter, type Who } from '@/services/admin/notifications-admin';
+import { AdminModal, Chips, Columns, Field, TEAL_DARK, Toggle, adminStyles as s } from './shared';
 
 export const LINKS = [
   { value: '', label: 'Nothing' },
@@ -37,6 +37,7 @@ export function SendMessageModal({ visible, stacked, onClose, onSent }: { visibl
   const [body, setBody] = useState('');
   const [link, setLink] = useState('');
   const [kind, setKind] = useState<'news' | 'offer'>('news');
+  const [email, setEmail] = useState(false);
   const [who, setWho] = useState<Who>('active');
   const [plan, setPlan] = useState<PlanFilter>('all');
   const [days, setDays] = useState('14');
@@ -83,15 +84,17 @@ export function SendMessageModal({ visible, stacked, onClose, onSent }: { visibl
       const ok = await mayaAlert.confirm({
         title: `Send to ${n} learner${n === 1 ? '' : 's'}?`,
         message:
-          kind === 'offer'
-            ? 'Each learner gets it in the app. Only learners who allowed offers get a push. This can’t be undone.'
-            : 'Each learner gets it in the app, and a push when they aren’t in it (not between 9 PM and 8 AM). This can’t be undone.',
+          (kind === 'offer'
+            ? 'Each learner gets it in the app. Only learners who allowed offers get a push.'
+            : 'Each learner gets it in the app, and a push when they aren’t in it (not between 9 PM and 8 AM).') +
+          (email ? ` It is also emailed from ${EMAIL_FROM[kind]}.` : '') +
+          ' This can’t be undone.',
         confirmText: 'Send',
         cancelText: 'Cancel',
         type: 'warning',
       });
       if (!ok) return;
-      const r = await notificationsAdminApi.send({ title: title.trim(), body: body.trim(), link: link || undefined, kind, audience: a });
+      const r = await notificationsAdminApi.send({ title: title.trim(), body: body.trim(), link: link || undefined, kind, email, audience: a });
       setTitle('');
       setBody('');
       setCount(null);
@@ -139,6 +142,9 @@ export function SendMessageModal({ visible, stacked, onClose, onSent }: { visibl
               value={kind}
               onChange={setKind}
             />
+          </Field>
+          <Field label="Email" hint={email ? `From ${EMAIL_FROM[kind]}, Only to learners with an email address who haven’t turned these emails off; at most 2 such emails a week each.` : 'Off: in the app and by push only.'}>
+            <Toggle on={email} onPress={() => setEmail(!email)} label="Also send by email" />
           </Field>
         </View>
 

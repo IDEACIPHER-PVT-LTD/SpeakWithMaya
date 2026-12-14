@@ -13,7 +13,7 @@ import { AutoMessagesCard } from '@/components/admin/notifications/AutoMessagesC
 import { SystemMessagesCard } from '@/components/admin/notifications/SystemMessagesCard';
 import { CardHeader, Segmented, TEAL, TEAL_DARK, Tag, adminStyles as s } from '@/components/admin/notifications/shared';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
-import { LANG_NAME, SYSTEM_MESSAGES, audienceSummary, progressLine, textCounts, type AdminTextItem, type LanguageMode, type RecurringMessage, type SendHistoryItem } from '@/services/admin/notifications-admin';
+import { LANG_NAME, SYSTEM_MESSAGES, audienceSummary, emailLine, progressLine, textCounts, type AdminTextItem, type LanguageMode, type RecurringMessage, type SendHistoryItem } from '@/services/admin/notifications-admin';
 
 const ROUTE = '/admin/notifications';
 
@@ -193,6 +193,7 @@ function SentCard({ history, recurring }: { history: SendHistoryItem[]; recurrin
                 <Tag label={h.kind === 'offer' ? 'Offer' : 'News'} tone={h.kind === 'offer' ? 'amber' : 'neutral'} />
                 {h.recurringId !== undefined && h.recurringId !== null && <Tag label={`Automatic: ${names.get(h.recurringId) ?? 'deleted'}`} tone="teal" />}
                 {h.en && <Tag label="Sinhala and English" />}
+                {h.email && <Tag label="Email too" />}
               </View>
               <Text style={[s.rowMeta, { color: '#334155' }]}>{text?.body}</Text>
               <Text style={s.rowMeta}>
@@ -202,6 +203,7 @@ function SentCard({ history, recurring }: { history: SendHistoryItem[]; recurrin
               <Text style={[s.rowMeta, { color: TEAL_DARK }]}>
                 {progressLine(h)} · {h.pushed} pushes delivered · {h.opened} opened
               </Text>
+              {h.emails ? <Text style={[s.rowMeta, { color: TEAL_DARK }]}>{emailLine(h.emails)}</Text> : null}
             </View>
           );
         })
