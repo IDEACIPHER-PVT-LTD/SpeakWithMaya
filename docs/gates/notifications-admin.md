@@ -42,7 +42,7 @@
 - Checks: backend 863 passed (4 skipped); frontend 83 passed; tsc and eslint clean on the changed files.
 - Not done: the redesigned page wasn't opened in a browser.
 
-### English drafts awaiting approval
+### English drafts: approved by the user on 2026-12-14
 
 streak_milestone, level_complete, payment_failed, premium_ending, intro_ending, first_call_nudge, day2_nudge, day3_nudge, minutes_back, week_away, upgrade_minutes, upgrade_intro (in `maya-backend/src/notifications/catalogue.ts`; also shown and editable in Admin › Notifications).
 

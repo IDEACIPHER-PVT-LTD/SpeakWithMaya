@@ -23,7 +23,7 @@
 | Invoice download | `GET /v1/billing/invoices/<no>.pdf` for the signed-in owner only. Anyone else gets "not found". |
 | Email pictures | `maya-frontend/public/email/{celebrate,thumb,payment}.png`, served by the web app at `/email/...`. |
 
-## Draft text (needs your OK)
+## Draft text: approved by the user on 2026-12-14
 
 | Email | Subject | Heading and body |
 |---|---|---|

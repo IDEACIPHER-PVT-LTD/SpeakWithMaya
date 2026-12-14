@@ -41,7 +41,7 @@
 | Intro price ending | Your Premium intro price ends on 13 Mar 2027 |
 | Cancelled | Your Premium is cancelled. You have it until 12 Jan 2027 |
 
-## Draft text (needs your OK)
+## Draft text: approved by the user on 2026-12-14
 
 | Email or page | Text |
 |---|---|

@@ -131,7 +131,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
         expires: after(now, 3 * DAY),
       };
     case 'xp_level_up':
-      return { category: 'progress', push: null, surface: 'toast', priority: 0, inApp: { title: `ඔයා Level ${level} එකට ආවා! ⭐`, body: 'ඊළඟ level එකට යන්න මායා එක්ක දිගටම chat කරමු.' }, en: { title: `You reached Level ${level}! ⭐`, body: 'Keep chatting with Maya to reach the next level.' }, action: route('/dashboard'), expires: after(now, 3 * DAY) };
+      return { category: 'progress', push: null, surface: 'toast', priority: 0, inApp: { title: `නියමයි! දැන් ඔයා Level ${level} ⭐`, body: 'දිගටම chat කරලා ඊළඟ level එකටත් යමු.' }, en: { title: `You reached Level ${level}! ⭐`, body: 'Keep chatting with Maya to reach the next level.' }, action: route('/dashboard'), expires: after(now, 3 * DAY) };
     case 'level_complete':
       return {
         category: 'progress',
@@ -159,7 +159,7 @@ function row(type: CatalogueType, c: CatalogueCtx, now: Date): Row {
         expires: after(now, 7 * DAY),
       };
     case 'hints_low':
-      return { category: 'transactional', push: null, surface: 'foryou', priority: 20, inApp: { title: `තව hints ${c.hintsLeft ?? 0}ක් විතරයි`, body: 'ඕනෙම වෙලාවක top up කරන්න. ගත්ත hints කවදාවත් expire වෙන්නේ නැහැ.' }, en: { title: `Only ${c.hintsLeft ?? 0} hints left`, body: 'Top up any time. Bought hints never expire.' }, cta: 'Get hints', action: HINTS, expires: after(now, 7 * DAY) };
+      return { category: 'transactional', push: null, surface: 'foryou', priority: 20, inApp: { title: `ඔයාට ඉතුරු hints ${c.hintsLeft ?? 0}ක් විතරයි`, body: 'ඕනම වෙලාවක තව hints ගන්න පුළුවන්. ගත්ත hints වලට expiry එකක් නැහැ.' }, en: { title: `Only ${c.hintsLeft ?? 0} hints left`, body: 'Top up any time. Bought hints never expire.' }, cta: 'Get hints', action: HINTS, expires: after(now, 7 * DAY) };
     case 'out_of_hints':
       return { category: 'offers', push: null, surface: 'bell', priority: 0, inApp: { title: 'තව hints ඕනෙද? 💡', body: `Premium එකේ මාසෙකට hints ${c.hintsPerMonth ?? 0}ක් තියෙනවා.` }, en: { title: 'Need more hints?', body: `Premium includes ${c.hintsPerMonth ?? 0} a month.` }, action: PREMIUM, expires: after(now, 3 * DAY) };
     case 'welcome_premium':

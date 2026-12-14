@@ -100,7 +100,7 @@ describe('catalogueEntry', () => {
   it('Sinhala by default: in-app and push', () => {
     const e = catalogueEntry('first_call_done', ctx, NOW);
     expect(e.inApp.title).toBe('පළවෙනි chat එක ඉවරයි! 🎉');
-    expect(catalogueEntry('hints_low', ctx, NOW).inApp.title).toBe('තව hints 4ක් විතරයි');
+    expect(catalogueEntry('hints_low', ctx, NOW).inApp.title).toBe('ඔයාට ඉතුරු hints 4ක් විතරයි');
     expect(catalogueEntry('out_of_hints', ctx, NOW).inApp.body).toBe('Premium එකේ මාසෙකට hints 50ක් තියෙනවා.');
     expect(catalogueEntry('daily_goal_done', ctx, NOW).inApp.body).toBe('අද විනාඩි 5ක් කතා කළා. නියම වැඩක්!');
     expect(catalogueEntry('week_away', ctx, NOW).push?.title).toMatch(/[\u0D80-\u0DFF]/);
