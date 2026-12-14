@@ -163,6 +163,16 @@
 | **Not documented / to verify** | `activityHandling: NO_INTERRUPTION` per model; rate limits for 4 Live; Sinhala output quality; whether SDK 2.25.0 can connect to `gemini-4-live` unchanged; SDK 3.x breaking changes. | — |
 
 
+## Gemini Live supported languages (verified 2026-12-14)
+
+| Fact | Value | Source |
+|---|---|---|
+| **Languages** | Page says "Multimodal Live API supports the following 99 languages" but the table has 97 rows (English and Norwegian rows carry several codes). Codes: af, ak, sq, am, ar, hy, as, az, eu, be, bn, bs, bg, my, ca, ceb, zh-Hans, zh-Hant, hr, cs, da, nl, en (en-US, en-GB, en-AU, en-IN, en-NG, en-SG), et, fo, fil, fi, fr, gl, ka, de, el, gu, ha, he, hi, hu, is, id, ga, it, ja, kn, kk, km, rw, ko, ku, ky, lo, lv, lt, mk, ms, ml, mt, mi, mr, mn, ne, no/nb, or, om, ps, fa, pl, pt-BR, pt-PT, pa, qu, ro, rm, ru, sr, sd, **si (Sinhala)**, sk, sl, so, st, es, sw, sv, tg, **ta (Tamil)**, te, th, tn, tr, tk, uk, ur, uz, vi, cy, fy, wo, yo, zu. | [Capabilities: Supported languages](https://aistudio.google.com/docs/live-api/capabilities) |
+| **Which models / directions** | One list, no model named. The page does not say whether it covers spoken output, understanding, or input transcription. Native audio models "can switch between languages naturally during conversation"; languages can be restricted "by specifying it in the system instructions". | Capabilities |
+| **Setting the language** | On gemini-4-live, gemini-3.8-live and gemini-3.8-live-extended-thinking, `speechConfig.languageCode` takes a BCP-47 locale "to control voice language and accent conditioning". Without it, voices default to en-US conditioning. Legacy 2.5 native audio models pick the language automatically. | Capabilities |
+| **Not documented** | Per-language quality; the 99 vs 97 row mismatch; whether `inputAudioTranscription.languageCodes` (we send `['en-US', 'si-LK']`) accepts the same list. No "last updated" date on the page. | — |
+
+
 ## React Native Firebase on Expo (verified 2026-12-11)
 
 | Fact | Value | Source |
