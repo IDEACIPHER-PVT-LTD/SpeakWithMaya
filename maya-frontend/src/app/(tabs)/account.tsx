@@ -872,7 +872,6 @@ function AccountScreen() {
                     onLeaderboardPress={() => router.push('/leaderboard' as any)}
                     onComplaintPress={() => setIsComplaintModalOpen(true)}
                     onNotificationsPress={() => ReminderAsk.openSettings()}
-                    onInvoicesPress={() => setIsInvoicesOpen(true)}
                   />
                 </View>
 
@@ -921,7 +920,6 @@ function AccountScreen() {
                   onLeaderboardPress={() => router.push('/leaderboard' as any)}
                   onComplaintPress={() => setIsComplaintModalOpen(true)}
                   onNotificationsPress={() => ReminderAsk.openSettings()}
-                    onInvoicesPress={() => setIsInvoicesOpen(true)}
                 />
 
                 <CustomerSupportCard onEmailPress={handleSupportEmail} />
@@ -1859,14 +1857,12 @@ function AccountActionCards({
   onLeaderboardPress,
   onComplaintPress,
   onNotificationsPress,
-  onInvoicesPress,
 }: {
   language?: string;
   onLanguagePress: () => void;
   onLeaderboardPress: () => void;
   onComplaintPress: () => void;
   onNotificationsPress: () => void;
-  onInvoicesPress: () => void;
 }) {
   return (
     <View style={styles.actionCardsStack}>
@@ -1907,27 +1903,6 @@ function AccountActionCards({
           <Text style={styles.prefTitleText}>Notifications</Text>
           <Text style={styles.prefSubtitleText} numberOfLines={2}>
             Choose your practice reminders and other messages.
-          </Text>
-        </View>
-        <View style={styles.prefRightCol}>
-          <Feather name="chevron-right" size={18} color="#64748B" />
-        </View>
-      </Pressable>
-
-      {/* Invoices: every card payment with its PDF */}
-      <Pressable
-        style={({ pressed }) => [styles.actionItemCard, pressed && styles.cardPressed]}
-        onPress={onInvoicesPress}
-        accessibilityRole="button"
-        accessibilityLabel="Invoices"
-      >
-        <View style={[styles.actionIconBox, { backgroundColor: '#EFF6FF' }]}>
-          <Feather name="file-text" size={20} color="#0D4EFD" />
-        </View>
-        <View style={styles.prefTextCol}>
-          <Text style={styles.prefTitleText}>Invoices</Text>
-          <Text style={styles.prefSubtitleText} numberOfLines={2}>
-            Download the invoice for any payment.
           </Text>
         </View>
         <View style={styles.prefRightCol}>
@@ -1977,6 +1952,21 @@ function AccountActionCards({
         </View>
       </Pressable>
     </View>
+  );
+}
+
+/** The document icon on the plan card that opens the invoices list (no separate button). */
+function InvoicesIcon({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={10}
+      style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+      accessibilityRole="button"
+      accessibilityLabel="Invoices"
+    >
+      <Ionicons name="document-text-outline" size={20} color="#0D4EFD" />
+    </Pressable>
   );
 }
 
@@ -2257,17 +2247,7 @@ function CurrentPlanCard({
                 </Text>
 
                 {/* Invoices: a document icon, no separate button (card payers only; telco payers get none). */}
-                {onInvoicesPress && !hasTelcoSubscription && (
-                  <Pressable
-                    onPress={onInvoicesPress}
-                    hitSlop={10}
-                    style={({ pressed }) => [pressed && { opacity: 0.7 }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Invoices"
-                  >
-                    <Ionicons name="document-text-outline" size={20} color="#0D4EFD" />
-                  </Pressable>
-                )}
+                {onInvoicesPress && !hasTelcoSubscription && <InvoicesIcon onPress={onInvoicesPress} />}
               </View>
             </View>
 
@@ -2311,7 +2291,11 @@ function CurrentPlanCard({
             {/* Row 2 (Starter): Registered Date */}
             <View style={rowStyle}>
               <Text style={labelStyle}>Registered Date</Text>
-              <Text style={styles.planInfoCleanValue}>{registeredDateText}</Text>
+              <View style={[styles.planPaymentRightWrap, isPhone && styles.planPaymentRightWrapPhone]}>
+                <Text style={styles.planInfoCleanValue}>{registeredDateText}</Text>
+                {/* Invoices from earlier Premium or hint payments stay reachable after a return to Starter. */}
+                {onInvoicesPress && !hasTelcoSubscription && <InvoicesIcon onPress={onInvoicesPress} />}
+              </View>
             </View>
 
             {/* Row 3 (Starter): Mobile Number */}
