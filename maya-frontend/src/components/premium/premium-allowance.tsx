@@ -27,7 +27,7 @@ export interface PremiumAllowanceProps {
  */
 export function PremiumAllowance({ hintsLeft, layout = 'tiles', compact = false }: PremiumAllowanceProps) {
   const rows = layout === 'rows';
-  const item = [styles.item, rows ? styles.itemRow : styles.itemTile, compact && styles.itemCompact];
+  const item = [styles.item, rows ? styles.itemRow : [styles.itemTile, compact && styles.itemCompact]];
   const icon = [styles.icon, compact && styles.iconCompact];
   return (
     <View style={[rows ? styles.rows : styles.tiles, compact && styles.wrapCompact]}>
@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
     color: '#2B5BFF',
   },
   tiles: { flexDirection: 'row', gap: 10, marginTop: 12 },
-  rows: { gap: 8, marginTop: 12 },
+  rows: { gap: 12, marginTop: 14 },
   wrapCompact: { marginTop: 8, gap: 6 },
   item: {
     flexDirection: 'row',
@@ -83,8 +83,9 @@ const styles = StyleSheet.create({
     borderColor: '#EEF2F7',
   },
   itemTile: { flex: 1, paddingVertical: 10, paddingHorizontal: 12 },
-  itemRow: { paddingVertical: 8, paddingHorizontal: 10 },
-  itemCompact: { paddingVertical: 6, borderRadius: 12 },
+  // Rows sit flat on the card: no box of their own, only the coloured icon.
+  itemRow: { paddingVertical: 2, backgroundColor: 'transparent', borderWidth: 0, borderRadius: 0 },
+  itemCompact: { paddingVertical: 6 },
   icon: {
     width: 32,
     height: 32,

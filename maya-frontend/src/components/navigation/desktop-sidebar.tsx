@@ -264,9 +264,8 @@ export function DesktopSidebar({
             <PremiumPill />
           </View>
           <PremiumAllowance hintsLeft={hintsLeft} layout="rows" compact={isCompact} />
-          <View style={{ height: isCompact ? 8 : 12 }} />
           <Pressable
-            style={[styles.extraTimeButton, { borderColor: '#C7D4FF' }, isCompact && styles.extraTimeButtonCompact]}
+            style={[styles.extraTimeButton, styles.hintsButtonSoft, isCompact && styles.extraTimeButtonCompact]}
             onPress={openExtra}
             accessibilityRole="button"
           >
@@ -540,6 +539,10 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: '#2B5BFF',
     borderRadius: 4,
+  },
+  hintsButtonSoft: {
+    borderWidth: 0,
+    backgroundColor: '#EEF2FF',
   },
   extraTimeButton: {
     marginTop: 16,
