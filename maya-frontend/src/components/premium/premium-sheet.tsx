@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { reportOfferViewed } from '@/services/notifications/notifications-api';
 import {
   View,
   Text,
@@ -75,6 +76,8 @@ export const MAYA_ART = {
   thinking: { source: require('@/assets/images/maya-hints-thinking.png'), ratio: 728 / 668 },
   /** Payment still being confirmed: looking at her phone. */
   confirming: { source: require('@/assets/images/maya-payment-confirming.png'), ratio: 764 / 595 },
+  /** Practice reminders: pointing at an alarm clock. */
+  clock: { source: require('@/assets/images/mayaclock.png'), ratio: 229 / 214 },
 };
 export type MayaArt = keyof typeof MAYA_ART;
 
@@ -344,6 +347,7 @@ export function PremiumSheet({
   preview,
   onPurchased,
   onBuyHints,
+  onBuyStart,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -352,16 +356,23 @@ export function PremiumSheet({
   preview?: boolean;
   onPurchased: (outcome: PurchaseOutcome) => void;
   onBuyHints: () => void;
+  /** Called when the learner taps buy, before checkout opens (on web the page may leave for PayHere). */
+  onBuyStart?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const isPhone = usePlanPopupIsPhone();
   const premium = myPlan?.premium ?? DEFAULT_PREMIUM;
   const intro = Boolean(myPlan?.introOfferAvailable) && premium.introMonths > 0;
   const isPremium = Boolean(myPlan?.plan.isPremium);
+  // Seeing the first-time price without buying earns one reminder 3 days later (backend decides).
+  useEffect(() => {
+    if (intro && !isPremium && !preview) void reportOfferViewed();
+  }, [intro, isPremium, preview]);
   const headline = HEADLINES[reason || 'default'] || HEADLINES.default;
   const priceNow = intro ? premium.introPriceLkr : premium.priceLkr;
 
   const handleBuy = async () => {
+    onBuyStart?.();
     if (preview) {
       onPurchased('success');
       return;

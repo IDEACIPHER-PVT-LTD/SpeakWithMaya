@@ -28,6 +28,11 @@ import {
 import { DesktopSidebar, DashboardTab } from '@/components/navigation/desktop-sidebar';
 import { MobileTopBar } from '@/components/navigation/mobile-top-bar';
 import { DesktopTopBar } from '@/components/navigation/desktop-top-bar';
+import { MessageStrip } from '@/components/notifications/inbox/message-strip';
+import { UrgentBar } from '@/components/notifications/inbox/urgent-bar';
+import { ForYouCard, forYouItems } from '@/components/notifications/inbox/for-you-card';
+import { PracticeIntent, useInbox } from '@/services/notifications/inbox-store';
+import { stripItems } from '@/services/notifications/inbox-model';
 import { CommonPopup, PopupPreset } from '@/components/ui/common-popup';
 import { CreateSessionModal, CreateSessionConfig } from '@/components/call/create-session-modal';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
@@ -35,8 +40,10 @@ import { Ionicons, Feather } from '@expo/vector-icons';
 import { useOnboardingStore, OnboardingStore } from '@/services/store/onboarding-store';
 import { CallSessionStore } from '@/services/store/call-session-store';
 import { authService } from '@/services/auth/auth-service';
+import { ReminderAsk } from '@/services/notifications/reminder-ask';
 import { useUserStats } from '@/hooks/useUserStats';
 import { UserLevelBadge } from '@/components/ui/user-level-badge';
+import { PremiumAllowance, PremiumPill } from '@/components/premium/premium-allowance';
 import { useActiveConversation, ActiveConversationStore, isRoadmapOrIntroTopic, isValidConversationSummary } from '@/services/store/active-conversation-store';
 import { fetchResumeCandidates } from '@/services/supabase';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -288,6 +295,14 @@ function DashboardTourController({
 }
 
 function DashboardScreen() {
+  // Practice-reminder ask left waiting by a finished call (shown a moment after the dashboard settles).
+  const dashboardFocused = useIsFocused();
+  useEffect(() => {
+    if (!dashboardFocused) return;
+    const t = setTimeout(() => ReminderAsk.showPendingAsk(), 1500);
+    return () => clearTimeout(t);
+  }, [dashboardFocused]);
+
   const params = useLocalSearchParams<{
     name?: string;
     pro?: string;
@@ -311,8 +326,12 @@ function DashboardScreen() {
   const totalMinutes = stats.totalMinutes;
   const resetsInText = stats.resetsInText;
 
-  const { isPhone } = useBreakpoint();
+  const { isPhone, isDesktop: isWideDesktop } = useBreakpoint();
   const isDesktop = !isPhone;
+  const inbox = useInbox();
+  // Desktop (>= 1024) shows For-you beside the hero; phone and tablet show the strip instead.
+  const showForYou = isWideDesktop && forYouItems(inbox.items, new Date()).length > 0;
+  const showStrip = !isWideDesktop && stripItems(inbox.items, new Date()).length > 0;
   const { height: windowHeight } = useWindowDimensions();
 
   useEffect(() => {
@@ -631,6 +650,20 @@ function DashboardScreen() {
     }
   };
 
+  // "Your week" asks to start or resume practice exactly like the hero's main button.
+  const resumeRef = useRef(handleResumeTalking);
+  useEffect(() => {
+    resumeRef.current = handleResumeTalking;
+  });
+  useEffect(() => {
+    if (!dashboardFocused) return;
+    const run = () => {
+      if (PracticeIntent.take()) resumeRef.current();
+    };
+    run();
+    return PracticeIntent.subscribe(run);
+  }, [dashboardFocused]);
+
   const handleSelectTab = (tab: DashboardTab) => {
     const navParams = params.name ? { name: params.name } : undefined;
     if (tab === 'roadmap') {
@@ -748,6 +781,9 @@ function DashboardScreen() {
             onLevelPress={() => setActivePopup('level-up')}
           />
 
+          {/* DESKTOP URGENT MESSAGE (payment failed, maintenance): full width under the header */}
+          {isWideDesktop && <UrgentBar />}
+
           {/* ==================================================================== */}
           {/* MAIN SCROLLABLE CONTENT */}
           {/* ==================================================================== */}
@@ -800,7 +836,15 @@ function DashboardScreen() {
                 </View>
               )}
 
-              {/* HERO BANNER: "Start a conversation" OR "Resume Practice" */}
+              {/* PHONE / TABLET: in-app messages in one slim strip */}
+              {showStrip && (
+                <View style={styles.messageStrip}>
+                  <MessageStrip />
+                </View>
+              )}
+
+              {/* HERO BANNER: "Start a conversation" OR "Resume Practice" (with For you beside it on desktop) */}
+              <View style={showForYou ? [styles.heroRow, { marginTop: desktopHeroMarginTop }] : undefined}>
               <View style={[
                 styles.heroCard,
                 isDesktop && [
@@ -810,6 +854,7 @@ function DashboardScreen() {
                     paddingVertical: desktopHeroPaddingV,
                     marginTop: desktopHeroMarginTop,
                   },
+                  showForYou && styles.heroCardBesideForYou,
                 ],
               ]}>
                 <View style={[styles.heroLeft, isDesktop && styles.heroLeftDesktop]}>
@@ -825,6 +870,7 @@ function DashboardScreen() {
                       <Text maxFontSizeMultiplier={1.2} style={[
                         styles.heroTitle,
                         isDesktop && styles.heroTitleDesktop,
+                        showForYou && styles.heroTitleBesideForYou,
                       ]}>
                         Start a{isDesktop ? ' ' : '\n'}
                         <Text style={styles.heroTitleHighlight}>conversation</Text>
@@ -889,6 +935,7 @@ function DashboardScreen() {
                       <Text maxFontSizeMultiplier={1.2} style={[
                         styles.heroTitle,
                         isDesktop && styles.heroTitleDesktop,
+                        showForYou && styles.heroTitleBesideForYou,
                       ]}>
                         Start a{' '}
                         <Text style={styles.heroTitleHighlight}>conversation</Text>
@@ -928,8 +975,8 @@ function DashboardScreen() {
                       isDesktop && [
                         styles.mayaWavingImgDesktop,
                         {
-                          height: desktopMayaImgHeight,
-                          width: Math.round(desktopMayaImgHeight * 1.18),
+                          height: showForYou ? Math.min(desktopMayaImgHeight, 200) : desktopMayaImgHeight,
+                          width: Math.round((showForYou ? Math.min(desktopMayaImgHeight, 200) : desktopMayaImgHeight) * 1.18),
                         },
                       ],
                     ]}
@@ -938,6 +985,8 @@ function DashboardScreen() {
                     accessibilityLabel="Maya waving"
                   />
                 </View>
+              </View>
+              {showForYou && <ForYouCard style={styles.forYouCard} />}
               </View>
             </View>
 
@@ -996,7 +1045,9 @@ function DashboardScreen() {
                   >
                     <View style={styles.talkTimeHeader}>
                       <Text style={styles.talkTimeTitle}>Your Talk Time</Text>
-                      {isInactiveMobile ? (
+                      {isUnlimitedMobile ? (
+                        <PremiumPill />
+                      ) : isInactiveMobile ? (
                         <View style={styles.inactiveResetBadgeMobile}>
                           <View style={styles.inactiveResetDotMobile} />
                           <Text style={styles.inactiveResetTextMobile}>Inactive</Text>
@@ -1014,41 +1065,48 @@ function DashboardScreen() {
                       )}
                     </View>
 
-                    <Text
-                      style={[
-                        styles.talkTimeMinutes,
-                        (isInactiveMobile || isEndedMobile) && styles.talkTimeMinutesInactive,
-                        isLowMobile && { color: '#B45309' },
-                      ]}
-                    >
-                      {isUnlimitedMobile ? 'Unlimited' : isInactiveMobile ? '00' : String(usedMinutes).padStart(2, '0')}{' '}
-                      <Text style={styles.talkTimeTotal}>
-                        {isUnlimitedMobile
-                          ? typeof premiumState.myPlan?.hints.total === 'number'
-                            ? `· ${premiumState.myPlan.hints.total} hints left`
-                            : '· Premium'
-                          : `/ ${isInactiveMobile ? '0' : totalMinutes} minutes`}
-                      </Text>
-                    </Text>
-
-                    <View style={styles.progressBarTrack}>
-                      <View
+                    {isUnlimitedMobile ? (
+                      // Premium: two small tiles instead of a big "Unlimited" and an always-full bar.
+                      <PremiumAllowance hintsLeft={premiumState.myPlan?.hints.total} />
+                    ) : (
+                      <>
+                      <Text
                         style={[
-                          styles.progressBarFill,
-                          isInactiveMobile
-                            ? { width: '0%', backgroundColor: '#CBD5E1' }
-                            : isUnlimitedMobile
-                            ? { width: '100%', backgroundColor: '#2B5BFF' }
-                            : {
-                                width: `${Math.min(
-                                  100,
-                                  Math.round((usedMinutes / Math.max(1, totalMinutes)) * 100),
-                                )}%`,
-                                backgroundColor: fillColor,
-                              },
+                          styles.talkTimeMinutes,
+                          (isInactiveMobile || isEndedMobile) && styles.talkTimeMinutesInactive,
+                          isLowMobile && { color: '#B45309' },
                         ]}
-                      />
-                    </View>
+                      >
+                        {isUnlimitedMobile ? 'Unlimited' : isInactiveMobile ? '00' : String(usedMinutes).padStart(2, '0')}{' '}
+                        <Text style={styles.talkTimeTotal}>
+                          {isUnlimitedMobile
+                            ? typeof premiumState.myPlan?.hints.total === 'number'
+                              ? `· ${premiumState.myPlan.hints.total} hints left`
+                              : '· Premium'
+                            : `/ ${isInactiveMobile ? '0' : totalMinutes} minutes`}
+                        </Text>
+                      </Text>
+
+                      <View style={styles.progressBarTrack}>
+                        <View
+                          style={[
+                            styles.progressBarFill,
+                            isInactiveMobile
+                              ? { width: '0%', backgroundColor: '#CBD5E1' }
+                              : isUnlimitedMobile
+                              ? { width: '100%', backgroundColor: '#2B5BFF' }
+                              : {
+                                  width: `${Math.min(
+                                    100,
+                                    Math.round((usedMinutes / Math.max(1, totalMinutes)) * 100),
+                                  )}%`,
+                                  backgroundColor: fillColor,
+                                },
+                          ]}
+                        />
+                      </View>
+                      </>
+                    )}
 
                     <Pressable
                       style={[
@@ -1427,6 +1485,25 @@ const styles = StyleSheet.create({
     width: '100%',
     flexGrow: 1,
     justifyContent: 'space-between',
+  },
+  messageStrip: {
+    marginBottom: 16,
+  },
+  heroRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 20,
+  },
+  heroCardBesideForYou: {
+    flex: 2,
+    marginTop: 0,
+  },
+  heroTitleBesideForYou: {
+    fontSize: 27,
+  },
+  forYouCard: {
+    flex: 1,
+    maxWidth: 380,
   },
   desktopTopGroup: {
     gap: 0,

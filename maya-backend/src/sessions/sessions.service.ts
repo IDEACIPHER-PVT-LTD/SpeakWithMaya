@@ -59,6 +59,7 @@ export { encodePcmToWav, resamplePcm16Mono } from './audio-codec.js';
 import { AudioFinalizeClient } from './audio-finalize-client.js';
 import { encodePcmToWav, resamplePcm16Mono } from './audio-codec.js';
 import { EventsService } from '../realtime/events.service.js';
+import { NotificationTriggers } from '../notifications/notification-triggers.js';
 import { hasUnlimitedMinutes, hasPremiumEntitlements, STARTER_HINTS_PER_CALL } from '../billing/plan-rules.js';
 
 export interface UsageRecord {
@@ -468,6 +469,8 @@ export class SessionsService {
     @Optional() private readonly roadmapService?: RoadmapService,
     /** Real-time change hints (/events). */
     @Optional() private readonly events?: EventsService,
+    /** Catalogue messages (first call, goal, streak, level up, hints); fire-and-forget. */
+    @Optional() private readonly triggers?: NotificationTriggers,
   ) {
     this.geminiApiKey = process.env.GEMINI_API_KEY;
     this.liveModel = process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live';
@@ -3121,6 +3124,7 @@ ${memoryPart}`;
 
     // XP / minutes changed: every open screen of this user (other tabs, devices) refreshes
     if (resolvedUserId) this.events?.notifyUser(resolvedUserId, 'stats.changed');
+    if (resolvedUserId) void this.triggers?.callFinished(resolvedUserId, Number(durationSeconds) || 0);
 
     return {
       sessionId: validSessionId,
@@ -4928,8 +4932,10 @@ STRICT SCRIPT RULES:
     };
     if (result.ok) {
       markOpen();
+      void this.triggers?.hintSpent(userId, after.hintsBalance + after.addonHintsBalance);
       return { allowed: true, source: result.source === 'addon' ? 'addon' : 'monthly', ...after };
     }
+    void this.triggers?.hintRefused(userId, !premium);
     return {
       allowed: false,
       source: 'none',

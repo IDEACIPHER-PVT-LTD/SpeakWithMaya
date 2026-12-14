@@ -34,6 +34,8 @@ import { AlertHost } from '@/components/ui/alert-modal';
 import { TourProvider } from '@/components/tour/tour-provider';
 import { MaintenanceOverlay } from '@/components/ui/MaintenanceOverlay';
 import { PlanPopupsHost } from '@/components/premium/plan-popups-host';
+import { GlassToastHost } from '@/components/notifications/inbox/glass-toast-host';
+import { YourWeekHost } from '@/components/notifications/inbox/your-week';
 import { useAppEvents } from '@/services/realtime/app-events';
 import { Ionicons, Feather, MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouteGuard } from '@/hooks/useRouteGuard';
@@ -41,8 +43,13 @@ import { OnboardingStore } from '@/services/store/onboarding-store';
 import { syncAppConfigAudioSettings } from '@/services/sound/sound-service';
 import { reportSmsLinkClick } from '@/utils/sms-click';
 import { installResilientFetch } from '@/utils/network-fetch';
+import { initFirebase } from '@/services/firebase/firebase';
+import { PushBridge } from '@/components/notifications/push-bridge';
+import { NotificationPopupsHost } from '@/components/notifications/notification-popups-host';
 
 installResilientFetch();
+// Android/iOS: start Crashlytics early so it catches JavaScript crashes (no-op on web).
+initFirebase();
 if (Platform.OS === 'web' && typeof console !== 'undefined') {
   const originalWarn = console.warn;
   console.warn = (...args: any[]) => {
@@ -232,6 +239,7 @@ export default function RootLayout() {
       <NativeAnimatedSplash>
         <RouteGuard />
         <WebDocumentTitle />
+        <PushBridge />
         <StatusBar style="dark" />
         <TourProvider>
         <Stack
@@ -380,6 +388,9 @@ export default function RootLayout() {
         </TourProvider>
       <MaintenanceOverlay />
       <PlanPopupsHost />
+      <YourWeekHost />
+      <GlassToastHost />
+      <NotificationPopupsHost />
       <AlertHost />
       </NativeAnimatedSplash>
     </ThemeProvider>

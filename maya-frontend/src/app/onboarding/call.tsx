@@ -1035,6 +1035,8 @@ function CallScreenInner() {
         activeHints: hintsHistoryRef.current,
       });
       console.log(`[call.tsx] 🏁 Session concluded (isIntro: ${isIntro}) -> routing to analyzing pipeline`);
+      // Out of daily minutes on Starter: offer Premium on the complete screen, not over Maya's wrap-up.
+      if (isMinutesExhausted && isStarter) PremiumStore.queueAfterCall('daily_limit');
       if (isIntro) {
         authService.logEvent('intro_call_ended', '/onboarding/call', {
           isIntro: true,

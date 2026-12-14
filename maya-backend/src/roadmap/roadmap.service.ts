@@ -1,4 +1,5 @@
-import { Injectable, Logger, NotFoundException, ConflictException, BadRequestException, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ConflictException, BadRequestException, OnModuleInit, Optional } from '@nestjs/common';
+import { NotificationTriggers } from '../notifications/notification-triggers.js';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { attachAzureStorageIfConfigured } from '../storage/azure-blob-storage.js';
 import * as fs from 'node:fs';
@@ -72,7 +73,7 @@ export class RoadmapService implements OnModuleInit {
     return process.env.AZURE_STORAGE_CONNECTION_STRING ? 'Azure Blob Storage' : 'Supabase Storage';
   }
 
-  constructor() {
+  constructor(@Optional() private readonly triggers?: NotificationTriggers) {
     const supabaseUrl = process.env.SUPABASE_URL;
     const supabaseKey =
       process.env.SUPABASE_SERVICE_ROLE_KEY ||
@@ -1206,6 +1207,17 @@ INSTRUCTIONS:
     }
   }
 
+  /** Level complete message (and the Level 2 preview); never blocks or fails the progress save. */
+  private async announceLevel(userId: string, levelNumber: number): Promise<void> {
+    if (!this.triggers) return;
+    try {
+      const next = (await this.getAllLevels(false)).find((l) => l.levelNumber === levelNumber + 1);
+      await this.triggers.levelCompleted(userId, levelNumber, next?.title || null);
+    } catch (e: any) {
+      this.logger.warn(`Level complete message failed: ${e?.message}`);
+    }
+  }
+
   /** True when the user has already passed this roadmap level. */
   async hasPassedLevel(userId: string, roadmapLevelId: string): Promise<boolean> {
     if (!this.supabase || !userId || !roadmapLevelId) return false;
@@ -1295,6 +1307,7 @@ INSTRUCTIONS:
           this.logger.warn(`Failed to upsert user_roadmap_progress to Supabase: ${error.message}`);
         } else {
           this.logger.log(`[DB UPSERT] Recorded user_roadmap_progress in Supabase for user ${userId}, level ${record.roadmapLevelId}`);
+          if (!existingPassed && record.isPassed) void this.announceLevel(userId, record.levelNumber);
         }
       } catch (err: any) {
         this.logger.warn(`Failed to upsert user_roadmap_progress to Supabase: ${err?.message}`);

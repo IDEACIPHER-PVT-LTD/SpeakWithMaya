@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import { billingApi, type MyPlan, type PlanAnnouncementKind } from '@/services/payment/billing-api';
 import type { MyComplaint } from '@/services/auth/auth-service';
+import { checkPremiumOffer } from '@/services/notifications/notifications-api';
+import { createQueuedOffer } from './queued-offer';
 
 /**
  * Which plan popup is open, plus the learner's plan summary from GET /v1/billing/me.
@@ -8,7 +10,13 @@ import type { MyComplaint } from '@/services/auth/auth-service';
  * The popups themselves are rendered once, by <PlanPopupsHost/> in the root layout.
  */
 export type PlanSheet =
-  | { kind: 'premium'; source?: string; reason?: 'daily_limit' | 'hint_limit' | 'roadmap_locked' | 'feature' }
+  | {
+      kind: 'premium';
+      source?: string;
+      reason?: 'daily_limit' | 'hint_limit' | 'roadmap_locked' | 'feature';
+      /** Set for the after-call offer: the server's log row, for reporting dismiss and click. */
+      offerLogId?: string;
+    }
   | { kind: 'hints'; source?: string; reason?: 'hint_limit' }
   | { kind: 'announcement'; announcement: PlanAnnouncementKind; fromPlanLabel?: string }
   | { kind: 'purchaseSuccess'; purchase: PurchasedItem }
@@ -40,6 +48,12 @@ function set(patch: Partial<PremiumState>) {
 }
 
 let inFlight: Promise<MyPlan | null> | null = null;
+
+/**
+ * Premium popup to show on the call-complete screen (set when a call ends because minutes ran
+ * out). Forgotten after 10 minutes, so it can't pop up on a later call's screen.
+ */
+const queuedAfterCall = createQueuedOffer<'daily_limit'>(10 * 60_000);
 
 export const PremiumStore = {
   getState: () => state,
@@ -80,7 +94,31 @@ export const PremiumStore = {
     set({ sheet: null });
   },
 
+  /** The call ended for this reason; offer Premium once the complete screen has settled. */
+  queueAfterCall(reason: 'daily_limit') {
+    queuedAfterCall.set(reason);
+  },
+
+  /**
+   * Opens the queued Premium popup, once, if the server agrees (it pauses the offer after repeated
+   * dismissals). Does nothing if none is queued, the check fails, or another popup is open.
+   */
+  async openQueuedAfterCall(source: string): Promise<void> {
+    const reason = queuedAfterCall.take();
+    if (!reason) return;
+    let offer: { show: boolean; logId?: string };
+    try {
+      offer = await checkPremiumOffer();
+    } catch {
+      return;
+    }
+    if (offer.show && !state.sheet) {
+      set({ sheet: { kind: 'premium', source, reason, ...(offer.logId ? { offerLogId: offer.logId } : {}) } });
+    }
+  },
+
   clear() {
+    queuedAfterCall.clear();
     set({ myPlan: null, sheet: null, preview: false });
   },
 };

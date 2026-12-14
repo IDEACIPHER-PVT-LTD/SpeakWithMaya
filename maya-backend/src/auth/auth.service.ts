@@ -10,6 +10,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EmailService } from '../email/email.service.js';
+import { isNewAddress } from './email-address-change.js';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as crypto from 'crypto';
 import { renderSmsTemplate } from './sms/sms-template.js';
@@ -41,6 +43,7 @@ import { TelcoSubscriptionService } from './sms/telco-subscription.service.js';
 import type { UpdateAppConfigDto } from './dto/auth.dto.js';
 import { isMissingFunctionError } from '../common/supabase-rpc.js';
 import { hasValidTokenSignature, signTokenParts } from '../common/token-signature.js';
+import { checkAdminCredentials, isValidAdminToken } from './admin-credentials.js';
 import { paginateArray, pageWindow, readPage, type PageRequest } from '../common/pagination.js';
 import { computeXpByUser, levelForXp, practiceXp, XP_RULES } from '../common/xp-calculator.js';
 import { EventsService } from '../realtime/events.service.js';
@@ -240,6 +243,8 @@ export class AuthService {
     /** Real-time change hints (/events). Optional so unit tests can construct the service. */
     @Optional() private readonly events?: EventsService,
     @Optional() private readonly planCatalog?: PlanCatalogService,
+    /** Welcome / confirm email when an address is added or changed. Optional for unit tests. */
+    @Optional() private readonly email?: EmailService,
   ) {
     const supabaseUrl =
       this.configService.get<string>('SUPABASE_URL') ||
@@ -261,6 +266,18 @@ export class AuthService {
 
     this.supabase = createClient(supabaseUrl, supabaseKey);
     this.logger.log('AuthService: Connected strictly to Supabase database.');
+  }
+
+  /** The stored address; undefined when it could not be read (then no welcome email is triggered). */
+  private async storedEmail(userId: string): Promise<string | null | undefined> {
+    const { data, error } = await this.supabase.from('profiles').select('email').eq('id', userId).maybeSingle();
+    return error ? undefined : ((data as { email?: string | null } | null)?.email ?? null);
+  }
+
+  /** A new or changed address starts confirmation again: the email service resets it and queues the welcome email. */
+  private async noteAddress(userId: string, before: string | null | undefined, after: string | null | undefined): Promise<void> {
+    if (!this.email || !isNewAddress(before, after)) return;
+    await this.email.addressChanged(userId, after!.trim());
   }
 
   /**
@@ -776,7 +793,9 @@ export class AuthService {
         .from('profiles')
         .update({ email: userProfile.email, updated_at: new Date().toISOString() })
         .eq('id', userProfile.id)
-        .then(() => { });
+        .then(({ error }: { error: unknown }) => {
+          if (!error) void this.noteAddress(userProfile.id, null, userProfile.email);
+        });
     }
 
     const postIntroSteps = [
@@ -1213,7 +1232,7 @@ export class AuthService {
    */
   checkIpRateLimit(
     ip: string,
-    bucket: 'otp_send' | 'otp_verify',
+    bucket: 'otp_send' | 'otp_verify' | 'admin_login',
     maxRequests: number,
     windowMs: number,
   ): void {
@@ -1256,23 +1275,7 @@ export class AuthService {
     const normalizedUser = (usernameInput || '').trim().toLowerCase();
     const normalizedPass = (passwordInput || '').trim();
 
-    const validUsers = new Set(
-      [
-        process.env.ADMIN_USERNAME?.toLowerCase(),
-        'speakwithmaya',
-        'speakwtihmya',
-        'speakwtihmaya',
-      ].filter(Boolean) as string[],
-    );
-    const validPasswords = new Set(
-      [
-        process.env.ADMIN_PASSWORD,
-        'admin123',
-        'admin 123',
-      ].filter(Boolean) as string[],
-    );
-
-    if (!validUsers.has(normalizedUser) || !validPasswords.has(normalizedPass)) {
+    if (!checkAdminCredentials(normalizedUser, normalizedPass, process.env)) {
       throw new UnauthorizedException('Invalid admin username or password.');
     }
 
@@ -1297,40 +1300,7 @@ export class AuthService {
    * Validates an admin token from x-admin-token or Authorization header.
    */
   validateAdminToken(token: string): boolean {
-    if (!token) return false;
-    const clean = token.replace(/^Bearer\s+/i, '').trim();
-
-    if (process.env.ADMIN_API_KEY && clean === process.env.ADMIN_API_KEY) {
-      return true;
-    }
-
-    // Support active AdminAuthStore session token format for seamless transition
-    if (clean.startsWith('maya-admin-portal-v1:')) {
-      const user = clean.slice('maya-admin-portal-v1:'.length).trim().toLowerCase();
-      const validUsers = new Set(['speakwithmaya', 'speakwtihmya', 'speakwtihmaya']);
-      if (process.env.ADMIN_USERNAME) validUsers.add(process.env.ADMIN_USERNAME.toLowerCase());
-      return validUsers.has(user);
-    }
-
-    const parts = clean.split('.');
-    if (parts.length === 3) {
-      const [header, payload, signature] = parts;
-      if (hasValidTokenSignature(header, payload, signature)) {
-        try {
-          const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
-          if (decoded.exp && Math.floor(Date.now() / 1000) > decoded.exp) {
-            return false;
-          }
-          if (decoded.role === 'admin') {
-            return true;
-          }
-        } catch {
-          return false;
-        }
-      }
-    }
-
-    return false;
+    return isValidAdminToken(token, process.env);
   }
 
   /**
@@ -1382,6 +1352,7 @@ export class AuthService {
       }
     }
 
+    const emailBefore = dto.email !== undefined ? await this.storedEmail(userId) : undefined;
     const updatesWithCols = {
       ...updates,
       ...(dto.email !== undefined ? { email: dto.email.trim() } : {}),
@@ -1411,6 +1382,7 @@ export class AuthService {
       this.logger.error(`Database error saving preferences: ${error?.message}`);
       throw new InternalServerErrorException('Failed to save user preferences in database.');
     }
+    if (emailBefore !== undefined) await this.noteAddress(userId, emailBefore, data.email);
 
     return {
       success: true,
@@ -3754,6 +3726,7 @@ export class AuthService {
     if (dto.baselineGrammarScore !== undefined) updates.baseline_grammar_score = dto.baselineGrammarScore;
     if (dto.baselinePronunciationScore !== undefined) updates.baseline_pronunciation_score = dto.baselinePronunciationScore;
 
+    const emailBefore = dto.email !== undefined ? await this.storedEmail(userId) : undefined;
     const updatesWithCols = {
       ...updates,
       ...(dto.email !== undefined ? { email: dto.email.trim() } : {}),
@@ -3782,6 +3755,7 @@ export class AuthService {
       this.logger.error(`Failed to update user profile in adminUpdateUser: ${error?.message}`);
       throw new InternalServerErrorException('Failed to update user profile in database.');
     }
+    if (emailBefore !== undefined) await this.noteAddress(userId, emailBefore, data.email);
 
     // The user's open app refreshes its minutes / plan / XP right away
     this.events?.notifyUser(userId, 'stats.changed');

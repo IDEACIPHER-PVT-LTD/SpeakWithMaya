@@ -65,7 +65,15 @@ async function bootstrap() {
 
   // PayHere notify_url sends application/x-www-form-urlencoded POST requests
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-  app.use(express.json({ limit: '10mb' }));
+  // The Resend webhook's signature covers the exact bytes sent, so keep them for that route.
+  app.use(
+    express.json({
+      limit: '10mb',
+      verify: (req, _res, buf) => {
+        if (req.url?.startsWith('/v1/email/resend-webhook')) (req as typeof req & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
 
   // LiveGateway reads every frame itself (client.on('message')) and the app has no
   // @SubscribeMessage handlers, so Nest's per-message dispatch only did wasted work: the

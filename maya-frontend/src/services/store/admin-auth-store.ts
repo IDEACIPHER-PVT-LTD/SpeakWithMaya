@@ -1,17 +1,8 @@
 import { Platform } from 'react-native';
+import { getBackendBaseUrl } from '@/utils/backend-url';
+import { isUsableAdminToken } from './admin-token';
 
 const ADMIN_AUTH_STORAGE_KEY = 'maya_admin_auth_session_v1';
-
-const VALID_ADMIN_USERNAMES = new Set([
-  'speakwithmaya',
-  'speakwtihmya',
-  'speakwtihmaya',
-]);
-
-const VALID_ADMIN_PASSWORDS = new Set([
-  'admin123',
-  'admin 123',
-]);
 
 type Listener = (isAuthenticated: boolean) => void;
 
@@ -48,7 +39,10 @@ class AdminAuthStoreClass {
           if (!headers.has('x-admin-token')) {
             headers.set('x-admin-token', token);
           }
-          return originalFetch(input, { ...init, headers });
+          const res = await originalFetch(input, { ...init, headers });
+          // Expired or revoked admin token: sign out so the portal shows the login page.
+          if (res.status === 401 && this.authenticated) this.logout();
+          return res;
         }
       }
       return originalFetch(input, init);
@@ -61,10 +55,12 @@ class AdminAuthStoreClass {
         const raw = window.localStorage.getItem(ADMIN_AUTH_STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed && parsed.isAuthenticated === true) {
+          if (parsed && parsed.isAuthenticated === true && isUsableAdminToken(parsed.token)) {
             this.authenticated = true;
-            const user = (parsed.username || 'speakwithmaya').trim().toLowerCase();
-            this.adminToken = parsed.token || `maya-admin-portal-v1:${user}`;
+            this.adminToken = parsed.token;
+          } else {
+            // Old unsigned or expired session: forget it and ask for a fresh login.
+            window.localStorage.removeItem(ADMIN_AUTH_STORAGE_KEY);
           }
         }
       } catch {
@@ -89,34 +85,41 @@ class AdminAuthStoreClass {
     return this.authenticated;
   }
 
-  login(usernameInput: string, passwordInput: string): boolean {
-    const normalizedUser = (usernameInput || '').trim().toLowerCase();
-    const normalizedPass = (passwordInput || '').trim();
-
-    if (
-      VALID_ADMIN_USERNAMES.has(normalizedUser) &&
-      VALID_ADMIN_PASSWORDS.has(normalizedPass)
-    ) {
-      this.authenticated = true;
-      this.adminToken = `maya-admin-portal-v1:${normalizedUser}`;
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
-        try {
-          window.localStorage.setItem(
-            ADMIN_AUTH_STORAGE_KEY,
-            JSON.stringify({
-              isAuthenticated: true,
-              username: normalizedUser,
-              token: this.adminToken,
-              loggedInAt: new Date().toISOString(),
-            }),
-          );
-        } catch {}
-      }
-      this.notify();
-      return true;
+  /** Signs in with POST /v1/admin/login; the server checks the credentials and returns a signed token. */
+  async login(usernameInput: string, passwordInput: string): Promise<boolean> {
+    const username = (usernameInput || '').trim();
+    let token: string | null = null;
+    try {
+      const res = await fetch(`${getBackendBaseUrl()}/v1/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password: passwordInput || '' }),
+      });
+      if (!res.ok) return false;
+      const body = await res.json();
+      token = typeof body?.token === 'string' ? body.token : null;
+    } catch {
+      return false;
     }
+    if (!isUsableAdminToken(token)) return false;
 
-    return false;
+    this.authenticated = true;
+    this.adminToken = token;
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(
+          ADMIN_AUTH_STORAGE_KEY,
+          JSON.stringify({
+            isAuthenticated: true,
+            username: username.toLowerCase(),
+            token,
+            loggedInAt: new Date().toISOString(),
+          }),
+        );
+      } catch {}
+    }
+    this.notify();
+    return true;
   }
 
   logout(): void {

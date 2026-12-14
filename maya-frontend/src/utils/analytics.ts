@@ -1,3 +1,5 @@
+import { logFirebaseEvent, setFirebaseUserId } from '@/services/firebase/firebase';
+
 declare global {
   interface Window {
     dataLayer?: Record<string, unknown>[];
@@ -236,6 +238,10 @@ export function saveTrackingUserData(
     },
   };
 
+  if (updated.user_id && updated.user_id !== current.user_id) {
+    setFirebaseUserId(updated.user_id);
+  }
+
   memoryTrackingUserData = updated;
 
   if (isWebBrowser()) {
@@ -307,6 +313,9 @@ export function pushDataLayerEvent(
   event: MayaAnalyticsEventName,
   params: Record<string, unknown> = {}
 ): void {
+  // Android/iOS: Firebase Analytics (personal data is filtered out there). Web: no-op.
+  logFirebaseEvent(event, params);
+
   if (!isWebBrowser()) return;
 
   window.dataLayer = window.dataLayer || [];
@@ -505,6 +514,8 @@ export function trackCompleteRegistration(data?: {
     addToTrackedSet(TRACKED_SIGNUPS_STORAGE_KEY, memoryTrackedSignups, dedupKey);
   }
 
+  logFirebaseEvent('sign_up');
+
   if (!isWebBrowser()) return;
   const eventId = generateEventId('signup', userData.user_id);
 
@@ -596,6 +607,14 @@ export function trackInitiateCheckout(
 
   const userData = getTrackingUserData(userDataOverride);
 
+  logFirebaseEvent('begin_checkout', {
+    plan_name: plan?.plan_name,
+    value: plan?.value,
+    currency: typeof plan?.value === 'number' ? 'LKR' : undefined,
+    billing_period: plan?.billing_period,
+    transaction_id: plan?.transaction_id,
+  });
+
   if (!isWebBrowser()) return;
   const eventId = generateEventId('checkout', plan?.transaction_id || plan?.plan_name);
 
@@ -652,6 +671,14 @@ export function trackVerifiedPurchase(
   clearPendingCheckoutContext();
 
   const userData = getTrackingUserData(userDataOverride || payload.user_data);
+
+  logFirebaseEvent('purchase', {
+    transaction_id: txId,
+    value: Number(payload.value),
+    currency: 'LKR',
+    plan_name: payload.plan_name,
+    billing_period: payload.billing_period,
+  });
 
   if (!isWebBrowser()) return true;
   const eventId = payload.event_id || generateEventId('purchase', txId);

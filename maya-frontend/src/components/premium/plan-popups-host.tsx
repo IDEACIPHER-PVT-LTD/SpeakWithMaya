@@ -14,6 +14,7 @@ import { PurchaseSuccessModal } from './purchase-success-modal';
 import { PaymentPendingModal } from './payment-pending-modal';
 import { ComplaintReplyModal } from '@/components/complaints/complaint-reply-modal';
 import { authService, pickUnseenComplaintReply } from '@/services/auth/auth-service';
+import { reportNotificationEvent } from '@/services/notifications/notifications-api';
 
 /** Screens where the one-time plan announcement may pop up (the main app tabs, not calls or onboarding). */
 function isAnnouncementScreen(path: string): boolean {
@@ -193,6 +194,19 @@ export function PlanPopupsHost() {
 
   const close = () => PremiumStore.close();
 
+  // The after-call offer reports how it ended: a purchase attempt is a click, closing it is a dismiss.
+  const offerLogId = sheet?.kind === 'premium' ? sheet.offerLogId : undefined;
+  const offerReportedRef = useRef<string | null>(null);
+  const reportOffer = (event: 'clicked' | 'dismissed') => {
+    if (!offerLogId || preview || offerReportedRef.current === offerLogId) return;
+    offerReportedRef.current = offerLogId;
+    void reportNotificationEvent(offerLogId, event);
+  };
+  const closePremium = () => {
+    reportOffer('dismissed');
+    close();
+  };
+
   const closeComplaintReply = (complaintId: string) => {
     close();
     void authService.markComplaintReplySeen(complaintId);
@@ -214,11 +228,12 @@ export function PlanPopupsHost() {
     <>
       <PremiumSheet
         visible={sheet?.kind === 'premium'}
-        onClose={close}
+        onClose={closePremium}
         myPlan={myPlan}
         reason={sheet?.kind === 'premium' ? sheet.reason : undefined}
         preview={preview}
         onBuyHints={() => PremiumStore.open({ kind: 'hints', source: 'premium_sheet' })}
+        onBuyStart={() => reportOffer('clicked')}
         onPurchased={(outcome) => {
           if (outcome === 'success') {
             void afterPurchase({ kind: 'premium' });

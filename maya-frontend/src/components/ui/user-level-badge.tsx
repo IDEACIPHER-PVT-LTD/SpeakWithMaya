@@ -66,7 +66,7 @@ export function UserLevelBadge({
         show: true,
         label: 'PRO TRIAL',
         bgColor: '#7C3AED',
-        icon: <CrownSolidIcon color="#ffffff" size={9.5} />,
+        icon: <CrownSolidIcon color="#ffffff" size={9} />,
       };
     }
     switch (resolvedTier) {
@@ -75,21 +75,21 @@ export function UserLevelBadge({
           show: true,
           label: 'PREMIUM',
           bgColor: '#D97706',
-          icon: <CrownSolidIcon color="#ffffff" size={9.5} />,
+          icon: <CrownSolidIcon color="#ffffff" size={9} />,
         };
       case 'pro':
         return {
           show: true,
           label: 'PRO',
           bgColor: '#D97706',
-          icon: <CrownSolidIcon color="#ffffff" size={9.5} />,
+          icon: <CrownSolidIcon color="#ffffff" size={9} />,
         };
       case 'basic':
         return {
           show: true,
           label: 'BASIC',
           bgColor: '#D97706',
-          icon: <CrownSolidIcon color="#ffffff" size={9.5} />,
+          icon: <CrownSolidIcon color="#ffffff" size={9} />,
         };
       default:
         return {
@@ -119,7 +119,7 @@ export function UserLevelBadge({
       style={styles.userBadgeRow}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={badgeConfig.show && !isInactive ? `${accessibilityLabel}, ${badgeConfig.label.toLowerCase()} plan` : accessibilityLabel}
     >
       <View style={styles.levelProgressCol}>
         {loading ? (
@@ -136,11 +136,6 @@ export function UserLevelBadge({
                 <View style={styles.inactiveBadge}>
                   <View style={styles.inactiveDot} />
                   <Text style={styles.inactiveBadgeText}>INACTIVE</Text>
-                </View>
-              ) : badgeConfig.show ? (
-                <View style={[styles.proBadge, { backgroundColor: badgeConfig.bgColor }]}>
-                  {badgeConfig.icon}
-                  <Text style={styles.proBadgeText}>{badgeConfig.label}</Text>
                 </View>
               ) : null}
             </View>
@@ -170,6 +165,15 @@ export function UserLevelBadge({
           <Text style={styles.userAvatarFallbackLetter}>{fallbackFirstLetter}</Text>
         </View>
       )}
+      {/* Plan mark sits on the avatar, so a long plan name never widens the row and moves the bell. */}
+      {!isInactive && badgeConfig.show ? (
+        <View
+          style={[styles.planMark, { backgroundColor: badgeConfig.bgColor }]}
+          accessibilityLabel={badgeConfig.label}
+        >
+          {badgeConfig.icon}
+        </View>
+      ) : null}
       <XpStarDock gain={xpGain} top={-12} right={-10} />
       </View>
     </Pressable>
@@ -200,20 +204,17 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: '#0f172a',
   },
-  proBadge: {
-    flexDirection: 'row',
+  planMark: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#D97706',
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: Radii.pill,
-  },
-  proBadgeText: {
-    ...fontStyle('inter', 'extraBold'),
-    color: '#ffffff',
-    fontSize: 9.5,
-    letterSpacing: 0.5,
+    justifyContent: 'center',
   },
   inactiveBadge: {
     flexDirection: 'row',

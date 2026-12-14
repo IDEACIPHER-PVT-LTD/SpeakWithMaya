@@ -10,12 +10,17 @@
     "@piper-plus/g2p": "^0.2.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "12.0.1",
+    "@react-native-firebase/analytics": "^27.2.0",
+    "@react-native-firebase/app": "^27.2.0",
+    "@react-native-firebase/crashlytics": "^27.2.0",
+    "@react-native-firebase/messaging": "^27.2.0",
     "@react-navigation/bottom-tabs": "^7.19.2",
     "@supabase/supabase-js": "^2.117.2",
     "axios": "^1.7.9",
     "buffer": "^6.0.3",
     "expo": "~57.0.32",
     "expo-audio": "^57.0.5",
+    "expo-build-properties": "~57.0.24",
     "expo-constants": "~57.0.19",
     "expo-dev-client": "~57.0.21",
     "expo-device": "~57.0.2",
@@ -32,6 +37,7 @@
     "expo-symbols": "~57.0.3",
     "expo-system-ui": "~57.0.4",
     "expo-web-browser": "~57.0.3",
+    "firebase": "^13.5.0",
     "opusscript": "^0.1.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -50,6 +56,7 @@
     "@types/react": "~19.2.2",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~57.0.2",
+    "patch-package": "^8.0.1",
     "typescript": "~6.0.3",
     "vitest": "^4.1.2"
   },
@@ -61,7 +68,8 @@
     "web": "expo start --web",
     "build:web": "expo export --platform web && node ./scripts/precompress-dist.js",
     "lint": "expo lint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "postinstall": "patch-package"
   },
   "private": true
 }

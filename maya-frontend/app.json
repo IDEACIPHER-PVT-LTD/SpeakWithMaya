@@ -6,18 +6,25 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "mayafrontend",
+    "scheme": "speakwithmaya",
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/images/icon.png",
-      "bundleIdentifier": "com.maya.ai",
+      "bundleIdentifier": "com.speakwithmaya.app",
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Allow Maya AI to access your microphone for English speaking coaching."
+        "NSMicrophoneUsageDescription": "Allow Maya AI to access your microphone for English speaking coaching.",
+        "UIBackgroundModes": [
+          "remote-notification"
+        ]
+      },
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "entitlements": {
+        "aps-environment": "development"
       }
     },
     "android": {
-      "package": "com.maya.ai",
+      "package": "com.speakwithmaya.app",
       "permissions": [
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS"
@@ -26,7 +33,8 @@
         "backgroundColor": "#235EEA",
         "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "output": "static",
@@ -43,10 +51,38 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#FFFFFF"
+          "backgroundColor": "#FFFFFF",
+          "image": "./assets/images/splash-transparent.png",
+          "imageWidth": 1
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "@react-native-firebase/app",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "useFrameworks": "dynamic"
+          }
+        }
+      ],
+      "@react-native-firebase/analytics",
+      "@react-native-firebase/crashlytics",
+      [
+        "@react-native-firebase/messaging",
+        {
+          "android": {
+            "notificationIcon": "@drawable/notification_icon",
+            "notificationColor": "#235EEA"
+          }
+        }
+      ],
+      [
+        "./plugins/with-notification-icon.js",
+        {
+          "color": "#235EEA"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

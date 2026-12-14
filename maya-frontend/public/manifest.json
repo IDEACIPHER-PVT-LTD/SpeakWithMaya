@@ -1,0 +1,14 @@
+{
+  "name": "SpeakwithMaya",
+  "short_name": "Maya",
+  "description": "Practise spoken English with Maya, your AI speaking coach.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0D4EFD",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

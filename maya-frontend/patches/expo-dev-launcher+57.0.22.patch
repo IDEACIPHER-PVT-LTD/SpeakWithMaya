@@ -1,0 +1,13 @@
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
+index 1a3b870..e8bc52b 100644
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
+@@ -351,6 +351,8 @@ class DevLauncherController private constructor(
+         DependencyInjection.devMenuPreferences?.tryToLaunchLastBundle ?: true
+       val lastOpenedApp = recentlyOpedAppsRegistry.getMostRecentApp()
+       if (shouldTryToLaunchLastOpenedBundle && lastOpenedApp != null) {
++        // Keep the launch extras (e.g. a tapped push notification) for the app intent.
++        pendingIntentExtras = intent.extras
+         coroutineScope.launch {
+           try {
+             loadApp(lastOpenedApp.url.toUri(), activityToBeInvalidated)
