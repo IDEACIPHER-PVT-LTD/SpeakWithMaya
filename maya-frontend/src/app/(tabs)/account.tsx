@@ -758,6 +758,7 @@ function AccountScreen() {
     onUpgrade: () => openPremiumSheet(),
     onGetExtraTime: () => openHintPacksSheet(),
     onChangePayment: handleChangePayment,
+    onInvoicesPress: () => setIsInvoicesOpen(true),
     onRetryPayment: () => handleRetryPastDuePayment(),
     onReactivate: () => setActivePopup('reactivate-plan'),
   };
@@ -2007,6 +2008,7 @@ function CurrentPlanCard({
   onUpgrade,
   onGetExtraTime,
   onChangePayment,
+  onInvoicesPress,
   onRetryPayment,
   onReactivate,
 }: {
@@ -2034,6 +2036,8 @@ function CurrentPlanCard({
   onUpgrade: () => void;
   onGetExtraTime: () => void;
   onChangePayment: () => void;
+  /** Opens the invoices list (card payers only). */
+  onInvoicesPress?: () => void;
   onRetryPayment?: () => void;
   onReactivate?: () => void;
 }) {
@@ -2236,20 +2240,35 @@ function CurrentPlanCard({
                   ? 'Billing Status'
                   : 'Next Billing Date'}
               </Text>
-              <Text
-                style={[
-                  styles.planInfoCleanValue,
-                  isSubscriptionLocked && { color: '#DC2626' },
-                ]}
-              >
-                {isGracePeriodActive
-                  ? formatBillingDate(gracePeriodEndDate)
-                  : isSubscriptionLocked
-                  ? 'Cancelled'
-                  : nextCharge && !hasTelcoSubscription
-                  ? `${nextBillingDateText} · ${formatLkr(nextCharge.amountLkr)}`
-                  : nextBillingDateText}
-              </Text>
+              <View style={[styles.planPaymentRightWrap, isPhone && styles.planPaymentRightWrapPhone]}>
+                <Text
+                  style={[
+                    styles.planInfoCleanValue,
+                    isSubscriptionLocked && { color: '#DC2626' },
+                  ]}
+                >
+                  {isGracePeriodActive
+                    ? formatBillingDate(gracePeriodEndDate)
+                    : isSubscriptionLocked
+                    ? 'Cancelled'
+                    : nextCharge && !hasTelcoSubscription
+                    ? `${nextBillingDateText} · ${formatLkr(nextCharge.amountLkr)}`
+                    : nextBillingDateText}
+                </Text>
+
+                {/* Invoices: a document icon, no separate button (card payers only; telco payers get none). */}
+                {onInvoicesPress && !hasTelcoSubscription && (
+                  <Pressable
+                    onPress={onInvoicesPress}
+                    hitSlop={10}
+                    style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Invoices"
+                  >
+                    <Ionicons name="document-text-outline" size={20} color="#0D4EFD" />
+                  </Pressable>
+                )}
+              </View>
             </View>
 
             {/* Row 3 (Pro): Payment Method */}
