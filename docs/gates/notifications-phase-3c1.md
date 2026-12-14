@@ -41,7 +41,7 @@ Subjects for the three emails with boards (the boards show no subject):
 |---|---|
 | `EMAIL_SENDER` | `resend` to send for real. Anything else uses the fake sender. |
 | `RESEND_API_KEY` | Your Resend API key. |
-| `EMAIL_FROM` | e.g. `Maya <hello@mail.yourdomain.com>`. Must be on the domain verified in Resend. |
+| Sender addresses | No setting needed: each email comes from its own `speakwithmaya.com` address (see "Sender addresses" below). `speakwithmaya.com` must be verified in Resend. Optional: `EMAIL_FROM_NAME` (default `Maya`), `EMAIL_FROM_DOMAIN` (default `speakwithmaya.com`), or one whole address with `EMAIL_FROM_ACCOUNT`, `_BILLING`, `_NOTIFICATIONS`, `_VERIFICATION`, `_NEWSLETTER`, `_MARKETING`. `EMAIL_FROM` is no longer used. |
 | `INVOICE_COMPANY_NAME` | Company name on invoices and email footers. |
 | `INVOICE_POSTAL_ADDRESS` | Postal address. Use `\n` between lines; they show joined by commas. |
 | `SUPPORT_EMAIL` | Shown on the invoice and used for "Contact us". |
@@ -99,3 +99,17 @@ The final review was a self-review by the author, not a fresh reviewer.
 - **Not tested in real mail apps:** the email layout hasn't been checked in Gmail or Outlook.
 - **Invoice download in the app:** added later (Account › Invoices, see the Part C2 report).
 - **Part C2 (next):** welcome/confirm email, unsubscribe links, weekly report email, a-week-away and something-new emails, the marketing cap, bounces.
+
+## Sender addresses (user decision, 2026-12-14)
+
+| Address | Used for |
+|---|---|
+| `noreply@speakwithmaya.com` | Account: the welcome email after sign-up (with the confirm link for learners outside Sri Lanka) |
+| `billing@speakwithmaya.com` | Premium welcome and receipt (both with the PDF invoice), payment failed, intro price ending, cancelled |
+| `notification@speakwithmaya.com` | App notifications by email: weekly report, a week away, something new |
+| `verification@speakwithmaya.com` | Codes and verification. The backend sends none today: sign-in codes go by SMS. If Supabase Auth ever sends email, set this as its sender in the Supabase dashboard. |
+| `newsletter@speakwithmaya.com` | Newsletters: ready, none built |
+| `marketing@speakwithmaya.com` | Promotional campaigns: ready, none built |
+
+Shown as `Maya <address>`. Replies to billing@ and notification@ go to those mailboxes, so they should exist (or forward to support).
+

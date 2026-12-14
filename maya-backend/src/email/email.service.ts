@@ -6,6 +6,7 @@ import { Cron } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
 import { EMAIL_SENDER, type EmailAttachment, type EmailSender } from './email-sender.js';
 import { EMAIL_STORE, MARKETING_CATEGORY, RECEIPT_KINDS, type EmailKind, type EmailStore, type OutboxRow, type Recipient } from './email-store.js';
+import { DEFAULT_FROM, FROM_FOR_KIND, type FromAddress } from './email-from.js';
 import { signToken } from './link-token.js';
 import { renderInvoicePdf, type InvoiceHeader } from './invoice-pdf.js';
 import { renderEmail, type EmailCtx, type WelcomeOffer } from './templates.js';
@@ -22,6 +23,8 @@ export interface EmailSettings {
   linkSecret: string;
   /** Resend webhook signing secret (`whsec_…`); null until set, and the webhook answers 503. */
   webhookSecret?: string | null;
+  /** The address each kind of email comes from; defaults to the speakwithmaya.com addresses. */
+  from?: Record<FromAddress, string>;
 }
 
 export const EMAIL_SETTINGS = Symbol('EMAIL_SETTINGS');
@@ -192,7 +195,7 @@ export class EmailService {
 
     const { subject, html, text } = renderEmail(built.ctx, { webOrigin: this.settings.webOrigin, header: this.settings.header });
     const idempotencyKey = row.keyVersion > 0 ? `${row.idemKey}#v${row.keyVersion}` : row.idemKey;
-    const result = await this.sender.send({ to: to.email, subject, html, text, idempotencyKey, headers: built.headers, attachments: built.attachments });
+    const result = await this.sender.send({ from: (this.settings.from ?? DEFAULT_FROM)[FROM_FOR_KIND[row.kind]], to: to.email, subject, html, text, idempotencyKey, headers: built.headers, attachments: built.attachments });
     const who = emailHash(to.email);
 
     if (result.ok) {

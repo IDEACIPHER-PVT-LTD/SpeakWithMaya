@@ -6,6 +6,8 @@ export interface EmailAttachment {
 
 /** One email to one address. `idempotencyKey` stops the provider sending the same email twice. */
 export interface EmailMessage {
+  /** "Name <address>": which of Maya's addresses it comes from (email-from.ts). */
+  from: string;
   to: string;
   subject: string;
   html: string;

@@ -14,6 +14,7 @@ function fakeFetch(status: number, body: unknown, headers: Record<string, string
 }
 
 const msg: EmailMessage = {
+  from: 'Maya <billing@speakwithmaya.com>',
   to: 'learner@example.com',
   subject: 'Payment received',
   html: '<p>Hi</p>',
@@ -25,7 +26,7 @@ const msg: EmailMessage = {
 describe('ResendEmailSender', () => {
   it('posts the message to the Resend API with the key, a User-Agent and the idempotency key', async () => {
     const { fn, calls } = fakeFetch(200, { id: 'em_1' });
-    await new ResendEmailSender('k', 'Maya <hello@mail.example.com>', fn).send(msg);
+    await new ResendEmailSender('k', fn).send(msg);
     expect(calls).toHaveLength(1);
     const { url, init } = calls[0];
     expect(url).toBe('https://api.resend.com/emails');
@@ -36,7 +37,7 @@ describe('ResendEmailSender', () => {
     expect(h['Idempotency-Key']).toBe('receipt/MAYA-SUB-1');
     expect(h['Content-Type']).toBe('application/json');
     expect(JSON.parse(init.body as string)).toEqual({
-      from: 'Maya <hello@mail.example.com>',
+      from: 'Maya <billing@speakwithmaya.com>',
       to: ['learner@example.com'],
       subject: 'Payment received',
       html: '<p>Hi</p>',
@@ -47,7 +48,7 @@ describe('ResendEmailSender', () => {
 
   it('passes custom headers through', async () => {
     const { fn, calls } = fakeFetch(200, { id: 'em_1' });
-    await new ResendEmailSender('k', 'f', fn).send({ ...msg, attachments: undefined, headers: { 'X-Entity-Ref-ID': 'r' } });
+    await new ResendEmailSender('k', fn).send({ ...msg, attachments: undefined, headers: { 'X-Entity-Ref-ID': 'r' } });
     const body = JSON.parse(calls[0].init.body as string);
     expect(body.headers).toEqual({ 'X-Entity-Ref-ID': 'r' });
     expect(body.attachments).toBeUndefined();
@@ -55,23 +56,23 @@ describe('ResendEmailSender', () => {
 
   it('returns the email id on 200', async () => {
     const { fn } = fakeFetch(200, { id: 'em_1' });
-    expect(await new ResendEmailSender('k', 'f', fn).send(msg)).toEqual({ ok: true, id: 'em_1' });
+    expect(await new ResendEmailSender('k', fn).send(msg)).toEqual({ ok: true, id: 'em_1' });
   });
 
   it('waits until tomorrow on the daily quota', async () => {
     const { fn } = fakeFetch(429, { name: 'daily_quota_exceeded', message: 'quota' });
-    const r = await new ResendEmailSender('k', 'f', fn).send(msg);
+    const r = await new ResendEmailSender('k', fn).send(msg);
     expect(r).toMatchObject({ ok: false, retry: 'tomorrow', notSent: true });
   });
 
   it('waits until tomorrow on the monthly quota', async () => {
     const { fn } = fakeFetch(429, { name: 'monthly_quota_exceeded', message: 'quota' });
-    expect(await new ResendEmailSender('k', 'f', fn).send(msg)).toMatchObject({ ok: false, retry: 'tomorrow' });
+    expect(await new ResendEmailSender('k', fn).send(msg)).toMatchObject({ ok: false, retry: 'tomorrow' });
   });
 
   it('retries later on the rate limit, using retry-after', async () => {
     const { fn } = fakeFetch(429, { name: 'rate_limit_exceeded', message: 'slow down' }, { 'retry-after': '3' });
-    expect(await new ResendEmailSender('k', 'f', fn).send(msg)).toEqual({
+    expect(await new ResendEmailSender('k', fn).send(msg)).toEqual({
       ok: false,
       retry: 'later',
       retryAfterSeconds: 3,
@@ -82,30 +83,30 @@ describe('ResendEmailSender', () => {
 
   it('retries later when the same key is still in flight', async () => {
     const { fn } = fakeFetch(409, { name: 'concurrent_idempotent_requests', message: 'busy' });
-    const r = await new ResendEmailSender('k', 'f', fn).send(msg);
+    const r = await new ResendEmailSender('k', fn).send(msg);
     expect(r).toMatchObject({ ok: false, retry: 'later' });
     expect(r).not.toHaveProperty('notSent');
   });
 
   it.each([500, 503])('retries later on %i', async (status) => {
     const { fn } = fakeFetch(status, { name: 'application_error', message: 'oops' });
-    expect(await new ResendEmailSender('k', 'f', fn).send(msg)).toMatchObject({ ok: false, retry: 'later' });
+    expect(await new ResendEmailSender('k', fn).send(msg)).toMatchObject({ ok: false, retry: 'later' });
   });
 
   it.each([400, 401, 403, 409, 422])('never retries on %i', async (status) => {
     const { fn } = fakeFetch(status, { name: 'validation_error', message: 'bad' });
-    expect(await new ResendEmailSender('k', 'f', fn).send(msg)).toMatchObject({ ok: false, retry: 'never' });
+    expect(await new ResendEmailSender('k', fn).send(msg)).toMatchObject({ ok: false, retry: 'never' });
   });
 
   it('retries later when the network fails', async () => {
     const fn = (async () => {
       throw new Error('ECONNRESET');
     }) as unknown as typeof fetch;
-    expect(await new ResendEmailSender('k', 'f', fn).send(msg)).toMatchObject({ ok: false, retry: 'later', error: 'ECONNRESET' });
+    expect(await new ResendEmailSender('k', fn).send(msg)).toMatchObject({ ok: false, retry: 'later', error: 'ECONNRESET' });
   });
 
   it('copes with a non-JSON error body', async () => {
     const fn = (async () => new Response('Bad Gateway', { status: 502 })) as unknown as typeof fetch;
-    expect(await new ResendEmailSender('k', 'f', fn).send(msg)).toMatchObject({ ok: false, retry: 'later' });
+    expect(await new ResendEmailSender('k', fn).send(msg)).toMatchObject({ ok: false, retry: 'later' });
   });
 });

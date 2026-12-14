@@ -8,6 +8,7 @@ import { EMAIL_SENDER, type EmailSender } from './email-sender.js';
 import { EMAIL_STORE } from './email-store.js';
 import { SupabaseEmailStore } from './email-store.supabase.js';
 import { EMAIL_SETTINGS, EmailService, type EmailSettings } from './email.service.js';
+import { FROM_ADDRESSES, fromAddresses } from './email-from.js';
 import { FakeEmailSender } from './fake-email.sender.js';
 import { ResendEmailSender } from './resend-email.sender.js';
 import { RECEIPT_SWEEP_SETTINGS, ReceiptSweep, type ReceiptSweepSettings } from './receipt-sweep.js';
@@ -15,23 +16,22 @@ import { RECEIPT_SWEEP_SETTINGS, ReceiptSweep, type ReceiptSweepSettings } from 
 const DEFAULT_API_ORIGIN = 'https://api.speakwithmaya.com';
 const DEFAULT_WEB_ORIGIN = 'https://app.speakwithmaya.com';
 
-/** Real email only with EMAIL_SENDER=resend plus RESEND_API_KEY and EMAIL_FROM; everything else gets the fake sender. */
+/** Real email only with EMAIL_SENDER=resend plus RESEND_API_KEY; everything else gets the fake sender. */
 export function createEmailSender(config: ConfigService): EmailSender {
   const logger = new Logger('EmailModule');
   // Previews hold learners' addresses and invoices, so they are written only when asked for.
   const previewDir = config.get<string>('EMAIL_PREVIEW') === 'on' ? join(process.cwd(), '.tmp', 'emails') : null;
   if (config.get<string>('EMAIL_SENDER') !== 'resend') {
-    logger.log('Email sender: fake (set EMAIL_SENDER=resend, RESEND_API_KEY and EMAIL_FROM to send real email)');
+    logger.log('Email sender: fake (set EMAIL_SENDER=resend and RESEND_API_KEY to send real email)');
     return new FakeEmailSender(previewDir);
   }
   const apiKey = config.get<string>('RESEND_API_KEY');
-  const from = config.get<string>('EMAIL_FROM');
-  if (!apiKey || !from) {
-    logger.error('EMAIL_SENDER=resend but RESEND_API_KEY or EMAIL_FROM is missing. Using the fake sender.');
+  if (!apiKey) {
+    logger.error('EMAIL_SENDER=resend but RESEND_API_KEY is missing. Using the fake sender.');
     return new FakeEmailSender(previewDir);
   }
   logger.log('Email sender: Resend');
-  return new ResendEmailSender(apiKey, from);
+  return new ResendEmailSender(apiKey);
 }
 
 export function createEmailSettings(config: ConfigService): EmailSettings {
@@ -50,6 +50,11 @@ export function createEmailSettings(config: ConfigService): EmailSettings {
     apiOrigin: (config.get<string>('PUBLIC_API_URL') || DEFAULT_API_ORIGIN).replace(/\/+$/, ''),
     linkSecret: linkSecretFrom(config),
     webhookSecret: config.get<string>('RESEND_WEBHOOK_SECRET')?.trim() || null,
+    from: fromAddresses({
+      name: config.get<string>('EMAIL_FROM_NAME'),
+      domain: config.get<string>('EMAIL_FROM_DOMAIN'),
+      overrides: Object.fromEntries(FROM_ADDRESSES.map((a) => [a, config.get<string>(`EMAIL_FROM_${a.toUpperCase()}`)])),
+    }),
   };
 }
 

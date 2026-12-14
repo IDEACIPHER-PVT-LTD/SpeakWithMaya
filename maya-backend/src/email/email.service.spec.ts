@@ -54,6 +54,21 @@ describe('EmailService', () => {
     expect(store.outbox[0]).toMatchObject({ status: 'sent', providerId: 'em_1' });
   });
 
+  it('sends each email from its own address: billing, account and app notifications', async () => {
+    const { store, sender, svc } = setup();
+    await store.insertInvoice(invoice);
+    await svc.enqueue('u1', 'payment_failed', { amount: 1990, triedOn: '2026-12-13' }, 'k1');
+    await svc.enqueue('u1', 'welcome', {}, 'k2');
+    await svc.enqueue('u1', 'receipt', { invoiceNo: 'MAYA-SUB-1' }, 'k3');
+    await svc.flush(t0);
+    const from = Object.fromEntries(store.outbox.map((r) => [r.kind, sender.sent.find((m) => m.idempotencyKey === r.idemKey)?.from]));
+    expect(from).toEqual({
+      payment_failed: 'Maya <billing@speakwithmaya.com>',
+      welcome: 'Maya <noreply@speakwithmaya.com>',
+      receipt: 'Maya <billing@speakwithmaya.com>',
+    });
+  });
+
   it('attaches the PDF invoice to a receipt', async () => {
     const { store, sender, svc } = setup();
     await store.insertInvoice(invoice);

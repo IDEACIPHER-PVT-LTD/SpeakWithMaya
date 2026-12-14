@@ -7,13 +7,12 @@ const USER_AGENT = 'maya-backend/1.0';
 export class ResendEmailSender implements EmailSender {
   constructor(
     private readonly apiKey: string,
-    private readonly from: string,
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
 
   async send(msg: EmailMessage): Promise<SendResult> {
     const body: Record<string, unknown> = {
-      from: this.from,
+      from: msg.from,
       to: [msg.to],
       subject: msg.subject,
       html: msg.html,

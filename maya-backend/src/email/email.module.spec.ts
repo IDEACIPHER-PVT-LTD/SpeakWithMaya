@@ -11,13 +11,12 @@ describe('createEmailSender', () => {
     expect(createEmailSender(cfg({ RESEND_API_KEY: 'k', EMAIL_FROM: 'Maya <a@b.c>' }))).toBeInstanceOf(FakeEmailSender);
   });
 
-  it('uses Resend when switched on with a key and a from address', () => {
-    expect(createEmailSender(cfg({ EMAIL_SENDER: 'resend', RESEND_API_KEY: 'k', EMAIL_FROM: 'Maya <a@b.c>' }))).toBeInstanceOf(ResendEmailSender);
+  it('uses Resend when switched on with a key (the from addresses come with the settings)', () => {
+    expect(createEmailSender(cfg({ EMAIL_SENDER: 'resend', RESEND_API_KEY: 'k' }))).toBeInstanceOf(ResendEmailSender);
   });
 
-  it('falls back to the fake sender when Resend is switched on without its settings', () => {
-    expect(createEmailSender(cfg({ EMAIL_SENDER: 'resend', RESEND_API_KEY: 'k' }))).toBeInstanceOf(FakeEmailSender);
-    expect(createEmailSender(cfg({ EMAIL_SENDER: 'resend', EMAIL_FROM: 'f' }))).toBeInstanceOf(FakeEmailSender);
+  it('falls back to the fake sender when Resend is switched on without a key', () => {
+    expect(createEmailSender(cfg({ EMAIL_SENDER: 'resend' }))).toBeInstanceOf(FakeEmailSender);
   });
 });
 
@@ -57,6 +56,13 @@ describe('email link settings', () => {
   it('uses PUBLIC_API_URL for links, defaulting to the production API', () => {
     expect(createEmailSettings(cfg({})).apiOrigin).toBe('https://api.speakwithmaya.com');
     expect(createEmailSettings(cfg({ PUBLIC_API_URL: 'https://api.x.y/' })).apiOrigin).toBe('https://api.x.y');
+  });
+
+  it('sends from the speakwithmaya.com addresses unless the name, domain or one address is set', () => {
+    expect(createEmailSettings(cfg({})).from?.billing).toBe('Maya <billing@speakwithmaya.com>');
+    const f = createEmailSettings(cfg({ EMAIL_FROM_NAME: 'Speak with Maya', EMAIL_FROM_DOMAIN: 'mail.example.com', EMAIL_FROM_MARKETING: 'Offers <offers@example.com>' })).from;
+    expect(f?.notifications).toBe('Speak with Maya <notification@mail.example.com>');
+    expect(f?.marketing).toBe('Offers <offers@example.com>');
   });
 
   it('reads the Resend webhook secret, null when unset', () => {
