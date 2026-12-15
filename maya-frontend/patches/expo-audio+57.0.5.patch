@@ -1,0 +1,62 @@
+diff --git a/node_modules/expo-audio/ios/AudioStream.swift b/node_modules/expo-audio/ios/AudioStream.swift
+index f938eff..10a93c3 100644
+--- a/node_modules/expo-audio/ios/AudioStream.swift
++++ b/node_modules/expo-audio/ios/AudioStream.swift
+@@ -13,6 +13,7 @@ class AudioStream: SharedObject {
+ 
+   private var audioEngine: AVAudioEngine?
+   private var converter: AVAudioConverter?
++  private var configChangeObserver: NSObjectProtocol?
+ 
+   private(set) var sampleRate: Double = 0
+   private(set) var channels: Int = 0
+@@ -30,7 +31,15 @@ class AudioStream: SharedObject {
+     guard !isStreaming else { return }
+ 
+     let session = AVAudioSession.sharedInstance()
+-    try session.setCategory(.record, mode: .measurement)
++    if session.category != .playAndRecord {
++      var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
++      #if compiler(>=6.2)
++      options.insert(.allowBluetoothHFP)
++      #else
++      options.insert(.allowBluetooth)
++      #endif
++      try session.setCategory(.playAndRecord, mode: .default, options: options)
++    }
+     try session.setPreferredSampleRate(requestedSampleRate)
+     try session.setActive(true)
+ 
+@@ -94,6 +103,21 @@ class AudioStream: SharedObject {
+     }
+ 
+     self.audioEngine = engine
++    configChangeObserver = NotificationCenter.default.addObserver(
++      forName: .AVAudioEngineConfigurationChange,
++      object: engine,
++      queue: nil
++    ) { [weak self] _ in
++      guard let self, self.isStreaming, let activeEngine = self.audioEngine else { return }
++      if !activeEngine.isRunning {
++        do {
++          try activeEngine.start()
++        } catch {
++          self.isStreaming = false
++          self.emitStatus()
++        }
++      }
++    }
+     try engine.start()
+     isStreaming = true
+     emitStatus()
+@@ -101,6 +125,10 @@ class AudioStream: SharedObject {
+ 
+   func stop() {
+     guard isStreaming else { return }
++    if let observer = configChangeObserver {
++      NotificationCenter.default.removeObserver(observer)
++      configChangeObserver = nil
++    }
+     audioEngine?.inputNode.removeTap(onBus: 0)
+     audioEngine?.stop()
+     audioEngine = nil
