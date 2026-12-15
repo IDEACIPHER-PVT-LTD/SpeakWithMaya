@@ -235,10 +235,17 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   /** The learner finished a turn and Maya's reply has not started yet (drives the "thinking" orb). */
   const [isAwaitingReply, setIsAwaitingReply] = useState<boolean>(false);
   const greetingBufferedMsRef = useRef(0);
+  const tryMarkGreetingReady = () => {
+    const hasAudio = greetingBufferedMsRef.current >= GREETING_READY_MS || isInitialGreetingTurnCompleteRef.current;
+    const hasTranscript = initialGreetingTranscriptRef.current.trim().length > 0;
+    if (hasAudio && hasTranscript) {
+      setGreetingReady(true);
+    }
+  };
   const markGreetingBuffered = (ms: number) => {
     if (greetingBufferedMsRef.current >= GREETING_READY_MS) return;
     greetingBufferedMsRef.current += ms;
-    if (greetingBufferedMsRef.current >= GREETING_READY_MS) setGreetingReady(true);
+    tryMarkGreetingReady();
   };
   const isInitialGreetingHeldRef = useRef<boolean>(true);
   const isInitialGreetingTurnCompleteRef = useRef<boolean>(false);
@@ -1159,6 +1166,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
                     ? initialGreetingTranscriptRef.current + text
                     : initialGreetingTranscriptRef.current + ' ' + text)
                 : text;
+              tryMarkGreetingReady();
               return;
             }
 
@@ -1170,7 +1178,9 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
               if (!currentModelTextRef.current.trim()) {
                 currentModelTextRef.current = cleaned;
                 setSubtitles(cleaned);
+                speechSyncRef.current.startTurn();
                 speechSyncRef.current.updateWords(cleaned.split(/\s+/).filter(Boolean));
+                speechSyncRef.current.endTurn();
               }
               const lastTurn = turnsRef.current[turnsRef.current.length - 1];
               if (lastTurn && lastTurn.role === 'model' && (!lastTurn.text || lastTurn.text === '(audio greeting)' || lastTurn.text === '(audio response)')) {
@@ -1258,11 +1268,10 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           onTurnComplete: (data?: { userText?: string; modelText?: string }) => {
             if (isInitialGreetingHeldRef.current) {
               isInitialGreetingTurnCompleteRef.current = true;
-              // A very short greeting is complete before reaching the threshold: it is ready
-              setGreetingReady(true);
               if (data?.modelText && !initialGreetingTranscriptRef.current) {
                 initialGreetingTranscriptRef.current = data.modelText;
               }
+              tryMarkGreetingReady();
               console.log(
                 `[useLiveCall] ⏳ [Greeting Turn Complete While Held] Buffered ${initialGreetingBufferRef.current.length} audio chunks & transcript ("${(initialGreetingTranscriptRef.current || '').slice(0, 60)}") until releaseGreeting()`,
               );
