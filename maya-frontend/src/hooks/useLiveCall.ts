@@ -209,6 +209,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const getVoiceLevels = useCallback(() => voiceLevelsRef.current, []);
   const [isPermissionModalVisible, setIsPermissionModalVisible] = useState<boolean>(false);
   const [permissionErrorType, setPermissionErrorType] = useState<MicPermissionErrorType>(null);
+  const [permissionCanAskAgain, setPermissionCanAskAgain] = useState<boolean>(false);
   const [missionReport, setMissionReport] = useState<MissionReportData | null>(null);
   const [isSlowResponse, setIsSlowResponse] = useState<boolean>(false);
   const [lastTurnLatencyMs, setLastTurnLatencyMs] = useState<number | null>(null);
@@ -819,6 +820,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             transportRef.current.sendSessionMeta({ micMuted: isMuted });
           }
         },
+        onDiagnostic: (event: string, detail?: string) => reportCallEvent(event, detail),
         onUserSpeechDetected: () => {
           hasUserSpokenRef.current = true;
           if (transportRef.current?.sendSessionMeta) {
@@ -940,6 +942,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       micPermissionRef.current = 'granted';
       setIsPermissionModalVisible(false);
       setPermissionErrorType(null);
+      setPermissionCanAskAgain(false);
 
       // Compute rolling text memory from recent conversation turns to preserve context
       const turnsMemory = turnsRef.current
@@ -1641,6 +1644,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
         setIsPermissionModalVisible(true);
       } else if (isNotAllowed) {
         micPermissionRef.current = 'denied';
+        setPermissionCanAskAgain(err?.canAskAgain === true);
         setPermissionErrorType('denied');
         setIsPermissionModalVisible(true);
       } else if (isUnsupported) {
@@ -2301,6 +2305,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     getVoiceLevels,
     isPermissionModalVisible,
     permissionErrorType,
+    permissionCanAskAgain,
     setIsPermissionModalVisible,
     closePermissionModal,
     requestMicrophoneAndStart,

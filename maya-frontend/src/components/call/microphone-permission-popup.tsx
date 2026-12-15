@@ -46,6 +46,7 @@ export interface MicrophonePermissionPopupProps {
   onClose: () => void;
   onAllow: () => void;
   errorType?: MicPermissionErrorType;
+  canAskAgain?: boolean;
 }
 
 export function MicrophonePermissionPopup({
@@ -53,6 +54,7 @@ export function MicrophonePermissionPopup({
   onClose,
   onAllow,
   errorType = null,
+  canAskAgain = false,
 }: MicrophonePermissionPopupProps) {
   const isDenied = errorType === 'denied';
   const isInsecure = errorType === 'insecure';
@@ -99,9 +101,11 @@ export function MicrophonePermissionPopup({
     title = 'Microphone Access is Blocked';
     titleHighlight = 'Blocked';
     subtitle = isNative
-      ? 'Allow microphone access in Settings so Maya can hear you.'
+      ? canAskAgain
+        ? 'Maya needs microphone access to listen and speak with you in real time.'
+        : 'Allow microphone access in Settings so Maya can hear you.'
       : 'Your browser or device has blocked microphone access for this website.';
-    primaryBtnText = isNative ? 'Open Settings' : 'Try Again';
+    primaryBtnText = isNative ? (canAskAgain ? 'Allow Microphone' : 'Open Settings') : 'Try Again';
   } else if (isUnsupported) {
     title = 'Microphone Not Supported';
     titleHighlight = 'Not Supported';
@@ -117,7 +121,7 @@ export function MicrophonePermissionPopup({
       } else {
         onAllow();
       }
-    } else if (isNative && isDenied) {
+    } else if (isNative && isDenied && !canAskAgain) {
       openedSettingsRef.current = true;
       Linking.openSettings().catch(() => {
         openedSettingsRef.current = false;

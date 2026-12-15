@@ -1479,6 +1479,7 @@ function CallScreenInner() {
         }}
         onAllow={liveCall.requestMicrophoneAndStart}
         errorType={liveCall.permissionErrorType}
+        canAskAgain={liveCall.permissionCanAskAgain}
       />
 
       {/* Force End Call Confirmation Popup */}

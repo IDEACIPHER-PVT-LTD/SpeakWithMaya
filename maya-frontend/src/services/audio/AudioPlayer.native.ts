@@ -131,6 +131,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
   private lastErrorReported: string = '';
   private firstAddAtMs: number = 0;
   private idleDebounceTimer: any = null;
+  private completionGuardTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * Flushes the leftover (below-threshold) chunks once the stream pauses. Without it the last
    * words of a reply sat in the queue until the playlist had already ENDED, and Android's
@@ -195,6 +196,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
       clearTimeout(this.idleDebounceTimer);
       this.idleDebounceTimer = null;
     }
+    this.clearCompletionGuard();
     this.clearTailFlushTimer();
 
     if (this.playlist) {
@@ -279,6 +281,9 @@ export class NativeAudioPlayer implements IAudioPlayer {
                 console.log('[NativeAudioPlayer] 🔁 state -> speaking', this.lastStatus);
               }
               this.callbacks?.onPlaybackStateChange?.('speaking');
+            }
+            if (this.isPlayingAudio && this.hasStartedPlaying) {
+              this.scheduleCompletionGuard();
             }
           } else {
             if (hasMoreTracks || hasQueued) {
@@ -381,6 +386,36 @@ export class NativeAudioPlayer implements IAudioPlayer {
         });
       }, this.tailFlushMs);
     }
+  }
+
+  private clearCompletionGuard(): void {
+    if (this.completionGuardTimer) {
+      clearTimeout(this.completionGuardTimer);
+      this.completionGuardTimer = null;
+    }
+  }
+
+  /**
+   * Safety net for iOS AVQueuePlayer: if all queued audio has finished playing
+   * (getPendingSec() <= 0.05) but the native player never emitted playing=false,
+   * transition to idle after 450ms instead of waiting 5s for speaking_watchdog.
+   */
+  private scheduleCompletionGuard(): void {
+    this.clearCompletionGuard();
+    const pendingMs = Math.max(0, Math.round(this.getPendingSec() * 1000));
+    this.completionGuardTimer = setTimeout(() => {
+      this.completionGuardTimer = null;
+      if (!this.isPlayingAudio || !this.hasStartedPlaying) return;
+      if (this.queue.length > 0 || this.getPendingSec() > 0.05) {
+        this.scheduleCompletionGuard();
+        return;
+      }
+      if (!this.idleDebounceTimer) {
+        this.isPlayingAudio = false;
+        this.callbacks?.onPlaybackStateChange?.('idle');
+        this.callbacks?.onVolumeChange?.(0);
+      }
+    }, pendingMs + 450);
   }
 
   private clearTailFlushTimer(): void {
@@ -515,6 +550,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
       clearTimeout(this.idleDebounceTimer);
       this.idleDebounceTimer = null;
     }
+    this.clearCompletionGuard();
     this.clearTailFlushTimer();
     if (this.queue.length > 0) {
       this.enqueueBatchAndPlay(true);
@@ -566,6 +602,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
     this.isPlayingAudio = false;
     this.lastTrackDidFinish = false;
     this.clearTailFlushTimer();
+    this.clearCompletionGuard();
     this.clearRestartCheck();
     this.trackDurSec = [];
 

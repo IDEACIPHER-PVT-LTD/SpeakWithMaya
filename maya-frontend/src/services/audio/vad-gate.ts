@@ -89,17 +89,9 @@ export function createVadGate(options: VadGateOptions): VadGate {
 
   const process = (chunk: ArrayBuffer) => {
     if (!chunk || chunk.byteLength === 0) return;
-    const ms = chunkDurationMs(chunk);
-    const rms = computeRms(chunk);
 
-    // Adaptive noise floor: follows a quiet room, and creeps up slowly for steady fan/traffic noise
-    if (rms < 0.016) {
-      noiseFloor = noiseFloor * 0.95 + rms * 0.05;
-    } else if (!isSpeaking && rms < 0.045) {
-      noiseFloor = Math.min(0.032, noiseFloor * 0.985 + rms * 0.015);
-    }
-
-    // Maya speaking, cooldown or room echo decaying: never treat that as the learner
+    // Maya speaking, cooldown or room echo decaying: never treat that as the learner,
+    // and never let speaker echo raise the adaptive noise floor.
     if (callbacks.isOutputPlaying?.()) {
       const wasSpeaking = isSpeaking;
       if (isSpeaking) {
@@ -112,6 +104,16 @@ export function createVadGate(options: VadGateOptions): VadGate {
       callbacks.onVolumeChange?.(0);
       if (wasSpeaking) callbacks.onVoiceEnd?.();
       return;
+    }
+
+    const ms = chunkDurationMs(chunk);
+    const rms = computeRms(chunk);
+
+    // Adaptive noise floor: follows a quiet room, and creeps up slowly for steady fan/traffic noise
+    if (rms < 0.016) {
+      noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+    } else if (!isSpeaking && rms < 0.045) {
+      noiseFloor = Math.min(0.032, noiseFloor * 0.985 + rms * 0.015);
     }
 
     // Conversational voice mapped to 0..1 for the UI glow (noise gate below the floor)
