@@ -23,6 +23,7 @@ const external = [
   'onnxruntime-web',
   '@discordjs/opus',
   '@piper-plus/g2p',
+  'pdfkit',
   // optional Nest integrations required lazily inside try/catch (not installed)
   '@nestjs/microservices',
   '@nestjs/microservices/*',
