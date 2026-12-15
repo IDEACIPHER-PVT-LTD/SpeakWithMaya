@@ -1,10 +1,10 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
+  Animated,
   Modal,
   Platform,
   Pressable,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
@@ -31,10 +31,63 @@ const SPEED_OPTIONS: { value: SpeakingSpeed; label: string; sub: string }[] = [
   { value: 1.15, label: '1.15x', sub: 'Fast' },
 ];
 
-const MIC_OPTIONS: { value: MicSensitivity; label: string; sub: string }[] = [
-  { value: 'quiet', label: 'Quiet Room', sub: 'High sensitivity' },
-  { value: 'noisy', label: 'Noisy Room', sub: 'Filters background' },
+const MIC_OPTIONS: {
+  value: MicSensitivity;
+  label: string;
+  sub: string;
+  icon: 'home-outline' | 'cafe-outline';
+}[] = [
+  { value: 'quiet', label: 'Quiet Room', sub: 'High sensitivity', icon: 'home-outline' },
+  { value: 'noisy', label: 'Noisy Room', sub: 'Filters background', icon: 'cafe-outline' },
 ];
+
+function ModernToggle({
+  value,
+  onValueChange,
+  accessibilityLabel,
+}: {
+  value: boolean;
+  onValueChange: (next: boolean) => void;
+  accessibilityLabel: string;
+}) {
+  const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.spring(anim, {
+      toValue: value ? 1 : 0,
+      useNativeDriver: true,
+      speed: 22,
+      bounciness: 6,
+    }).start();
+  }, [value, anim]);
+
+  const translateX = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 20],
+  });
+
+  return (
+    <Pressable
+      onPress={() => onValueChange(!value)}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={8}
+      style={({ pressed }) => [
+        styles.toggleTrack,
+        value ? styles.toggleTrackOn : styles.toggleTrackOff,
+        pressed && styles.togglePressed,
+      ]}
+    >
+      <Animated.View
+        style={[
+          styles.toggleThumb,
+          { transform: [{ translateX }] },
+        ]}
+      />
+    </Pressable>
+  );
+}
 
 export function CallSettingsSheet({
   visible,
@@ -72,7 +125,7 @@ export function CallSettingsSheet({
             styles.sheet,
             isDesktop
               ? styles.sheetDesktop
-              : [styles.sheetMobile, { paddingBottom: Math.max(insets.bottom, 20) }],
+              : [styles.sheetMobile, { paddingBottom: Math.max(insets.bottom, 22) }],
           ]}
         >
           {!isDesktop && <View style={styles.dragHandle} />}
@@ -83,9 +136,9 @@ export function CallSettingsSheet({
               <View style={styles.headerIconBadge}>
                 <Feather name="sliders" size={18} color="#2563EB" />
               </View>
-              <View>
+              <View style={styles.headerTextCol}>
                 <Text style={styles.title}>Call Settings</Text>
-                <Text style={styles.subtitle}>Saved to your account for future calls</Text>
+                <Text style={styles.subtitle}>Synced to your account for future calls</Text>
               </View>
             </View>
             <Pressable
@@ -98,17 +151,17 @@ export function CallSettingsSheet({
               accessibilityRole="button"
               accessibilityLabel="Close"
             >
-              <Feather name="x" size={20} color="#64748B" />
+              <Feather name="x" size={18} color="#475569" />
             </Pressable>
           </View>
 
           {/* 1. Maya Speaking Speed */}
           <View style={styles.section}>
             <View style={styles.sectionLabelRow}>
-              <Ionicons name="speedometer-outline" size={16} color="#475569" />
+              <Ionicons name="speedometer-outline" size={15} color="#64748B" />
               <Text style={styles.sectionLabel}>Maya Speaking Speed</Text>
             </View>
-            <View style={styles.segmentedRow}>
+            <View style={styles.segmentedTrack}>
               {SPEED_OPTIONS.map((opt) => {
                 const active = settings.speakingSpeed === opt.value;
                 return (
@@ -116,8 +169,8 @@ export function CallSettingsSheet({
                     key={opt.value}
                     onPress={() => onChange({ speakingSpeed: opt.value })}
                     style={({ pressed }) => [
-                      styles.segmentItem,
-                      active && styles.segmentItemActive,
+                      styles.segmentPill,
+                      active && styles.segmentPillActive,
                       pressed && styles.pressed,
                     ]}
                     accessibilityRole="button"
@@ -145,13 +198,13 @@ export function CallSettingsSheet({
             </View>
           </View>
 
-          {/* 2. Room Environment / Mic Sensitivity */}
+          {/* 2. Room Environment */}
           <View style={styles.section}>
             <View style={styles.sectionLabelRow}>
-              <Feather name="mic" size={16} color="#475569" />
+              <Feather name="mic" size={14} color="#64748B" />
               <Text style={styles.sectionLabel}>Room Environment</Text>
             </View>
-            <View style={styles.segmentedRow}>
+            <View style={styles.segmentedTrack}>
               {MIC_OPTIONS.map((opt) => {
                 const active = settings.micSensitivity === opt.value;
                 return (
@@ -159,29 +212,44 @@ export function CallSettingsSheet({
                     key={opt.value}
                     onPress={() => onChange({ micSensitivity: opt.value })}
                     style={({ pressed }) => [
-                      styles.segmentItem,
-                      active && styles.segmentItemActive,
+                      styles.segmentPill,
+                      styles.segmentPillRow,
+                      active && styles.segmentPillActive,
                       pressed && styles.pressed,
                     ]}
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                   >
-                    <Text
+                    <View
                       style={[
-                        styles.segmentTitle,
-                        active && styles.segmentTitleActive,
+                        styles.segmentIconWrap,
+                        active && styles.segmentIconWrapActive,
                       ]}
                     >
-                      {opt.label}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.segmentSub,
-                        active && styles.segmentSubActive,
-                      ]}
-                    >
-                      {opt.sub}
-                    </Text>
+                      <Ionicons
+                        name={opt.icon}
+                        size={16}
+                        color={active ? '#2563EB' : '#64748B'}
+                      />
+                    </View>
+                    <View style={styles.segmentTextCol}>
+                      <Text
+                        style={[
+                          styles.segmentTitle,
+                          active && styles.segmentTitleActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.segmentSub,
+                          active && styles.segmentSubActive,
+                        ]}
+                      >
+                        {opt.sub}
+                      </Text>
+                    </View>
                   </Pressable>
                 );
               })}
@@ -190,7 +258,13 @@ export function CallSettingsSheet({
 
           {/* 3. Toggles */}
           <View style={styles.togglesCard}>
-            <View style={styles.toggleRow}>
+            <Pressable
+              onPress={() => onChange({ showSubtitles: !settings.showSubtitles })}
+              style={({ pressed }) => [
+                styles.toggleRow,
+                pressed && styles.toggleRowPressed,
+              ]}
+            >
               <View style={styles.toggleInfo}>
                 <View style={styles.toggleIconWrap}>
                   <Ionicons name="chatbox-ellipses-outline" size={18} color="#2563EB" />
@@ -200,18 +274,22 @@ export function CallSettingsSheet({
                   <Text style={styles.toggleDesc}>Show Maya&apos;s words on screen</Text>
                 </View>
               </View>
-              <Switch
+              <ModernToggle
                 value={settings.showSubtitles}
                 onValueChange={(val) => onChange({ showSubtitles: val })}
-                trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-                thumbColor={settings.showSubtitles ? '#2563EB' : '#F8FAFC'}
-                ios_backgroundColor="#CBD5E1"
+                accessibilityLabel="Live Captions"
               />
-            </View>
+            </Pressable>
 
             <View style={styles.toggleDivider} />
 
-            <View style={styles.toggleRow}>
+            <Pressable
+              onPress={() => onChange({ soundEffectsEnabled: !settings.soundEffectsEnabled })}
+              style={({ pressed }) => [
+                styles.toggleRow,
+                pressed && styles.toggleRowPressed,
+              ]}
+            >
               <View style={styles.toggleInfo}>
                 <View style={styles.toggleIconWrap}>
                   <Ionicons name="volume-medium-outline" size={18} color="#2563EB" />
@@ -221,14 +299,12 @@ export function CallSettingsSheet({
                   <Text style={styles.toggleDesc}>Chimes when connecting & ending</Text>
                 </View>
               </View>
-              <Switch
+              <ModernToggle
                 value={settings.soundEffectsEnabled}
                 onValueChange={(val) => onChange({ soundEffectsEnabled: val })}
-                trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-                thumbColor={settings.soundEffectsEnabled ? '#2563EB' : '#F8FAFC'}
-                ios_backgroundColor="#CBD5E1"
+                accessibilityLabel="In-Call Sound Effects"
               />
-            </View>
+            </Pressable>
           </View>
         </View>
       </View>
@@ -239,7 +315,7 @@ export function CallSettingsSheet({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    backgroundColor: 'rgba(15, 23, 42, 0.42)',
   },
   overlayMobile: {
     justifyContent: 'flex-end',
@@ -251,44 +327,44 @@ const styles = StyleSheet.create({
   },
   sheet: {
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
     paddingTop: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: 'rgba(226, 232, 240, 0.9)',
     ...Platform.select({
       web: {
-        boxShadow: '0 20px 48px rgba(15, 23, 42, 0.18)',
+        boxShadow: '0 24px 56px rgba(15, 23, 42, 0.18)',
       },
       default: {
-        elevation: 12,
+        elevation: 14,
       },
     }),
   },
   sheetMobile: {
     width: '100%',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
   },
   sheetDesktop: {
     width: '100%',
     maxWidth: 440,
-    borderRadius: 24,
+    borderRadius: 28,
     paddingBottom: 24,
-    paddingTop: 20,
+    paddingTop: 22,
   },
   dragHandle: {
-    width: 40,
+    width: 38,
     height: 4,
     borderRadius: 2,
     backgroundColor: '#CBD5E1',
     alignSelf: 'center',
-    marginBottom: 14,
+    marginBottom: 16,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 18,
+    marginBottom: 20,
   },
   headerTitleRow: {
     flexDirection: 'row',
@@ -296,11 +372,16 @@ const styles = StyleSheet.create({
     gap: 12,
     flex: 1,
   },
+  headerTextCol: {
+    flex: 1,
+  },
   headerIconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -308,12 +389,13 @@ const styles = StyleSheet.create({
     ...fontStyle('outfit', 'bold'),
     fontSize: 18,
     color: '#0F172A',
+    letterSpacing: -0.2,
   },
   subtitle: {
     ...fontStyle('inter', 'regular'),
     fontSize: 12,
     color: '#64748B',
-    marginTop: 1,
+    marginTop: 2,
   },
   closeButton: {
     width: 34,
@@ -327,80 +409,119 @@ const styles = StyleSheet.create({
     opacity: 0.78,
   },
   section: {
-    marginBottom: 16,
+    marginBottom: 18,
   },
   sectionLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     marginBottom: 8,
+    paddingHorizontal: 2,
   },
   sectionLabel: {
     ...fontStyle('inter', 'semiBold'),
-    fontSize: 13,
-    color: '#334155',
+    fontSize: 12.5,
+    color: '#475569',
+    letterSpacing: 0.1,
   },
-  segmentedRow: {
+  segmentedTrack: {
     flexDirection: 'row',
-    gap: 8,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 16,
+    padding: 4,
+    gap: 4,
   },
-  segmentItem: {
+  segmentPill: {
     flex: 1,
     paddingVertical: 10,
     paddingHorizontal: 10,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  segmentItemActive: {
-    borderColor: '#2563EB',
+  segmentPillRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+    gap: 9,
+    paddingHorizontal: 12,
+  },
+  segmentPillActive: {
+    backgroundColor: '#FFFFFF',
+    ...Platform.select({
+      web: {
+        boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)',
+      },
+      default: {
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.08,
+        shadowRadius: 4,
+        elevation: 2,
+      },
+    }),
+  },
+  segmentIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentIconWrapActive: {
     backgroundColor: '#EFF6FF',
+  },
+  segmentTextCol: {
+    flex: 1,
   },
   segmentTitle: {
     ...fontStyle('inter', 'semiBold'),
-    fontSize: 13,
-    color: '#1E293B',
+    fontSize: 13.5,
+    color: '#475569',
   },
   segmentTitleActive: {
-    color: '#1D4ED8',
+    color: '#0F172A',
   },
   segmentSub: {
     ...fontStyle('inter', 'regular'),
     fontSize: 11,
-    color: '#64748B',
-    marginTop: 2,
+    color: '#94A3B8',
+    marginTop: 1,
   },
   segmentSubActive: {
-    color: '#3B82F6',
+    color: '#2563EB',
   },
   togglesCard: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     backgroundColor: '#F8FAFC',
-    paddingHorizontal: 14,
-    paddingVertical: 4,
+    overflow: 'hidden',
   },
   toggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
     gap: 12,
+  },
+  toggleRowPressed: {
+    backgroundColor: '#F1F5F9',
   },
   toggleInfo: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 11,
     flex: 1,
   },
   toggleIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#EFF6FF',
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -421,5 +542,40 @@ const styles = StyleSheet.create({
   toggleDivider: {
     height: 1,
     backgroundColor: '#E2E8F0',
+    marginHorizontal: 14,
+  },
+  toggleTrack: {
+    width: 48,
+    height: 28,
+    borderRadius: 14,
+    padding: 3,
+    justifyContent: 'center',
+  },
+  toggleTrackOn: {
+    backgroundColor: '#2563EB',
+  },
+  toggleTrackOff: {
+    backgroundColor: '#CBD5E1',
+  },
+  togglePressed: {
+    opacity: 0.9,
+  },
+  toggleThumb: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    ...Platform.select({
+      web: {
+        boxShadow: '0 1px 4px rgba(15, 23, 42, 0.22)',
+      },
+      default: {
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.22,
+        shadowRadius: 3,
+        elevation: 2,
+      },
+    }),
   },
 });
