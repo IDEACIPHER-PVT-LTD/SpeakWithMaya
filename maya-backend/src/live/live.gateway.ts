@@ -3020,12 +3020,15 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             args: fc.args,
           }));
 
+          const alreadySpokeFarewell = Boolean(state.wrapupNoticeSent && state.currentModelTurnAudioChunks.length > 0);
           functionResponses.push({
             name: fc.name,
             id: fc.id,
             response: {
               result: 'concluding',
-              instruction: isIntro
+              instruction: alreadySpokeFarewell
+                ? 'Closing farewell already spoken. Do NOT speak another sentence or repeat goodbye. Remain silent.'
+                : isIntro
                 ? 'The introductory call is concluding right now. In natural spoken Sinhala-English mix, speak a warm, short final statement praising their speaking and telling them in Sinhala to buy our Premium plan today to unlock unlimited daily practice (e.g. "Awesome job today! ඔයා හරිම ලස්සනට කතා කළා. අපේ Premium plan එක අදම buy කරලා unlimited practice unlock කරගන්න, see you soon!"). ABSOLUTELY NEVER SPEAK IN 100% ENGLISH FOR THIS CLOSING STATEMENT. ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK "ප්‍රශ්න තියෙනවද?". Then stop speaking.'
                 : (isSinhala
                     ? 'The call is terminating right now. Speak a warm, 1-sentence definitive final goodbye statement (e.g. wishing them a great day or to keep practicing). ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK "ප්‍රශ්න තියෙනවද?" OR "කරමුද?". Then stop speaking.'
