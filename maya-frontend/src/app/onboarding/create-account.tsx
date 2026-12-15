@@ -24,6 +24,7 @@ import { mayaAlert } from '@/components/ui/alert-modal';
 import { authService } from '@/services/auth/auth-service';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 import { playUnderstoodTapSound } from '@/services/sound/sound-service';
 import { MayaPrimaryButton } from '@/components/ui';
 
@@ -43,10 +44,14 @@ export default function CreateAccountScreen() {
 
   // Dynamic pricing & legal disclaimer from CMS config (reacts to SMS gateway type)
   const [disclaimerText, setDisclaimerText] = useState(
-    'By starting the Starter Plan, you agree to our Terms & Conditions. A subscription fee of LKR 12 + applicable taxes per day applies to prepaid users, or LKR 360 + applicable taxes per month for postpaid users. You can cancel anytime.',
+    PURCHASES_ENABLED
+      ? 'By starting the Starter Plan, you agree to our Terms & Conditions. A subscription fee of LKR 12 + applicable taxes per day applies to prepaid users, or LKR 360 + applicable taxes per month for postpaid users. You can cancel anytime.'
+      : 'By creating an account, you agree to our Terms & Conditions.',
   );
   const [subheadingText, setSubheadingText] = useState(
-    'Creating your account activates the Starter Plan, billed daily through your mobile carrier. Cancel anytime.',
+    PURCHASES_ENABLED
+      ? 'Creating your account activates the Starter Plan, billed daily through your mobile carrier. Cancel anytime.'
+      : 'Create your account to start practicing spoken English with Maya.',
   );
 
   useEffect(() => {
@@ -54,7 +59,7 @@ export default function CreateAccountScreen() {
       .then((res) => res.json())
       .then((config) => {
         const gateway = config?.smsGateway || 'smsapi';
-        const isTelco = gateway === 'ideamart' || gateway === 'mspace' || gateway === 'telco';
+        const isTelco = PURCHASES_ENABLED && (gateway === 'ideamart' || gateway === 'mspace' || gateway === 'telco');
 
         if (isTelco) {
           const defaultDisclaimer =

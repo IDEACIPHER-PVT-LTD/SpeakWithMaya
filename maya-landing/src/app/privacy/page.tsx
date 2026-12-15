@@ -29,7 +29,7 @@ export default function PrivacyPage() {
               At <strong>SpeakwithMaya</strong> (operated by <strong>IDEACIPHER (PVT) LTD</strong>), we value your privacy and are committed to safeguarding your personal data in accordance with Sri Lanka’s <strong>Personal Data Protection Act (PDPA), No. 9 of 2022</strong>.
             </p>
             <div className="flex flex-wrap items-center gap-4 text-[12.5px] text-[#94A3B8] mt-4 pt-4 border-t border-[#E2E8F0]">
-              <span>Last Updated: October 2026</span>
+              <span>Last Updated: December 2026</span>
               <span>·</span>
               <span>Compliance: Sri Lanka PDPA No. 9 of 2022</span>
             </div>
@@ -57,7 +57,7 @@ export default function PrivacyPage() {
                 1. Scope & Regulatory Framework
               </h3>
               <p>
-                This Privacy Policy applies to personal data collected, stored, and processed through the SpeakwithMaya website, web app, and associated online interfaces. IDEACIPHER (PVT) LTD acts as the Data Controller under the provisions of the <strong>Personal Data Protection Act (PDPA), No. 9 of 2022 of Sri Lanka</strong>.
+                This Privacy Policy applies to personal data collected, stored, and processed through the SpeakwithMaya website, web app, mobile applications (iOS and Android), and associated online interfaces. IDEACIPHER (PVT) LTD acts as the Data Controller under the provisions of the <strong>Personal Data Protection Act (PDPA), No. 9 of 2022 of Sri Lanka</strong>.
               </p>
             </section>
 
@@ -73,7 +73,7 @@ export default function PrivacyPage() {
                 <li><strong>Account & Identity Data:</strong> Mobile phone number (used for secure SMS OTP authentication), optional display name, native language preference (e.g. Sinhala/Tamil/English), and current English proficiency level.</li>
                 <li><strong>Practice Audio & Speech Transcripts:</strong> Audio inputs captured while participating in speaking coaching calls. Audio is converted into text transcripts to generate pedagogical feedback, corrections, and personalized vocabulary tips.</li>
                 <li><strong>Usage & Progress Analytics:</strong> Session durations, conversation minutes utilized, lesson completion milestones, streak metrics, and feedback reports.</li>
-                <li><strong>Technical Data:</strong> Browser type, device operating system, IP address, and network latency indicators to maintain low-latency live audio streaming.</li>
+                <li><strong>Technical & Diagnostic Data:</strong> Browser type, device operating system, IP address, crash reports (Firebase Crashlytics), anonymized app usage analytics (Firebase Analytics), push notification device tokens (FCM / APNs), and network latency indicators to maintain low-latency live audio streaming and app stability.</li>
               </ul>
             </section>
 
@@ -105,7 +105,7 @@ export default function PrivacyPage() {
                 <li><strong>Explicit Consent:</strong> The application will never access your microphone without clear browser or system permission. You can revoke microphone access at any time.</li>
                 <li><strong>Ephemeral Processing:</strong> Audio streams are primarily processed transiently in real time during your conversation to generate instant conversational replies.</li>
                 <li><strong>Minimal Retention:</strong> Audio recordings are not permanently stored for public distribution. Speech transcripts used to construct your personal progress history remain private to your account.</li>
-                <li><strong>User-Triggered Deletion:</strong> You can request immediate deletion of your conversation history and associated progress records at any time.</li>
+                <li><strong>User-Triggered Deletion:</strong> You can permanently delete your account and associated data directly inside the app via <strong>Account &rarr; Delete Account</strong>, or request immediate deletion by emailing our support team.</li>
               </ul>
             </section>
 
@@ -135,7 +135,9 @@ export default function PrivacyPage() {
                 We do not sell or monetize personal information. We share data only with verified technical infrastructure providers under binding data processing agreements:
               </p>
               <ul className="list-disc pl-6 space-y-1.5 text-[#475569]">
-                <li><strong>PayHere (Payment Gateway):</strong> For processing subscription payments, recurring charges, and refund requests in Sri Lanka.</li>
+                <li><strong>Real-Time AI Speech Processing (Google Gemini Live):</strong> Real-time voice streams during coaching calls are processed securely to generate instant conversational replies and feedback.</li>
+                <li><strong>Firebase (Analytics, Crashlytics &amp; Push Notifications):</strong> Used for app stability monitoring, crash diagnostics, anonymized engagement analytics, and delivering optional practice reminders.</li>
+                <li><strong>PayHere (Payment Gateway):</strong> For processing web subscription payments, recurring charges, and refund requests in Sri Lanka.</li>
                 <li><strong>Database & Authentication Infrastructure:</strong> Secure cloud databases operating with end-to-end encryption and row-level access control.</li>
                 <li><strong>Telecom & SMS Aggregators:</strong> Licensed telecommunication partners in Sri Lanka for delivering One-Time Password verification SMS.</li>
                 <li><strong>Legal Authorities:</strong> Only when strictly mandated by a valid court order or statutory requirement under Sri Lankan law.</li>
@@ -157,7 +159,7 @@ export default function PrivacyPage() {
                 <li><strong>Right to Withdraw Consent:</strong> You may withdraw your consent for voice processing or account communications at any time.</li>
               </ul>
               <p>
-                To exercise any of these rights, email our Data Protection team at <a href="mailto:speakwithmaya.com@gmail.com" className="text-[#0D4EFD] underline font-medium">speakwithmaya.com@gmail.com</a>. We will process your verified request within 14 business days.
+                To exercise any of these rights, you can delete your account anytime inside the app under <strong>Account &rarr; Delete Account</strong>, or email our Data Protection team at <a href="mailto:speakwithmaya.com@gmail.com" className="text-[#0D4EFD] underline font-medium">speakwithmaya.com@gmail.com</a>. We will process email requests within 14 business days.
               </p>
             </section>
 

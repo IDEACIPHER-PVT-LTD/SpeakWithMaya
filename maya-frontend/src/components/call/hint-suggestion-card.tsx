@@ -8,6 +8,7 @@ import {
   Pressable,
 } from 'react-native';
 import { fontStyle } from '@/theme/fonts';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 import { triggerHaptic } from '@/utils/haptics-audio';
 import { isValidSinhalaText } from '@/services/assistance/assistance-service';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -122,7 +123,7 @@ export function HintSuggestionCard({
               </Text>
             )}
 
-            {onUpgrade && (
+            {onUpgrade && PURCHASES_ENABLED && (
               <Pressable
                 onPress={(e) => {
                   e.stopPropagation?.();

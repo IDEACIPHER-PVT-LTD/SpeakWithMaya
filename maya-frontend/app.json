@@ -11,29 +11,25 @@
     "ios": {
       "icon": "./assets/images/icon.png",
       "bundleIdentifier": "com.speakwithmaya.app",
-      "supportsTablet": true,
+      "buildNumber": "1",
+      "supportsTablet": false,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Allow Maya AI to access your microphone for English speaking coaching.",
         "UIBackgroundModes": [
-          "remote-notification",
           "remote-notification"
         ],
         "ITSAppUsesNonExemptEncryption": false
       },
-      "googleServicesFile": "./GoogleService-Info.plist",
-      "entitlements": {
-        "aps-environment": "development"
-      }
+      "googleServicesFile": "./GoogleService-Info.plist"
     },
     "android": {
       "package": "com.speakwithmaya.app",
+      "versionCode": 1,
       "permissions": [
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS",
         "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS",
-        "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.MODIFY_AUDIO_SETTINGS"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#235EEA",
@@ -58,8 +54,8 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#FFFFFF",
-          "image": "./assets/images/splash-transparent.png",
-          "imageWidth": 1
+          "image": "./assets/images/icon.png",
+          "imageWidth": 140
         }
       ],
       "expo-secure-store",

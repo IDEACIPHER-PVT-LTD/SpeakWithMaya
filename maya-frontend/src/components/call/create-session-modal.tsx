@@ -21,6 +21,7 @@ import { TourHost, useFirstVisitTour, useTourTarget } from '@/components/tour/to
 import { resolveTourLanguage } from '@/components/tour/tour-language';
 import { CREATE_SESSION_TOUR } from '@/tours/create-session';
 import { CommonPopup } from '@/components/ui/common-popup';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 
 export type SessionDurationMinutes = 3 | 5 | 10 | 15 | 30;
 export type LanguageHelpMode = 'sinhala' | 'english';
@@ -502,9 +503,11 @@ export function CreateSessionModal({
                           </View>
 
                           {/* Bottom Upgrade Pill Button */}
-                          <View style={[styles.cardUpgradePill, !isDesktop && styles.cardUpgradePillMobile]}>
-                            <Text style={[styles.cardUpgradePillText, !isDesktop && styles.cardUpgradePillTextMobile]}>Upgrade</Text>
-                          </View>
+                          {PURCHASES_ENABLED && (
+                            <View style={[styles.cardUpgradePill, !isDesktop && styles.cardUpgradePillMobile]}>
+                              <Text style={[styles.cardUpgradePillText, !isDesktop && styles.cardUpgradePillTextMobile]}>Upgrade</Text>
+                            </View>
+                          )}
                         </Pressable>
                       );
                     }
@@ -630,7 +633,7 @@ export function CreateSessionModal({
                             </View>
                           </View>
 
-                          {locked && (
+                          {locked && PURCHASES_ENABLED && (
                             <View style={[styles.cardUpgradePill, { marginTop: 8, width: '78%', alignSelf: 'center' }]}>
                               <Text style={styles.cardUpgradePillText}>Upgrade</Text>
                             </View>
@@ -913,9 +916,11 @@ export function CreateSessionModal({
                             {locked ? (
                               <View style={{ alignItems: 'flex-end', gap: 5 }}>
                                 <Ionicons name="lock-closed" size={14} color="#475569" />
-                                <View style={[styles.cardUpgradePill, { paddingHorizontal: 10, height: 24 }]}>
-                                  <Text style={styles.cardUpgradePillText}>Upgrade</Text>
-                                </View>
+                                {PURCHASES_ENABLED && (
+                                  <View style={[styles.cardUpgradePill, { paddingHorizontal: 10, height: 24 }]}>
+                                    <Text style={styles.cardUpgradePillText}>Upgrade</Text>
+                                  </View>
+                                )}
                               </View>
                             ) : (
                               <RadioIndicator selected={isSelected} />
