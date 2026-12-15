@@ -465,6 +465,12 @@ export class CreateTestAccountDto {
   @Min(1)
   @Max(99999)
   minutesBalance?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(99999)
+  hintsBalance?: number;
 }
 
 export class SubmitComplaintDto {
