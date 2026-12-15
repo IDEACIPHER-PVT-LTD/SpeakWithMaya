@@ -23,6 +23,9 @@ export function useAppEvents() {
   useEffect(() => {
     const off = userEvents.on((e: AppEvent) => {
       if (e.type === 'stats.changed' || e.type === 'payment.updated' || e.type === 'resync') {
+        if (e.type === 'stats.changed' && typeof e.remainingMinutes === 'number') {
+          OnboardingStore.updateMinutesBalance(e.remainingMinutes);
+        }
         notifyStatsChanged();
       }
       if (e.type === 'notification.new' || e.type === 'notification.changed') InboxStore.apply(e);

@@ -10,6 +10,7 @@ export interface AudioCaptureCallbacks {
   onMuteStateChange?: (isMuted: boolean) => void;
   onUserSpeechDetected?: () => void;
   onError?: (error: Error) => void;
+  onDiagnostic?: (event: string, detail?: string) => void;
   isOutputPlaying?: () => boolean;
 }
 

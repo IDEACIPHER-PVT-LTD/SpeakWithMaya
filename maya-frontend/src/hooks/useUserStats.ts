@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useOnboardingStore, OnboardingStore } from '@/services/store/onboarding-store';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
 import { fetchPracticeSessionSummaries } from '@/services/supabase';
@@ -131,6 +131,7 @@ let globalStatsCache: CachedStats = loadInitialStatsCache();
 let hasResolvedStatsOnce = Platform.OS === 'web' && getStoredStatsCache() !== null;
 const statsListeners = new Set<(stats: CachedStats) => void>();
 let inFlightRefreshPromise: Promise<void> | null = null;
+let pendingRefetchAfterInFlight = false;
 
 export function updateGlobalStats(newStats: CachedStats, userId?: string) {
   globalStatsCache = newStats;
@@ -346,9 +347,11 @@ export function useUserStats(): UserStats {
     }
 
     if (inFlightRefreshPromise) {
+      pendingRefetchAfterInFlight = true;
       return inFlightRefreshPromise;
     }
 
+    pendingRefetchAfterInFlight = false;
     inFlightRefreshPromise = (async () => {
       try {
         // 1. Always sync user profile, quotas, and preferences directly from database
@@ -459,6 +462,10 @@ export function useUserStats(): UserStats {
         hasResolvedStatsOnce = true;
         setIsStatsLoading(false);
         inFlightRefreshPromise = null;
+        if (pendingRefetchAfterInFlight) {
+          pendingRefetchAfterInFlight = false;
+          void refreshStats();
+        }
       }
     })();
 
@@ -496,6 +503,13 @@ export function useUserStats(): UserStats {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       };
     }
+
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void refreshStats();
+      }
+    });
+    return () => sub.remove();
   }, [refreshStats]);
 
   // Level & XP from the shared level curve (180 XP for level 1, +60 per level, max 600)

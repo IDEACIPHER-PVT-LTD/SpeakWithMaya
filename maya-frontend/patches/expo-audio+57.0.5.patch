@@ -1,16 +1,21 @@
 diff --git a/node_modules/expo-audio/ios/AudioStream.swift b/node_modules/expo-audio/ios/AudioStream.swift
-index f938eff..10a93c3 100644
+index f938eff..6a782a5 100644
 --- a/node_modules/expo-audio/ios/AudioStream.swift
 +++ b/node_modules/expo-audio/ios/AudioStream.swift
-@@ -13,6 +13,7 @@ class AudioStream: SharedObject {
+@@ -13,6 +13,12 @@ class AudioStream: SharedObject {
  
    private var audioEngine: AVAudioEngine?
    private var converter: AVAudioConverter?
 +  private var configChangeObserver: NSObjectProtocol?
++  private var interruptionObserver: NSObjectProtocol?
++  private var routeChangeObserver: NSObjectProtocol?
++  private var activeTargetFormat: AVAudioFormat?
++  private var installedSampleRate: Double = 0
++  private var installedChannels: AVAudioChannelCount = 0
  
    private(set) var sampleRate: Double = 0
    private(set) var channels: Int = 0
-@@ -30,7 +31,15 @@ class AudioStream: SharedObject {
+@@ -30,13 +36,20 @@ class AudioStream: SharedObject {
      guard !isStreaming else { return }
  
      let session = AVAudioSession.sharedInstance()
@@ -27,29 +32,134 @@ index f938eff..10a93c3 100644
      try session.setPreferredSampleRate(requestedSampleRate)
      try session.setActive(true)
  
-@@ -94,6 +103,21 @@ class AudioStream: SharedObject {
-     }
+     let engine = AVAudioEngine()
+     let inputNode = engine.inputNode
+-    let hardwareFormat = inputNode.outputFormat(forBus: 0)
  
-     self.audioEngine = engine
+     let targetSampleRate = requestedSampleRate
+     let targetChannels = AVAudioChannelCount(requestedChannels)
+@@ -54,30 +67,76 @@ class AudioStream: SharedObject {
+         + "Try a different sample rate (48000, 44100, or 16000) or reduce the channel count to 1."
+       )
+     }
++    self.activeTargetFormat = targetFormat
++
++    installInputTap(engine: engine, inputNode: inputNode, targetFormat: targetFormat)
++
++    self.audioEngine = engine
 +    configChangeObserver = NotificationCenter.default.addObserver(
 +      forName: .AVAudioEngineConfigurationChange,
 +      object: engine,
 +      queue: nil
 +    ) { [weak self] _ in
 +      guard let self, self.isStreaming, let activeEngine = self.audioEngine else { return }
-+      if !activeEngine.isRunning {
-+        do {
-+          try activeEngine.start()
-+        } catch {
-+          self.isStreaming = false
-+          self.emitStatus()
-+        }
++      self.recoverEngineAfterChange(activeEngine)
++    }
+ 
+-    let needsConversion = hardwareFormat.sampleRate != targetSampleRate
+-      || hardwareFormat.channelCount != targetChannels
+-      || hardwareFormat.commonFormat != commonFormat
++    interruptionObserver = NotificationCenter.default.addObserver(
++      forName: AVAudioSession.interruptionNotification,
++      object: session,
++      queue: .main
++    ) { [weak self] notification in
++      guard let self, self.isStreaming, let activeEngine = self.audioEngine,
++            let userInfo = notification.userInfo,
++            let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
++            let type = AVAudioSession.InterruptionType(rawValue: typeValue),
++            type == .ended else { return }
++      try? AVAudioSession.sharedInstance().setActive(true)
++      self.recoverEngineAfterChange(activeEngine)
++    }
++
++    routeChangeObserver = NotificationCenter.default.addObserver(
++      forName: AVAudioSession.routeChangeNotification,
++      object: session,
++      queue: .main
++    ) { [weak self] _ in
++      guard let self, self.isStreaming, let activeEngine = self.audioEngine else { return }
++      self.recoverEngineAfterChange(activeEngine)
++    }
++
++    try engine.start()
++    isStreaming = true
++    emitStatus()
++  }
++
++  private func installInputTap(engine: AVAudioEngine, inputNode: AVAudioInputNode, targetFormat: AVAudioFormat) {
++    let hardwareFormat = inputNode.outputFormat(forBus: 0)
++    installedSampleRate = hardwareFormat.sampleRate
++    installedChannels = hardwareFormat.channelCount
++
++    let needsConversion = hardwareFormat.sampleRate != targetFormat.sampleRate
++      || hardwareFormat.channelCount != targetFormat.channelCount
++      || hardwareFormat.commonFormat != targetFormat.commonFormat
+ 
+     if needsConversion {
+-      guard let conv = AVAudioConverter(from: hardwareFormat, to: targetFormat) else {
++      if let conv = AVAudioConverter(from: hardwareFormat, to: targetFormat) {
++        self.converter = conv
++        sampleRate = targetFormat.sampleRate
++        channels = Int(targetFormat.channelCount)
++      } else {
++        self.converter = nil
+         sampleRate = hardwareFormat.sampleRate
+         channels = Int(hardwareFormat.channelCount)
+         setupTapWithoutConversion(engine: engine, inputNode: inputNode, format: hardwareFormat)
+-        self.audioEngine = engine
+-        try engine.start()
+-        isStreaming = true
+-        emitStatus()
+         return
+       }
+-      self.converter = conv
++    } else {
++      self.converter = nil
++      sampleRate = targetFormat.sampleRate
++      channels = Int(targetFormat.channelCount)
+     }
+ 
+-    sampleRate = targetSampleRate
+-    channels = Int(targetChannels)
+-
+-    let bufferSize = AVAudioFrameCount(targetSampleRate * 0.1)
+-
++    let bufferSize = AVAudioFrameCount(targetFormat.sampleRate * 0.1)
+     inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: hardwareFormat) {
+       [weak self] (buffer, when) in
+       guard let self else { return }
+@@ -92,15 +151,47 @@ class AudioStream: SharedObject {
+         self.emitBuffer(buffer: buffer, when: when)
+       }
+     }
++  }
+ 
+-    self.audioEngine = engine
+-    try engine.start()
+-    isStreaming = true
+-    emitStatus()
++  private func recoverEngineAfterChange(_ engine: AVAudioEngine) {
++    guard isStreaming, let targetFormat = activeTargetFormat else { return }
++    let currentFormat = engine.inputNode.outputFormat(forBus: 0)
++    let formatChanged = currentFormat.sampleRate != installedSampleRate
++      || currentFormat.channelCount != installedChannels
++
++    if formatChanged && currentFormat.sampleRate > 0 && currentFormat.channelCount > 0 {
++      engine.stop()
++      engine.inputNode.removeTap(onBus: 0)
++      installInputTap(engine: engine, inputNode: engine.inputNode, targetFormat: targetFormat)
++    }
++
++    if !engine.isRunning {
++      do {
++        try engine.start()
++      } catch {
++        isStreaming = false
++        emitStatus()
 +      }
 +    }
-     try engine.start()
-     isStreaming = true
-     emitStatus()
-@@ -101,6 +125,10 @@ class AudioStream: SharedObject {
+   }
  
    func stop() {
      guard isStreaming else { return }
@@ -57,6 +167,17 @@ index f938eff..10a93c3 100644
 +      NotificationCenter.default.removeObserver(observer)
 +      configChangeObserver = nil
 +    }
++    if let observer = interruptionObserver {
++      NotificationCenter.default.removeObserver(observer)
++      interruptionObserver = nil
++    }
++    if let observer = routeChangeObserver {
++      NotificationCenter.default.removeObserver(observer)
++      routeChangeObserver = nil
++    }
++    activeTargetFormat = nil
++    installedSampleRate = 0
++    installedChannels = 0
      audioEngine?.inputNode.removeTap(onBus: 0)
      audioEngine?.stop()
      audioEngine = nil

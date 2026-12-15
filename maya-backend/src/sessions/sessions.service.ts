@@ -3175,7 +3175,13 @@ ${memoryPart}`;
     const sessionCode = `SM-${validSessionId.slice(0, 5).toUpperCase()}`;
 
     // XP / minutes changed: every open screen of this user (other tabs, devices) refreshes
-    if (resolvedUserId) this.events?.notifyUser(resolvedUserId, 'stats.changed');
+    if (resolvedUserId) {
+      this.events?.notifyUser(
+        resolvedUserId,
+        'stats.changed',
+        typeof remainingMinutes === 'number' ? { remainingMinutes } : {},
+      );
+    }
     if (resolvedUserId) void this.triggers?.callFinished(resolvedUserId, Number(durationSeconds) || 0);
 
     return {
