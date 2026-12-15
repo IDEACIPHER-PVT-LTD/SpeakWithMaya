@@ -15,7 +15,14 @@ import { getBackendBaseUrl } from '@/utils/backend-url';
  *  - Unauthorized (4401): stop until the token changes (no retry loop on a bad session).
  */
 
-export type AppEventType = 'stats.changed' | 'payment.updated' | 'maintenance.changed' | 'broadcast.progress' | 'resync';
+export type AppEventType =
+  | 'stats.changed'
+  | 'payment.updated'
+  | 'maintenance.changed'
+  | 'broadcast.progress'
+  | 'notification.new'
+  | 'notification.changed'
+  | 'resync';
 export interface AppEvent {
   type: AppEventType;
   [key: string]: unknown;

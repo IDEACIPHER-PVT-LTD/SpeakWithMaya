@@ -12,6 +12,8 @@ import { RoadmapModule } from './roadmap/roadmap.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { PayHereModule } from './payments/payhere.module.js';
 import { BillingModule } from './billing/billing.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { EmailModule } from './email/email.module.js';
 import { StatsModule } from './stats/stats.module.js';
 import { EventsModule, RealtimeGatewayModule } from './realtime/realtime.module.js';
 
@@ -39,7 +41,8 @@ const observeImports = isObserveEnabled
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: '.env',
+      // ENV_FILE=.env.localdb runs against the local Supabase (scripts/local-db.sh); default is .env.
+      envFilePath: process.env.ENV_FILE || '.env',
     }),
     ScheduleModule.forRoot(),
     ...observeImports,
@@ -47,6 +50,8 @@ const observeImports = isObserveEnabled
     BillingModule,
     AuthModule,
     PayHereModule,
+    NotificationsModule,
+    EmailModule,
     StatsModule,
     SessionsModule,
     LiveModule,

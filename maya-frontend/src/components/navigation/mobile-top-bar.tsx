@@ -27,6 +27,7 @@ import { Radii } from '@/theme/tokens';
 import { useUserStats } from '@/hooks/useUserStats';
 import type { XpGainSignal } from '@/components/ui/xp-star-dock';
 import { UserLevelBadge } from '@/components/ui/user-level-badge';
+import { NotificationBell } from '@/components/notifications/inbox/notification-bell';
 import { CommonPopup } from '@/components/ui/common-popup';
 import { useTourTarget } from '@/components/tour/tour-provider';
 import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
@@ -352,7 +353,9 @@ export function MobileTopBar({
         </PressableScale>
       </View>
 
-      {/* User Level Badge */}
+      {/* Bell + User Level Badge */}
+      <View style={styles.bellAndBadge}>
+      <NotificationBell variant="phone" />
       <View ref={levelTourRef} collapsable={false}>
       <Animated.View style={badgeScaleAnimatedStyle}>
         <UserLevelBadge
@@ -369,6 +372,7 @@ export function MobileTopBar({
           onPress={handleLevelBadgePress}
         />
       </Animated.View>
+      </View>
       </View>
 
       {/* Fallback Internal Level Progress Popup (used when onLevelPress is omitted) */}
@@ -398,6 +402,11 @@ export function MobileTopBar({
 }
 
 const styles = StyleSheet.create({
+  bellAndBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   pinnedContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',

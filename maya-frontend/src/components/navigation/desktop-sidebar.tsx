@@ -13,6 +13,7 @@ import {
   CrownSolidIcon,
 } from '@/components/icons/nav-icons';
 import { usePremiumState, openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
+import { PremiumAllowance, PremiumPill } from '@/components/premium/premium-allowance';
 
 export type DashboardTab = 'home' | 'roadmap' | 'history' | 'account' | 'upgrade';
 
@@ -136,13 +137,11 @@ export function DesktopSidebar({
   const isExceeded = !isInactive && currentTotal > 0 && currentUsed >= currentTotal;
   const isNearLimit = !isInactive && !isExceeded && percentFilled >= 80;
 
-  const buttonBorderColor = isInactive
-    ? '#FCA5A5'
-    : isExceeded
-    ? '#EF4444'
+  const buttonSoftFill = isInactive || isExceeded
+    ? '#FEE2E2'
     : isNearLimit
-    ? '#F59E0B'
-    : '#2B5BFF';
+    ? '#FEF3C7'
+    : '#EEF2FF';
 
   const buttonTextColor = isInactive
     ? '#DC2626'
@@ -260,16 +259,11 @@ export function DesktopSidebar({
         <View ref={talkTimeTourRef} collapsable={false} style={[styles.talkTimeCard, isCompact && styles.talkTimeCardCompact]}>
           <View style={styles.talkTimeHeader}>
             <Text style={[styles.talkTimeTitle, isCompact && styles.talkTimeTitleCompact]}>Your Talk Time</Text>
-            <Text style={[styles.talkTimeReset, isCompact && styles.talkTimeResetCompact]}>Premium</Text>
+            <PremiumPill />
           </View>
-          <Text style={[styles.talkTimeMinutes, isCompact && styles.talkTimeMinutesCompact]}>
-            Unlimited
-          </Text>
-          <Text style={[styles.talkTimeTotal, { marginBottom: 10 }]}>
-            {typeof hintsLeft === 'number' ? `${hintsLeft} hints left` : 'Practise as much as you want'}
-          </Text>
+          <PremiumAllowance hintsLeft={hintsLeft} layout="rows" compact={isCompact} />
           <Pressable
-            style={[styles.extraTimeButton, { borderColor: '#C7D4FF' }, isCompact && styles.extraTimeButtonCompact]}
+            style={[styles.extraTimeButton, styles.hintsButtonSoft, isCompact && styles.extraTimeButtonCompact]}
             onPress={openExtra}
             accessibilityRole="button"
           >
@@ -324,8 +318,8 @@ export function DesktopSidebar({
         <Pressable
           style={[
             styles.extraTimeButton,
-            { borderColor: buttonBorderColor },
-            isInactive && styles.extraTimeButtonInactive,
+            // Soft fill (no outline) to match the Premium card; the tint still warns when time runs low.
+            { borderWidth: 0, backgroundColor: buttonSoftFill },
             isCompact && styles.extraTimeButtonCompact,
           ]}
           onPress={isInactive ? (onReactivate || openUpgrade) : openUpgrade}
@@ -522,7 +516,7 @@ const styles = StyleSheet.create({
   },
   talkTimeMinutes: {
     ...fontStyle('inter', 'extraBold'),
-    fontSize: 28,
+    fontSize: 24,
     color: '#0f172a',
     marginTop: 8,
   },
@@ -543,6 +537,10 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: '#2B5BFF',
     borderRadius: 4,
+  },
+  hintsButtonSoft: {
+    borderWidth: 0,
+    backgroundColor: '#EEF2FF',
   },
   extraTimeButton: {
     marginTop: 16,
@@ -703,7 +701,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   talkTimeMinutesCompact: {
-    fontSize: 22,
+    fontSize: 20,
     marginTop: 4,
   },
   talkTimeTotalCompact: {

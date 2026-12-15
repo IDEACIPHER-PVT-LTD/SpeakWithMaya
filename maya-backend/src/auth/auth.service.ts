@@ -3,6 +3,7 @@ import {
   Optional,
   Logger,
   BadRequestException,
+  ConflictException,
   HttpException,
   HttpStatus,
   NotFoundException,
@@ -10,6 +11,19 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EmailService } from '../email/email.service.js';
+import {
+  EMAIL_INVALID_MESSAGE,
+  EMAIL_REQUIRED_MESSAGE,
+  EMAIL_TAKEN_MESSAGE,
+  UNIQUE_VIOLATION,
+  escapeLike,
+  isNewAddress,
+  isTakenBy,
+  isValidEmail,
+  normalizeEmail,
+} from './email-address-change.js';
+import { DASHBOARD_ROUTE, isOnboardingStep, onboardingStatus, resolveResumeRoute } from './onboarding-flow.js';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as crypto from 'crypto';
 import { renderSmsTemplate } from './sms/sms-template.js';
@@ -41,6 +55,7 @@ import { TelcoSubscriptionService } from './sms/telco-subscription.service.js';
 import type { UpdateAppConfigDto } from './dto/auth.dto.js';
 import { isMissingFunctionError } from '../common/supabase-rpc.js';
 import { hasValidTokenSignature, signTokenParts } from '../common/token-signature.js';
+import { checkAdminCredentials, isValidAdminToken } from './admin-credentials.js';
 import { paginateArray, pageWindow, readPage, type PageRequest } from '../common/pagination.js';
 import { computeXpByUser, levelForXp, practiceXp, XP_RULES } from '../common/xp-calculator.js';
 import { EventsService } from '../realtime/events.service.js';
@@ -240,6 +255,8 @@ export class AuthService {
     /** Real-time change hints (/events). Optional so unit tests can construct the service. */
     @Optional() private readonly events?: EventsService,
     @Optional() private readonly planCatalog?: PlanCatalogService,
+    /** Welcome / confirm email when an address is added or changed. Optional for unit tests. */
+    @Optional() private readonly email?: EmailService,
   ) {
     const supabaseUrl =
       this.configService.get<string>('SUPABASE_URL') ||
@@ -261,6 +278,60 @@ export class AuthService {
 
     this.supabase = createClient(supabaseUrl, supabaseKey);
     this.logger.log('AuthService: Connected strictly to Supabase database.');
+  }
+
+  /** The stored address; undefined when it could not be read (then no welcome email is triggered). */
+  private async storedEmail(userId: string): Promise<string | null | undefined> {
+    const { data, error } = await this.supabase.from('profiles').select('email').eq('id', userId).maybeSingle();
+    return error ? undefined : ((data as { email?: string | null } | null)?.email ?? null);
+  }
+
+  /**
+   * Refuses (409) an address that belongs to another account. `self` is the learner's own account
+   * (by id, or by phone before the account exists). If the lookup itself fails the address is
+   * allowed: the database's unique index (migration 047) still stops a duplicate.
+   */
+  async assertEmailAvailable(email: string, self: { userId?: string; phones?: string[] }): Promise<void> {
+    const clean = normalizeEmail(email);
+    const { data, error } = await this.supabase
+      .from('profiles')
+      .select('id, email, phone_number')
+      .ilike('email', escapeLike(clean))
+      .limit(10);
+    if (error) {
+      this.logger.warn(`Email availability check failed: ${error.message}`);
+      return;
+    }
+    if (isTakenBy((data as any[]) ?? [], clean, self)) {
+      throw new ConflictException(EMAIL_TAKEN_MESSAGE);
+    }
+  }
+
+  /**
+   * An address the learner typed into a form: blank means "no change" (accounts made before email
+   * was required can still save the rest of their profile); anything else must be a valid address
+   * no other account uses. Returns the stored form, or undefined for no change.
+   */
+  private async checkedEmailInput(email: string | undefined, userId: string): Promise<string | undefined> {
+    if (email === undefined || !email.trim()) return undefined;
+    if (!isValidEmail(email)) throw new BadRequestException(EMAIL_INVALID_MESSAGE);
+    const clean = normalizeEmail(email);
+    await this.assertEmailAvailable(clean, { userId });
+    return clean;
+  }
+
+  /**
+   * A new or changed address starts confirmation again: the email service resets it. The welcome
+   * email goes now only if onboarding is finished; otherwise completeOnboarding() sends it.
+   */
+  private async noteAddress(
+    userId: string,
+    before: string | null | undefined,
+    after: string | null | undefined,
+    onboardingDone: boolean,
+  ): Promise<void> {
+    if (!this.email || !isNewAddress(before, after)) return;
+    await this.email.addressChanged(userId, after!.trim(), { sendWelcome: onboardingDone });
   }
 
   /**
@@ -392,6 +463,12 @@ export class AuthService {
         phoneNumber: phone,
         message: 'No account found with this phone number. Please create an account first.',
       };
+    }
+
+    // A new sign-up's email must be free: refused here, before an SMS is paid for (checked again at verify)
+    if (!isLoginMode && !isAlreadyRegistered && dto.email !== undefined) {
+      if (!isValidEmail(dto.email)) throw new BadRequestException(EMAIL_INVALID_MESSAGE);
+      await this.assertEmailAvailable(dto.email, { phones: [phone, rawPhone] });
     }
 
     // 1. Check cooldown (60 seconds) strictly against database
@@ -602,6 +679,23 @@ export class AuthService {
       };
     }
 
+    // A new account needs an email no other account uses. Checked before the code is used up, so
+    // the learner can fix the address and verify with the same code.
+    if (!dto.isLoginMode) {
+      const rawPhone = phone.replace('+', '');
+      const { data: own } = await this.supabase
+        .from('profiles')
+        .select('id, email')
+        .or(`phone_number.eq.${phone},phone_number.eq.${rawPhone}`)
+        .limit(1)
+        .maybeSingle();
+      if (!(own as { email?: string | null } | null)?.email) {
+        if (!dto.email?.trim()) throw new BadRequestException(EMAIL_REQUIRED_MESSAGE);
+        if (!isValidEmail(dto.email)) throw new BadRequestException(EMAIL_INVALID_MESSAGE);
+        await this.assertEmailAvailable(dto.email, { userId: (own as { id?: string } | null)?.id, phones: [phone, rawPhone] });
+      }
+    }
+
     // 1. Fetch latest pending verification record strictly from database
     const { data: record, error: fetchError } = await this.supabase
       .from('phone_verifications')
@@ -769,60 +863,28 @@ export class AuthService {
         .then(() => { });
     }
 
-    // Persist email if provided from registration step
-    if (dto.email && dto.email.trim() && !userProfile.email) {
-      userProfile.email = dto.email.trim().toLowerCase();
+    // Persist the email from the registration step (checked as free above). A login never sets it.
+    if (!dto.isLoginMode && dto.email && dto.email.trim() && !userProfile.email) {
+      userProfile.email = normalizeEmail(dto.email);
       this.supabase
         .from('profiles')
         .update({ email: userProfile.email, updated_at: new Date().toISOString() })
         .eq('id', userProfile.id)
-        .then(() => { });
+        .then(({ error }: { error: unknown }) => {
+          if (!error) void this.noteAddress(userProfile.id, null, userProfile.email, !!userProfile.onboarding_completed_at);
+        });
     }
 
-    const postIntroSteps = [
-      '/onboarding/complete',
-      '/(tabs)/dashboard',
-    ];
-    const reachedIntroOrLogin =
-      Boolean(dto.isLoginMode) ||
-      Boolean(userProfile.last_active_step && postIntroSteps.includes(userProfile.last_active_step));
-
-    if (!userProfile.onboarding_completed_at && reachedIntroOrLogin) {
-      const nowIso = new Date().toISOString();
-      userProfile.onboarding_completed_at = nowIso;
-      userProfile.last_active_step = '/(tabs)/dashboard';
+    // Logging in never finishes onboarding: a learner who left mid-way resumes at the step they reached
+    const isCompleted = !!userProfile.onboarding_completed_at;
+    const lastActiveRoute = resolveResumeRoute(userProfile);
+    if (isCompleted && userProfile.last_active_step !== DASHBOARD_ROUTE) {
+      userProfile.last_active_step = DASHBOARD_ROUTE;
       this.supabase
         .from('profiles')
-        .update({
-          onboarding_completed_at: nowIso,
-          last_active_step: '/(tabs)/dashboard',
-          updated_at: nowIso,
-        })
+        .update({ last_active_step: DASHBOARD_ROUTE, updated_at: new Date().toISOString() })
         .eq('id', userProfile.id)
         .then(() => { });
-    }
-
-    const isCompleted = !!userProfile.onboarding_completed_at;
-    let lastActiveRoute = '/(tabs)/dashboard';
-
-    if (!isCompleted) {
-      const step = userProfile.last_active_step;
-      const initialSteps = ['/', '/onboarding/name', '/onboarding/phone', '/onboarding/otp'];
-      if (step && !initialSteps.includes(step) && !step.startsWith('/onboarding/phone') && !step.startsWith('/onboarding/otp')) {
-        lastActiveRoute = step;
-      } else {
-        lastActiveRoute = '/onboarding/goal';
-      }
-    } else {
-      lastActiveRoute = '/(tabs)/dashboard';
-      if (userProfile.last_active_step !== '/(tabs)/dashboard') {
-        userProfile.last_active_step = '/(tabs)/dashboard';
-        this.supabase
-          .from('profiles')
-          .update({ last_active_step: '/(tabs)/dashboard', updated_at: new Date().toISOString() })
-          .eq('id', userProfile.id)
-          .then(() => { });
-      }
     }
 
     const hasTelcoSub = Boolean(userProfile.telco_subscriber_id || rawSubscriberId);
@@ -834,11 +896,12 @@ export class AuthService {
       isNewUser: !userProfile.onboarding_completed_at,
       isCompleted,
       lastActiveRoute,
+      onboarding: onboardingStatus(userProfile),
       user: {
         id: userProfile.id,
         phoneNumber: userProfile.phone_number,
         displayName: userProfile.display_name,
-        email: userProfile.email || dto.email || null,
+        email: userProfile.email || null,
         planTier: userProfile.plan_tier,
         planStatus: userProfile.plan_status,
         monthlyMinutesAllowance: userProfile.monthly_minutes_allowance,
@@ -847,7 +910,7 @@ export class AuthService {
         minutesResetAt: userProfile.minutes_reset_at,
         level: userProfile.level,
         nativeLanguage: userProfile.native_language,
-        lastActiveStep: userProfile.last_active_step,
+        lastActiveStep: lastActiveRoute,
         goal: userProfile.goal,
         challenge: userProfile.challenge,
         employmentStatus: userProfile.employment_status,
@@ -1213,7 +1276,7 @@ export class AuthService {
    */
   checkIpRateLimit(
     ip: string,
-    bucket: 'otp_send' | 'otp_verify',
+    bucket: 'otp_send' | 'otp_verify' | 'admin_login',
     maxRequests: number,
     windowMs: number,
   ): void {
@@ -1256,23 +1319,7 @@ export class AuthService {
     const normalizedUser = (usernameInput || '').trim().toLowerCase();
     const normalizedPass = (passwordInput || '').trim();
 
-    const validUsers = new Set(
-      [
-        process.env.ADMIN_USERNAME?.toLowerCase(),
-        'speakwithmaya',
-        'speakwtihmya',
-        'speakwtihmaya',
-      ].filter(Boolean) as string[],
-    );
-    const validPasswords = new Set(
-      [
-        process.env.ADMIN_PASSWORD,
-        'admin123',
-        'admin 123',
-      ].filter(Boolean) as string[],
-    );
-
-    if (!validUsers.has(normalizedUser) || !validPasswords.has(normalizedPass)) {
+    if (!checkAdminCredentials(normalizedUser, normalizedPass, process.env)) {
       throw new UnauthorizedException('Invalid admin username or password.');
     }
 
@@ -1297,40 +1344,7 @@ export class AuthService {
    * Validates an admin token from x-admin-token or Authorization header.
    */
   validateAdminToken(token: string): boolean {
-    if (!token) return false;
-    const clean = token.replace(/^Bearer\s+/i, '').trim();
-
-    if (process.env.ADMIN_API_KEY && clean === process.env.ADMIN_API_KEY) {
-      return true;
-    }
-
-    // Support active AdminAuthStore session token format for seamless transition
-    if (clean.startsWith('maya-admin-portal-v1:')) {
-      const user = clean.slice('maya-admin-portal-v1:'.length).trim().toLowerCase();
-      const validUsers = new Set(['speakwithmaya', 'speakwtihmya', 'speakwtihmaya']);
-      if (process.env.ADMIN_USERNAME) validUsers.add(process.env.ADMIN_USERNAME.toLowerCase());
-      return validUsers.has(user);
-    }
-
-    const parts = clean.split('.');
-    if (parts.length === 3) {
-      const [header, payload, signature] = parts;
-      if (hasValidTokenSignature(header, payload, signature)) {
-        try {
-          const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
-          if (decoded.exp && Math.floor(Date.now() / 1000) > decoded.exp) {
-            return false;
-          }
-          if (decoded.role === 'admin') {
-            return true;
-          }
-        } catch {
-          return false;
-        }
-      }
-    }
-
-    return false;
+    return isValidAdminToken(token, process.env);
   }
 
   /**
@@ -1355,10 +1369,9 @@ export class AuthService {
    * Persists onboarding choices directly into public.profiles in Supabase.
    */
   async savePreferences(userId: string, dto: SavePreferencesDto) {
+    // Saves answers only: onboarding is finished by completeOnboarding(), never here
     const updates: any = {
       updated_at: new Date().toISOString(),
-      onboarding_completed_at: new Date().toISOString(),
-      last_active_step: '/(tabs)/dashboard',
     };
 
     if (dto.displayName !== undefined) updates.display_name = dto.displayName.trim();
@@ -1382,9 +1395,12 @@ export class AuthService {
       }
     }
 
+    // Blank leaves the address as it is; anything else must be valid and not another account's
+    const email = await this.checkedEmailInput(dto.email, userId);
+    const emailBefore = email !== undefined ? await this.storedEmail(userId) : undefined;
     const updatesWithCols = {
       ...updates,
-      ...(dto.email !== undefined ? { email: dto.email.trim() } : {}),
+      ...(email !== undefined ? { email } : {}),
       ...(dto.avatarUrl !== undefined ? { avatar_url: dto.avatarUrl } : {}),
     };
 
@@ -1395,7 +1411,10 @@ export class AuthService {
       .select()
       .single();
 
-    if (error && (dto.email !== undefined || dto.avatarUrl !== undefined)) {
+    // Another account took the address between the check and the write (unique index, 047)
+    if (error?.code === UNIQUE_VIOLATION) throw new ConflictException(EMAIL_TAKEN_MESSAGE);
+
+    if (error && (email !== undefined || dto.avatarUrl !== undefined)) {
       // Fallback if migration 013 columns are not yet present in public.profiles
       const fallback = await this.supabase
         .from('profiles')
@@ -1411,38 +1430,42 @@ export class AuthService {
       this.logger.error(`Database error saving preferences: ${error?.message}`);
       throw new InternalServerErrorException('Failed to save user preferences in database.');
     }
+    if (emailBefore !== undefined) await this.noteAddress(userId, emailBefore, data.email, !!data.onboarding_completed_at);
 
     return {
       success: true,
       profile: {
         ...data,
-        email: data.email ?? dto.email,
+        email: data.email ?? email,
         avatar_url: data.avatar_url ?? dto.avatarUrl,
       },
     };
   }
 
   /**
-   * Tracks user's progress through onboarding screens so logging in from another device resumes seamlessly.
+   * Records the onboarding step the learner reached (and their answers so far), so closing the app
+   * or logging in elsewhere resumes there. Never finishes onboarding (see completeOnboarding), and
+   * once onboarding is finished the step is no longer changed.
    */
   async updateStep(userId: string, stepOrDto: string | UpdateStepDto) {
     const dto: UpdateStepDto = typeof stepOrDto === 'string' ? { step: stepOrDto } : stepOrDto;
     const step = dto.step;
     const nowIso = new Date().toISOString();
 
-    const postIntroSteps = [
-      '/onboarding/complete',
-      '/(tabs)/dashboard',
-    ];
-    const shouldMarkCompleted = Boolean(dto.markCompleted || postIntroSteps.includes(step));
+    const { data: progress, error: readError } = await this.supabase
+      .from('profiles')
+      .select('onboarding_completed_at')
+      .eq('id', userId)
+      .maybeSingle();
+    if (readError) {
+      this.logger.error(`Failed to read onboarding progress: ${readError.message}`);
+      throw new InternalServerErrorException('Failed to update step in database.');
+    }
+    const completed = !!progress?.onboarding_completed_at;
 
-    const updates: Record<string, any> = {
-      last_active_step: shouldMarkCompleted ? '/(tabs)/dashboard' : step,
-      updated_at: nowIso,
-    };
-
-    if (shouldMarkCompleted) {
-      updates.onboarding_completed_at = nowIso;
+    const updates: Record<string, any> = { updated_at: nowIso };
+    if (!completed && isOnboardingStep(step)) {
+      updates.last_active_step = step;
     }
     if (dto.displayName && dto.displayName.trim()) {
       updates.display_name = dto.displayName.trim();
@@ -1494,7 +1517,41 @@ export class AuthService {
       throw new InternalServerErrorException('Failed to update step in database.');
     }
 
-    return { success: true, step: updates.last_active_step, isCompleted: shouldMarkCompleted };
+    return { success: true, step: updates.last_active_step ?? null, isCompleted: completed };
+  }
+
+  /**
+   * The learner finished onboarding (the plan screen's final buttons). The only place that sets
+   * onboarding_completed_at. The first time only, it sends the welcome email; calling it again
+   * changes nothing.
+   */
+  async completeOnboarding(userId: string): Promise<{ success: true; onboarding: { completed: true; resumeRoute: string } }> {
+    const nowIso = new Date().toISOString();
+    const { data, error } = await this.supabase
+      .from('profiles')
+      .update({ onboarding_completed_at: nowIso, last_active_step: DASHBOARD_ROUTE, updated_at: nowIso })
+      .eq('id', userId)
+      .is('onboarding_completed_at', null)
+      .select('id, email')
+      .maybeSingle();
+
+    if (error) {
+      this.logger.error(`Failed to complete onboarding: ${error.message}`);
+      throw new InternalServerErrorException('Failed to complete onboarding.');
+    }
+
+    // A row came back only when this call finished onboarding (not on a repeat)
+    if (data) {
+      this.logger.log(`Onboarding completed for ${userId}`);
+      const email = (data as { email?: string | null }).email;
+      if (this.email && email) {
+        await this.email.onboardingFinished(userId, email).catch((err: any) =>
+          this.logger.warn(`Welcome email after onboarding failed for ${userId}: ${err?.message}`),
+        );
+      }
+    }
+
+    return { success: true, onboarding: { completed: true, resumeRoute: DASHBOARD_ROUTE } };
   }
 
   /**
@@ -1596,26 +1653,13 @@ export class AuthService {
       delete (data as any).onboarding_flow;
     }
 
-    const postIntroSteps = [
-      '/onboarding/complete',
-      '/(tabs)/dashboard',
-    ];
-
-    // Auto-heal: If user completed onboarding, ensure onboarding_completed_at and last_active_step in DB are set to dashboard
-    if (
-      (data.onboarding_completed_at || (data.last_active_step && postIntroSteps.includes(data.last_active_step))) &&
-      (!data.onboarding_completed_at || data.last_active_step !== '/(tabs)/dashboard')
-    ) {
-      const nowIso = new Date().toISOString();
-      data.onboarding_completed_at = data.onboarding_completed_at || nowIso;
-      data.last_active_step = '/(tabs)/dashboard';
+    // Auto-heal: a learner who finished onboarding keeps the dashboard as their step. Reading the
+    // profile never finishes onboarding (only completeOnboarding does).
+    if (data.onboarding_completed_at && data.last_active_step !== DASHBOARD_ROUTE) {
+      data.last_active_step = DASHBOARD_ROUTE;
       this.supabase
         .from('profiles')
-        .update({
-          onboarding_completed_at: data.onboarding_completed_at,
-          last_active_step: '/(tabs)/dashboard',
-          updated_at: nowIso,
-        })
+        .update({ last_active_step: DASHBOARD_ROUTE, updated_at: new Date().toISOString() })
         .eq('id', userId)
         .then(() => { });
     }
@@ -3754,9 +3798,12 @@ export class AuthService {
     if (dto.baselineGrammarScore !== undefined) updates.baseline_grammar_score = dto.baselineGrammarScore;
     if (dto.baselinePronunciationScore !== undefined) updates.baseline_pronunciation_score = dto.baselinePronunciationScore;
 
+    // Same rule as the learner's own edit: one account per address, blank leaves it unchanged
+    const email = await this.checkedEmailInput(dto.email, userId);
+    const emailBefore = email !== undefined ? await this.storedEmail(userId) : undefined;
     const updatesWithCols = {
       ...updates,
-      ...(dto.email !== undefined ? { email: dto.email.trim() } : {}),
+      ...(email !== undefined ? { email } : {}),
       ...(dto.avatarUrl !== undefined ? { avatar_url: dto.avatarUrl } : {}),
     };
 
@@ -3767,7 +3814,9 @@ export class AuthService {
       .select()
       .single();
 
-    if (error && (dto.email !== undefined || dto.avatarUrl !== undefined)) {
+    if (error?.code === UNIQUE_VIOLATION) throw new ConflictException(EMAIL_TAKEN_MESSAGE);
+
+    if (error && (email !== undefined || dto.avatarUrl !== undefined)) {
       const fallback = await this.supabase
         .from('profiles')
         .update(updates)
@@ -3782,6 +3831,7 @@ export class AuthService {
       this.logger.error(`Failed to update user profile in adminUpdateUser: ${error?.message}`);
       throw new InternalServerErrorException('Failed to update user profile in database.');
     }
+    if (emailBefore !== undefined) await this.noteAddress(userId, emailBefore, data.email, !!data.onboarding_completed_at);
 
     // The user's open app refreshes its minutes / plan / XP right away
     this.events?.notifyUser(userId, 'stats.changed');

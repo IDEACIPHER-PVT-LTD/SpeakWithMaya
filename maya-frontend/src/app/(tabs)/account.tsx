@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { ReminderAsk } from '@/services/notifications/reminder-ask';
 import { fontStyle } from '@/theme/fonts';
 import { DesktopSidebar, DashboardTab } from '@/components/navigation/desktop-sidebar';
 import { MobileTopBar } from '@/components/navigation/mobile-top-bar';
@@ -42,6 +43,7 @@ import {
 } from '@/utils/analytics';
 import { openPremiumSheet, openHintPacksSheet, usePremiumState } from '@/services/store/premium-store';
 import { formatLkr } from '@/services/payment/billing-api';
+import { InvoicesModal } from '@/components/billing/invoices-modal';
 
 const PLAN_CROWN_IMAGE = require('@/assets/images/plan-crown.png');
 
@@ -132,6 +134,7 @@ function AccountScreen() {
   const [isEditProfileModalOpen, setIsEditProfileModalOpen] = useState(false);
   const [isLanguageModalOpen, setIsLanguageModalOpen] = useState(false);
   const [isComplaintModalOpen, setIsComplaintModalOpen] = useState(false);
+  const [isInvoicesOpen, setIsInvoicesOpen] = useState(false);
   const [complaintText, setComplaintText] = useState('');
   const [isSubmittingComplaint, setIsSubmittingComplaint] = useState(false);
   const [editName, setEditName] = useState(displayName);
@@ -250,11 +253,14 @@ function AccountScreen() {
         nativeLanguage: editLang,
         dailyGoalMinutes: editGoal,
       });
+      const goalChanged = editGoal !== (user?.dailyGoalMinutes || 10);
       await stats.refreshStats();
       setIsEditProfileModalOpen(false);
       mayaAlert.toast('Profile updated successfully!', 'success');
-    } catch {
-      mayaAlert.toast('Could not save changes. Please try again.', 'error');
+      if (goalChanged) ReminderAsk.askAfterGoalChange();
+    } catch (err: any) {
+      // e.g. "This email is already used by another account. Please use a different email."
+      mayaAlert.toast(err?.message || 'Could not save changes. Please try again.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -318,6 +324,7 @@ function AccountScreen() {
       cancelText: 'Cancel',
       type: 'warning',
       isDestructive: true,
+      icon: 'log-out-outline',
     });
     if (!confirmed) return;
 
@@ -753,6 +760,7 @@ function AccountScreen() {
     onUpgrade: () => openPremiumSheet(),
     onGetExtraTime: () => openHintPacksSheet(),
     onChangePayment: handleChangePayment,
+    onInvoicesPress: () => setIsInvoicesOpen(true),
     onRetryPayment: () => handleRetryPastDuePayment(),
     onReactivate: () => setActivePopup('reactivate-plan'),
   };
@@ -865,6 +873,7 @@ function AccountScreen() {
                     onLanguagePress={() => setIsLanguageModalOpen(true)}
                     onLeaderboardPress={() => router.push('/leaderboard' as any)}
                     onComplaintPress={() => setIsComplaintModalOpen(true)}
+                    onNotificationsPress={() => ReminderAsk.openSettings()}
                   />
                 </View>
 
@@ -912,6 +921,7 @@ function AccountScreen() {
                   onLanguagePress={() => setIsLanguageModalOpen(true)}
                   onLeaderboardPress={() => router.push('/leaderboard' as any)}
                   onComplaintPress={() => setIsComplaintModalOpen(true)}
+                  onNotificationsPress={() => ReminderAsk.openSettings()}
                 />
 
                 <CustomerSupportCard onEmailPress={handleSupportEmail} />
@@ -1357,6 +1367,8 @@ function AccountScreen() {
             </View>
           </View>
         </Modal>
+
+        <InvoicesModal visible={isInvoicesOpen} onClose={() => setIsInvoicesOpen(false)} />
 
         {/* SUBMIT COMPLAINT MODAL */}
         <Modal
@@ -1846,11 +1858,13 @@ function AccountActionCards({
   onLanguagePress,
   onLeaderboardPress,
   onComplaintPress,
+  onNotificationsPress,
 }: {
   language?: string;
   onLanguagePress: () => void;
   onLeaderboardPress: () => void;
   onComplaintPress: () => void;
+  onNotificationsPress: () => void;
 }) {
   return (
     <View style={styles.actionCardsStack}>
@@ -1876,6 +1890,27 @@ function AccountActionCards({
           <Ionicons name="lock-closed-outline" size={15} color="#94A3B8" />
         </View>
       </View>
+
+      {/* Notifications: reminders, progress, offers */}
+      <Pressable
+        style={({ pressed }) => [styles.actionItemCard, pressed && styles.cardPressed]}
+        onPress={onNotificationsPress}
+        accessibilityRole="button"
+        accessibilityLabel="Notifications"
+      >
+        <View style={[styles.actionIconBox, { backgroundColor: '#EFF6FF' }]}>
+          <Feather name="bell" size={20} color="#0D4EFD" />
+        </View>
+        <View style={styles.prefTextCol}>
+          <Text style={styles.prefTitleText}>Notifications</Text>
+          <Text style={styles.prefSubtitleText} numberOfLines={2}>
+            Choose your practice reminders and other messages.
+          </Text>
+        </View>
+        <View style={styles.prefRightCol}>
+          <Feather name="chevron-right" size={18} color="#64748B" />
+        </View>
+      </Pressable>
 
       {/* Card 2: Leaderboard */}
       <Pressable
@@ -1922,6 +1957,21 @@ function AccountActionCards({
   );
 }
 
+/** The document icon on the plan card that opens the invoices list (no separate button). */
+function InvoicesIcon({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={10}
+      style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+      accessibilityRole="button"
+      accessibilityLabel="Invoices"
+    >
+      <Ionicons name="document-text-outline" size={20} color="#0D4EFD" />
+    </Pressable>
+  );
+}
+
 /**
  * 4. Your Current Plan Card
  */
@@ -1950,6 +2000,7 @@ function CurrentPlanCard({
   onUpgrade,
   onGetExtraTime,
   onChangePayment,
+  onInvoicesPress,
   onRetryPayment,
   onReactivate,
 }: {
@@ -1977,6 +2028,8 @@ function CurrentPlanCard({
   onUpgrade: () => void;
   onGetExtraTime: () => void;
   onChangePayment: () => void;
+  /** Opens the invoices list (card payers only). */
+  onInvoicesPress?: () => void;
   onRetryPayment?: () => void;
   onReactivate?: () => void;
 }) {
@@ -2179,20 +2232,25 @@ function CurrentPlanCard({
                   ? 'Billing Status'
                   : 'Next Billing Date'}
               </Text>
-              <Text
-                style={[
-                  styles.planInfoCleanValue,
-                  isSubscriptionLocked && { color: '#DC2626' },
-                ]}
-              >
-                {isGracePeriodActive
-                  ? formatBillingDate(gracePeriodEndDate)
-                  : isSubscriptionLocked
-                  ? 'Cancelled'
-                  : nextCharge && !hasTelcoSubscription
-                  ? `${nextBillingDateText} · ${formatLkr(nextCharge.amountLkr)}`
-                  : nextBillingDateText}
-              </Text>
+              <View style={[styles.planPaymentRightWrap, isPhone && styles.planPaymentRightWrapPhone]}>
+                <Text
+                  style={[
+                    styles.planInfoCleanValue,
+                    isSubscriptionLocked && { color: '#DC2626' },
+                  ]}
+                >
+                  {isGracePeriodActive
+                    ? formatBillingDate(gracePeriodEndDate)
+                    : isSubscriptionLocked
+                    ? 'Cancelled'
+                    : nextCharge && !hasTelcoSubscription
+                    ? `${nextBillingDateText} · ${formatLkr(nextCharge.amountLkr)}`
+                    : nextBillingDateText}
+                </Text>
+
+                {/* Invoices: a document icon, no separate button (card payers only; telco payers get none). */}
+                {onInvoicesPress && !hasTelcoSubscription && <InvoicesIcon onPress={onInvoicesPress} />}
+              </View>
             </View>
 
             {/* Row 3 (Pro): Payment Method */}
@@ -2235,7 +2293,11 @@ function CurrentPlanCard({
             {/* Row 2 (Starter): Registered Date */}
             <View style={rowStyle}>
               <Text style={labelStyle}>Registered Date</Text>
-              <Text style={styles.planInfoCleanValue}>{registeredDateText}</Text>
+              <View style={[styles.planPaymentRightWrap, isPhone && styles.planPaymentRightWrapPhone]}>
+                <Text style={styles.planInfoCleanValue}>{registeredDateText}</Text>
+                {/* Invoices from earlier Premium or hint payments stay reachable after a return to Starter. */}
+                {onInvoicesPress && !hasTelcoSubscription && <InvoicesIcon onPress={onInvoicesPress} />}
+              </View>
             </View>
 
             {/* Row 3 (Starter): Mobile Number */}
@@ -2320,33 +2382,25 @@ function CurrentPlanCard({
             )}
 
             {isPro && !isTrialing && !isPastDue && (
-              <Pressable
+              <MayaPrimaryButton
+                label="Buy More Hints"
                 onPress={onGetExtraTime}
-                style={({ pressed }) => [
-                  styles.planUpgradeBtn,
-                  { backgroundColor: '#0284C7' },
-                  pressed && styles.buttonPressed,
-                ]}
-              >
-                <Ionicons name="bulb-outline" size={18} color="#FFFFFF" />
-                <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>Buy More Hints</Text>
-              </Pressable>
+                icon={<Ionicons name="bulb-outline" size={18} color="#FFFFFF" />}
+                height={52}
+                borderRadius={14}
+                showArrow={false}
+              />
             )}
 
             {showUpgradeButton && (
-              <Pressable
+              <MayaPrimaryButton
+                label={upgradeLabel}
                 onPress={onUpgrade}
-                style={({ pressed }) => [
-                  styles.planUpgradeBtn,
-                  pressed && styles.buttonPressed,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={upgradeLabel}
-              >
-                <CrownNavIcon color="#FFFFFF" size={19} />
-                <Text style={[styles.planUpgradeBtnText, { marginLeft: 10 }]}>{upgradeLabel}</Text>
-                <Feather name="chevron-right" size={18} color="#FFFFFF" style={{ marginLeft: 8 }} />
-              </Pressable>
+                icon={<CrownNavIcon color="#FFFFFF" size={19} />}
+                height={52}
+                borderRadius={14}
+                showArrow
+              />
             )}
           </>
         )}
@@ -2905,7 +2959,6 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   planBottomBtnContainer: {
-    paddingHorizontal: 14,
     gap: 10,
   },
   planBottomBtnContainerPhone: {

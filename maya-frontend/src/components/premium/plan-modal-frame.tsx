@@ -14,7 +14,7 @@ import Svg, { Path } from 'react-native-svg';
 
 /**
  * Shared frame for the plan popups: a bottom sheet on phones, a centred card on tablet/desktop.
- * Tapping the dark backdrop or the ✕ closes it.
+ * Tapping the dark backdrop or the ✕ closes it. `header` stays put while the content scrolls.
  */
 export function PlanModalFrame({
   visible,
@@ -23,6 +23,7 @@ export function PlanModalFrame({
   maxWidth = 460,
   cardStyle,
   dismissible = true,
+  header,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -30,6 +31,7 @@ export function PlanModalFrame({
   maxWidth?: number;
   cardStyle?: StyleProp<ViewStyle>;
   dismissible?: boolean;
+  header?: React.ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
   const isSheet = width < 768;
@@ -65,6 +67,7 @@ export function PlanModalFrame({
               </Svg>
             </Pressable>
           )}
+          {header}
           <ScrollView
             bounces={false}
             showsVerticalScrollIndicator={false}

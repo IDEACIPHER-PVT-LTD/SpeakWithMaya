@@ -4,6 +4,8 @@ import { useSegments, router } from 'expo-router';
 import { OnboardingStore, OnboardingState } from '@/services/store/onboarding-store';
 import { AdminAuthStore } from '@/services/store/admin-auth-store';
 import { authService } from '@/services/auth/auth-service';
+import { FIRST_ONBOARDING_STEP, resumeRouteFor } from '@/services/store/onboarding-resume';
+import { withTimeout } from '@/utils/with-timeout';
 
 /**
  * Ordered prerequisite map for the onboarding funnel.
@@ -49,19 +51,10 @@ const ONBOARDING_STEP_CHAIN: {
  */
 function findEarliestAllowedStep(state: OnboardingState): string {
   // Authenticated user with a valid token: NEVER send back to name/phone/otp registration!
+  // Dashboard only once the server says onboarding is finished; otherwise the step they reached.
   if (state.isAuthenticated) {
-    if (state.isCompleted) return '/(tabs)/dashboard';
-    if (!state.goal) return '/onboarding/goal';
-    if (
-      state.lastActiveRoute &&
-      state.lastActiveRoute !== '/' &&
-      !state.lastActiveRoute.startsWith('/onboarding/name') &&
-      !state.lastActiveRoute.startsWith('/onboarding/phone') &&
-      !state.lastActiveRoute.startsWith('/onboarding/otp')
-    ) {
-      return state.lastActiveRoute;
-    }
-    return '/onboarding/goal';
+    if (!state.isCompleted && !state.goal) return FIRST_ONBOARDING_STEP;
+    return resumeRouteFor(state);
   }
 
   // If not authenticated, route to create-account
@@ -102,6 +95,25 @@ export function useRouteGuard() {
       unsub();
     };
   }, [isHydrated]);
+
+  // Once per app start, ask the server where a signed-in learner belongs (finished onboarding or
+  // not, and which step), then run the guard again with its answer. Until then, or when offline,
+  // the cached copy stands in. Bounded so a slow network never blocks the app.
+  const [serverChecked, setServerChecked] = useState(false);
+  useEffect(() => {
+    if (!isHydrated || serverChecked) return;
+    if (!OnboardingStore.getState().isAuthenticated) {
+      setServerChecked(true);
+      return;
+    }
+    let mounted = true;
+    withTimeout(authService.fetchUserProfile(), 6000).then(() => {
+      if (mounted) setServerChecked(true);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [isHydrated, serverChecked]);
 
   useEffect(() => {
     // Don't run guards until storage is fully hydrated
@@ -216,11 +228,7 @@ export function useRouteGuard() {
 
       // If authenticated but onboarding has not been finalized, resume at active step
       if (!state.isCompleted && (segments[0] === '(tabs)' || segments[0] === 'call')) {
-        const resumeRoute =
-          state.goal && state.lastActiveRoute
-            ? state.lastActiveRoute
-            : '/onboarding/goal';
-        router.replace(resumeRoute as any);
+        router.replace(findEarliestAllowedStep(state) as any);
         return;
       }
 
@@ -229,5 +237,5 @@ export function useRouteGuard() {
         OnboardingStore.markDashboardEntered();
       }
     }
-  }, [segments, isHydrated]);
+  }, [segments, isHydrated, serverChecked]);
 }

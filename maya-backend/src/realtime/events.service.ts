@@ -15,7 +15,9 @@ export type ServerEventType =
   | 'stats.changed' // XP / level / minutes / plan of THIS user changed
   | 'payment.updated' // a PayHere notification for THIS user was processed
   | 'maintenance.changed' // maintenance mode switched (everyone)
-  | 'broadcast.progress'; // admin SMS broadcast progress (admins only)
+  | 'broadcast.progress' // admin SMS broadcast progress (admins only)
+  | 'notification.new' // a new in-app message for THIS user ({ item })
+  | 'notification.changed'; // in-app messages of THIS user read / dismissed / resolved
 
 export interface ServerEvent {
   type: ServerEventType;
@@ -56,6 +58,15 @@ export class EventsService {
   /** Open sockets of one user (gateway uses it for the per-user connection cap). */
   socketsOf(userId: string): Set<WebSocket> | undefined {
     return this.byUser.get(userId);
+  }
+
+  /**
+   * Whether the learner has an open socket (the app is open), so a message can go in-app instead
+   * of as a push. In-process only: correct because production runs ONE backend server (spec,
+   * 2026-12-13). A second server needs a shared presence store (e.g. Redis) first.
+   */
+  isOnline(userId: string): boolean {
+    return (this.byUser.get(userId)?.size ?? 0) > 0;
   }
 
   notifyUser(userId: string | null | undefined, type: ServerEventType, extra: Record<string, unknown> = {}) {

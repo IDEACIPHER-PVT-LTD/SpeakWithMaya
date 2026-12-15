@@ -31,6 +31,10 @@ export default function RootHtml({ children }: PropsWithChildren) {
         <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
         <link rel="apple-touch-icon" sizes="180x180" href="/icon-192.png" />
         <link rel="shortcut icon" href="/favicon.ico" />
+        {/* Web app manifest: lets iPhone users "Add to Home Screen", which iOS needs for web push */}
+        <link rel="manifest" href="/manifest.json" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content="Maya" />
 
         {/* Primary SEO Meta Tags */}
         <meta

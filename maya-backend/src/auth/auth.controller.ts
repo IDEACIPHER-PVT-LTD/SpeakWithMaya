@@ -20,6 +20,7 @@ import { AuthService, type UserProfileData } from './auth.service.js';
 import { AuthGuard } from './guards/auth.guard.js';
 import { AdminGuard } from './guards/admin.guard.js';
 import { GetUser } from './decorators/get-user.decorator.js';
+import { onboardingStatus } from './onboarding-flow.js';
 import { paginateArray, parsePageRequest, readPage } from '../common/pagination.js';
 
 const backgroundLogger = new Logger('AuthControllerBackground');
@@ -80,7 +81,9 @@ export class AuthController {
   }
 
   @Post('admin/login')
-  async loginAdmin(@Body() body: { username?: string; password?: string }) {
+  async loginAdmin(@Body() body: { username?: string; password?: string }, @Req() req: any) {
+    const clientIp = req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || 'unknown';
+    this.authService.checkIpRateLimit(clientIp, 'admin_login', 10, 15 * 60 * 1000);
     return this.authService.loginAdmin(body?.username || '', body?.password || '');
   }
 
@@ -93,6 +96,8 @@ export class AuthController {
         ...user,
         is_test_account: await this.authService.isTestAccount(user),
       },
+      // Where the app opens: the server decides, from the profile (never the app's cache)
+      onboarding: onboardingStatus(user),
     };
   }
 
@@ -123,6 +128,13 @@ export class AuthController {
     // profile write (previously 6-9 s under load because it queued behind other requests).
     runInBackground('updateStep', this.authService.updateStep(userId, dto));
     return { success: true, queued: true, step: dto.step };
+  }
+
+  // The only way onboarding is finished; awaited so the app's next profile read sees it
+  @Post('users/onboarding/complete')
+  @UseGuards(AuthGuard)
+  async completeOnboarding(@GetUser('id') userId: string) {
+    return this.authService.completeOnboarding(userId);
   }
 
   // Guided in-app tours: which ones this learner has already seen (shown once across devices)

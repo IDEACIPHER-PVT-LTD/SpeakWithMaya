@@ -21,6 +21,7 @@ import { AdminTopBar } from '@/components/admin/AdminTopBar';
 import { AdminAuthStore } from '@/services/store/admin-auth-store';
 import { mayaAlert } from '@/components/ui/alert-modal';
 import { SmsCampaignReport } from '@/components/admin/SmsCampaignReport';
+import { MaintenanceWarningCard } from '@/components/admin/notifications/MaintenanceWarningCard';
 import { renderSmsTemplate, smsSegments as countSmsSegments } from '@/utils/sms-template';
 
 type MainSectionTab = 'maintenance' | 'sms';
@@ -870,6 +871,9 @@ export default function AdminMaintenanceScreen() {
                     </View>
                   </View>
                 </View>
+
+                {/* 3. Heads-up before planned downtime (push and Home) */}
+                <MaintenanceWarningCard stacked={isPhone} />
               </View>
             )}
 

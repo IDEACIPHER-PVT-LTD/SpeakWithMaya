@@ -59,8 +59,13 @@ jobs:
           build-args: |
             EXPO_PUBLIC_BACKEND_URL=${{ vars.EXPO_PUBLIC_BACKEND_URL || 'https://api.speakwithmaya.com' }}
             EXPO_PUBLIC_USE_SERVER_LIVE=true
-            EXPO_PUBLIC_SUPABASE_URL=${{ vars.PROD_SUPABASE_URL || 'https://sjhvhjxbkpidrjbpiqfw.supabase.co' }}
-            EXPO_PUBLIC_SUPABASE_ANON_KEY=${{ vars.PROD_SUPABASE_ANON_KEY || 'sb_publishable_usiFVN4cjSUgfKokGGBgyw_FFjWHg5f' }}
+            EXPO_PUBLIC_FIREBASE_API_KEY=${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY }}
+            EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN=${{ vars.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+            EXPO_PUBLIC_FIREBASE_PROJECT_ID=${{ vars.EXPO_PUBLIC_FIREBASE_PROJECT_ID }}
+            EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET=${{ vars.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET }}
+            EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+            EXPO_PUBLIC_FIREBASE_APP_ID=${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID }}
+            EXPO_PUBLIC_FIREBASE_VAPID_KEY=${{ vars.EXPO_PUBLIC_FIREBASE_VAPID_KEY }}
           tags: |
             ${{ steps.meta.outputs.image_tag }}
             ${{ steps.meta.outputs.image_sha }}

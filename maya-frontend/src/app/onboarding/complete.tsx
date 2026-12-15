@@ -23,6 +23,8 @@ import { stopMayaVoiceFallback } from '@/utils/maya-voice-fallback';
 import { playUnderstoodTapSound, playFinishReviewFanfare, playGoodJobSound } from '@/services/sound/sound-service';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { authService } from '@/services/auth/auth-service';
+import { ReminderAsk } from '@/services/notifications/reminder-ask';
+import { PremiumStore } from '@/services/store/premium-store';
 import { primeAudioFromGesture } from '@/services/audio/web-audio-session';
 
 const GLOW_PARTICLES = [
@@ -204,6 +206,18 @@ export default function SessionCompleteScreen() {
     isGeneralChat?: string;
     callParams?: string;
   }>();
+
+  // Counts this finished call for the practice-reminder ask (once per session).
+  useEffect(() => {
+    ReminderAsk.noteCallCompleted(typeof params.sessionId === 'string' ? params.sessionId : undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A call that ended because the daily minutes ran out offers Premium once the screen settles.
+  useEffect(() => {
+    const timer = setTimeout(() => void PremiumStore.openQueuedAfterCall('call_complete'), 1500);
+    return () => clearTimeout(timer);
+  }, []);
 
   const { isPhone } = useBreakpoint();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();

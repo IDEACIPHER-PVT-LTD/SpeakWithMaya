@@ -1,8 +1,11 @@
 import { Platform } from 'react-native';
 import { OnboardingStore } from '../store/onboarding-store';
+import { serverOnboardingFrom } from '../store/onboarding-resume';
 import { saveTrackingUserData } from '@/utils/analytics';
 import { AppStorage } from '../storage/storage-adapter';
 import { getBackendBaseUrl } from '@/utils/backend-url';
+import { unregisterCurrentDevice } from '../notifications/push';
+import { withTimeout } from '@/utils/with-timeout';
 
 export interface SendOtpResponse {
   success: boolean;
@@ -70,7 +73,7 @@ class AuthService {
    */
   async sendOtp(
     phoneNumber: string,
-    options?: { isLoginMode?: boolean },
+    options?: { isLoginMode?: boolean; email?: string },
   ): Promise<SendOtpResponse> {
     const res = await fetch(`${this.baseUrl}/v1/auth/otp/send`, {
       method: 'POST',
@@ -78,6 +81,8 @@ class AuthService {
       body: JSON.stringify({
         phoneNumber,
         isLoginMode: Boolean(options?.isLoginMode),
+        // A new sign-up's email: the server refuses one another account uses before sending the SMS
+        ...(options?.email ? { email: options.email } : {}),
       }),
     });
 
@@ -137,10 +142,11 @@ class AuthService {
     // Persist real auth session from database
     if (data.accessToken && data.user) {
       OnboardingStore.setAuthSession(data.accessToken, data.user);
+      // Logging in never finishes onboarding: the server says where this learner resumes
       if (data.lastActiveRoute) {
         OnboardingStore.setLastActiveRoute(data.lastActiveRoute);
       }
-      if (data.isCompleted || options?.isLoginMode) {
+      if (data.isCompleted) {
         OnboardingStore.setOnboardingCompleted();
       }
 
@@ -158,21 +164,24 @@ class AuthService {
 
   /**
    * Persist onboarding answers to user's profile.
+   *
+   * An email is kept locally only once the server accepts it (one account per address). Throws
+   * with the server's message when it refuses the email (invalid, or used by another account), so
+   * the form can show it; any other failure still resolves to false.
    */
   async savePreferences(payload: PreferencesPayload): Promise<boolean> {
     const state = OnboardingStore.getState();
     const token = state.accessToken;
     const userId = state.user?.id;
+    // Blank means "leave the address as it is" (the server does the same)
+    const email = payload.email?.trim() ? payload.email.trim().toLowerCase() : undefined;
 
-    // Immediately update local store and per-user profile extra cache (avatarUrl & email)
+    // Immediately update local store and per-user profile extra cache (avatarUrl)
     if (payload.displayName !== undefined) {
       OnboardingStore.updateField('name', payload.displayName);
     }
     if (payload.phoneNumber !== undefined) {
       OnboardingStore.updateField('phone', payload.phoneNumber);
-    }
-    if (payload.email !== undefined) {
-      OnboardingStore.updateField('email', payload.email);
     }
     if (payload.avatarUrl !== undefined) {
       OnboardingStore.updateField('avatarUrl', payload.avatarUrl);
@@ -180,39 +189,49 @@ class AuthService {
     if (payload.level !== undefined) {
       OnboardingStore.updateField('level', payload.level);
     }
-    if (userId) {
+    const rememberExtras = (extra: { email?: string; avatarUrl?: string | null }) => {
+      if (!userId) return;
       try {
         const extraKey = `maya_user_profile_extra_${userId}`;
         const existingRaw = AppStorage.getSync(extraKey);
         const existing = existingRaw ? JSON.parse(existingRaw) : {};
-        const merged = {
-          ...existing,
-          ...(payload.email !== undefined ? { email: payload.email } : {}),
-          ...(payload.avatarUrl !== undefined ? { avatarUrl: payload.avatarUrl } : {}),
-        };
-        AppStorage.setItem(extraKey, JSON.stringify(merged));
+        AppStorage.setItem(extraKey, JSON.stringify({ ...existing, ...extra }));
       } catch {}
-    }
+    };
+    if (payload.avatarUrl !== undefined) rememberExtras({ avatarUrl: payload.avatarUrl });
 
-    if (payload.displayName || payload.email || payload.phoneNumber || userId) {
-      saveTrackingUserData({
-        user_id: userId,
-        first_name: payload.displayName,
-        email: payload.email,
-        phone: payload.phoneNumber,
-      });
-    }
-
+    let res: Response;
     try {
-      const res = await fetch(`${this.baseUrl}/v1/users/onboarding-preferences`, {
+      res = await fetch(`${this.baseUrl}/v1/users/onboarding-preferences`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token || 'dev-token'}`,
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, email }),
       });
+    } catch {
+      return false;
+    }
+    if (!res.ok && email !== undefined && (res.status === 400 || res.status === 409)) {
+      const body = await res.json().catch(() => ({}));
+      const message = Array.isArray(body?.message) ? body.message[0] : body?.message;
+      throw new Error(message || 'Could not save changes. Please try again.');
+    }
+    try {
       if (res.ok) {
+        if (email !== undefined) {
+          OnboardingStore.updateField('email', email);
+          rememberExtras({ email });
+        }
+        if (payload.displayName || email || payload.phoneNumber || userId) {
+          saveTrackingUserData({
+            user_id: userId,
+            first_name: payload.displayName,
+            email,
+            phone: payload.phoneNumber,
+          });
+        }
         // Immediately sync database updates to store and encrypted storage/cookie
         await this.fetchUserProfile();
       }
@@ -249,10 +268,32 @@ class AuthService {
           dailyGoalMinutes: state.dailyGoalMinutes || undefined,
           aiCorrectionMode: state.aiCorrectionMode || undefined,
           languageMode: state.languageMode || undefined,
-          markCompleted: state.isCompleted || undefined,
         }),
       });
     } catch {}
+  }
+
+  /**
+   * The learner finished onboarding (the plan screen's final buttons). The server records it and
+   * sends the welcome email; awaited so the dashboard's first profile read already sees it.
+   * One retry on a network error. If both fail, the next profile read brings the learner back to
+   * the plan screen to finish again.
+   */
+  async completeOnboarding(): Promise<boolean> {
+    const token = OnboardingStore.getState().accessToken;
+    let ok = false;
+    for (let attempt = 0; token && attempt < 2 && !ok; attempt++) {
+      try {
+        const res = await fetch(`${this.baseUrl}/v1/users/onboarding/complete`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        ok = res.ok;
+        if (res.status >= 400 && res.status < 500) break;
+      } catch {}
+    }
+    OnboardingStore.setOnboardingCompleted();
+    return ok;
   }
 
   /**
@@ -320,6 +361,8 @@ class AuthService {
       if (res.ok) {
         const data = await res.json();
         if (data.profile) {
+          // Where this learner belongs: decided by the server, never by the local cache
+          const onboarding = serverOnboardingFrom(data);
           let extraEmail: string | null = data.profile.email || null;
           let extraAvatar: string | null = data.profile.avatar_url || null;
           if (data.profile.id) {
@@ -353,9 +396,9 @@ class AuthService {
             dailyGoalMinutes: data.profile.daily_goal_minutes,
             aiCorrectionMode: data.profile.ai_correction_mode || 'keep_on_track',
             languageMode: data.profile.language_mode || 'english_only',
-            lastActiveStep: data.profile.last_active_step,
+            lastActiveStep: onboarding.lastActiveStep,
             createdAt: data.profile.created_at,
-            isCompleted: Boolean(data.profile.onboarding_completed_at),
+            isCompleted: onboarding.isCompleted,
             telcoProvider: data.profile.telco_provider || null,
             telcoStatus: data.profile.telco_status || null,
             hasTelcoSubscription: Boolean(data.profile.has_telco_subscription ?? data.profile.telco_subscriber_id),
@@ -375,15 +418,15 @@ class AuthService {
             phone: user.phoneNumber || undefined,
           });
 
-          // Auto-heal legacy cached users: if local store has preferences/completion that were never synced to DB in older builds, backfill them now
+          // Answers kept only on this device by older builds (name, goal) are sent up again. The
+          // step sent is the server's own, and completion is never pushed from the device.
           const latestLocal = OnboardingStore.getState();
           const needsDbBackfill =
             (latestLocal.name && !data.profile.display_name) ||
-            (latestLocal.goal && !data.profile.goal) ||
-            (latestLocal.isCompleted && !data.profile.onboarding_completed_at);
+            (latestLocal.goal && !data.profile.goal);
 
           if (needsDbBackfill) {
-            this.syncStep(latestLocal.isCompleted ? '/(tabs)/dashboard' : (latestLocal.lastActiveRoute || '/onboarding/goal'));
+            this.syncStep(onboarding.lastActiveStep);
           }
 
           return user;
@@ -402,6 +445,9 @@ class AuthService {
    * Revokes the current access token on the backend and purges all local session caches and cookies.
    */
   async logout(): Promise<void> {
+    // Remove this device from the account first, while we still have the auth token.
+    // At most 3 s, so a slow or offline network never holds up sign-out.
+    await withTimeout(unregisterCurrentDevice(), 3000);
     const token = OnboardingStore.getState().accessToken;
     OnboardingStore.clear();
     if (token) {
