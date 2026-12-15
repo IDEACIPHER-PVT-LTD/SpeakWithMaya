@@ -21,6 +21,8 @@ export class NativeAudioCapture implements IAudioCapture {
   private callbacks: AudioCaptureCallbacks | null = null;
   private networkQuality: 'good' | 'fair' | 'poor' = 'good';
   private gate: VadGate | null = null;
+  private firstBufferTimer: ReturnType<typeof setTimeout> | null = null;
+  private hasReceivedBuffer: boolean = false;
 
   async start(callbacks: AudioCaptureCallbacks): Promise<void> {
     if (this.isRec) return;
@@ -80,6 +82,13 @@ export class NativeAudioCapture implements IAudioCapture {
           if (!this.isRec) return;
           const pcmData = event?.data as ArrayBuffer;
           if (!pcmData || pcmData.byteLength === 0) return;
+          if (!this.hasReceivedBuffer) {
+            this.hasReceivedBuffer = true;
+            if (this.firstBufferTimer) {
+              clearTimeout(this.firstBufferTimer);
+              this.firstBufferTimer = null;
+            }
+          }
 
           // CRITICAL: Copy the NativeArrayBuffer into a regular JS ArrayBuffer immediately.
           const copy = new ArrayBuffer(pcmData.byteLength);
@@ -101,18 +110,21 @@ export class NativeAudioCapture implements IAudioCapture {
       await stream.start();
       this.stream = stream;
       this.isRec = true;
+      this.hasReceivedBuffer = false;
+      if (this.firstBufferTimer) {
+        clearTimeout(this.firstBufferTimer);
+      }
+      this.firstBufferTimer = setTimeout(() => {
+        this.firstBufferTimer = null;
+        if (this.isRec && !this.hasReceivedBuffer) {
+          console.warn(`[${getLogTimestamp()}] [NativeAudioCapture] ⚠️ No audio buffers received within 2500ms of start`);
+        }
+      }, 2500);
 
       // Track active global stream
       activeGlobalStream = stream;
       activeGlobalBufferSub = this.bufferSub;
       activeGlobalStatusSub = this.statusSub;
-
-      // On iOS, ensure session remains in playAndRecord with speaker routing
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-        interruptionMode: 'duckOthers',
-      });
 
       console.log(`[${getLogTimestamp()}] [NativeAudioCapture] Real-time 16kHz PCM microphone stream with VAD active`);
     } catch (err: any) {
@@ -125,6 +137,11 @@ export class NativeAudioCapture implements IAudioCapture {
 
   async stop(): Promise<void> {
     this.isRec = false;
+    this.hasReceivedBuffer = false;
+    if (this.firstBufferTimer) {
+      clearTimeout(this.firstBufferTimer);
+      this.firstBufferTimer = null;
+    }
 
     if (this.bufferSub) {
       try {

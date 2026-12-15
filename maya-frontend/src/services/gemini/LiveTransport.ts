@@ -60,7 +60,7 @@ export interface LiveTransportCallbacks {
   onAudioSamples?: (samples: Float32Array) => void;
   /** 24 kHz 16-bit PCM decoded from the binary ADPCM downlink (native clients). */
   onAudioPcm16?: (pcm: Int16Array) => void;
-  onOutputTranscript?: (text: string) => void;
+  onOutputTranscript?: (text: string, meta?: { rescued?: boolean }) => void;
   onInputTranscript?: (text: string) => void;
   onTurnComplete?: (data?: { userText?: string; modelText?: string }) => void;
   onSilentTurn?: () => void;

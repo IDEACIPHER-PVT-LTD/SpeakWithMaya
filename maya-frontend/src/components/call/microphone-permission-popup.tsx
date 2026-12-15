@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { View, Text, StyleSheet, Platform, Linking, AppState } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CommonPopup } from '@/components/ui/common-popup';
 import { fontStyle } from '@/theme/fonts';
@@ -7,6 +7,8 @@ import { fontStyle } from '@/theme/fonts';
 export type MicPermissionErrorType = 'denied' | 'insecure' | 'unsupported' | 'error' | null;
 
 export type PlatformEnv =
+  | 'ios-native'
+  | 'android-native'
   | 'ios-chrome'
   | 'ios-safari'
   | 'ios-other'
@@ -14,8 +16,8 @@ export type PlatformEnv =
   | 'desktop';
 
 export function detectPlatformEnvironment(): PlatformEnv {
-  if (Platform.OS === 'ios') return 'ios-chrome';
-  if (Platform.OS === 'android') return 'android';
+  if (Platform.OS === 'ios') return 'ios-native';
+  if (Platform.OS === 'android') return 'android-native';
 
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
     return 'desktop';
@@ -70,6 +72,24 @@ export function MicrophonePermissionPopup({
   let subtitle = 'Maya needs microphone access to listen and speak with you in real time.';
   let primaryBtnText = 'Allow Microphone';
 
+  const isNative = env === 'ios-native' || env === 'android-native';
+  const openedSettingsRef = useRef(false);
+
+  // When returning from native App Settings, automatically re-check mic permission and start
+  useEffect(() => {
+    if (!visible || !isDenied || !isNative) {
+      openedSettingsRef.current = false;
+      return;
+    }
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && openedSettingsRef.current) {
+        openedSettingsRef.current = false;
+        onAllow();
+      }
+    });
+    return () => sub.remove();
+  }, [visible, isDenied, isNative, onAllow]);
+
   if (isInsecure) {
     title = 'Secure Connection Required';
     titleHighlight = 'Required';
@@ -78,8 +98,10 @@ export function MicrophonePermissionPopup({
   } else if (isDenied) {
     title = 'Microphone Access is Blocked';
     titleHighlight = 'Blocked';
-    subtitle = 'Your browser or device has blocked microphone access for this website.';
-    primaryBtnText = 'Try Again';
+    subtitle = isNative
+      ? 'Allow microphone access in Settings so Maya can hear you.'
+      : 'Your browser or device has blocked microphone access for this website.';
+    primaryBtnText = isNative ? 'Open Settings' : 'Try Again';
   } else if (isUnsupported) {
     title = 'Microphone Not Supported';
     titleHighlight = 'Not Supported';
@@ -95,13 +117,21 @@ export function MicrophonePermissionPopup({
       } else {
         onAllow();
       }
+    } else if (isNative && isDenied) {
+      openedSettingsRef.current = true;
+      Linking.openSettings().catch(() => {
+        openedSettingsRef.current = false;
+        onAllow();
+      });
     } else {
       onAllow();
     }
   };
 
-  // Dynamically render troubleshooting steps using Ionicons vector icons
+  // Dynamically render troubleshooting steps using Ionicons vector icons (web only)
   const renderTroubleshootingSteps = () => {
+    if (isNative) return null;
+
     if (env === 'android') {
       return (
         <View style={styles.troubleshootCard}>
