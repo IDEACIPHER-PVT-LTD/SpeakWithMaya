@@ -112,6 +112,7 @@ export interface TestAccountItem {
   phoneNumber: string;
   plan: 'starter' | 'basic' | 'pro' | 'premium' | 'unlimited';
   minutesBalance: number;
+  hintsBalance?: number;
   createdAt: string;
 }
 
@@ -385,7 +386,7 @@ export class AuthService {
       const planTier = (testAccount.plan === 'starter' ? 'starter' : 'premium') as any;
       const isPaidTier = planTier !== 'starter';
       const mins = testAccount.minutesBalance || (isPaidTier ? 9999 : 15);
-      const hintsAllowance = isPaidTier ? 9999 : 0;
+      const hintsAllowance = testAccount.hintsBalance ?? (isPaidTier ? 50 : 0);
       const resetIntervalMs = isPaidTier ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
       const targetResetIso = new Date(Date.now() + resetIntervalMs).toISOString();
 
@@ -398,7 +399,7 @@ export class AuthService {
           billing_cycle: isPaidTier ? 'monthly' : 'daily',
           minutes_balance: Math.max(userProfile.minutes_balance || 0, mins),
           monthly_minutes_allowance: Math.max(userProfile.monthly_minutes_allowance || 0, mins),
-          hints_balance: isPaidTier ? Math.max((userProfile as any).hints_balance || 0, hintsAllowance) : 0,
+          hints_balance: isPaidTier ? Math.max((userProfile as any).hints_balance || 0, hintsAllowance) : hintsAllowance,
           monthly_hints_allowance: hintsAllowance,
           minutes_reset_at: targetResetIso,
           onboarding_completed_at: userProfile.onboarding_completed_at || new Date().toISOString(),
@@ -4103,7 +4104,7 @@ export class AuthService {
     const isPaidTier = planTier !== 'starter';
     const defaultMins = isPaidTier ? 9999 : 15;
     const mins = dto.minutesBalance ?? defaultMins;
-    const hintsAllowance = isPaidTier ? 9999 : 0;
+    const hintsAllowance = dto.hintsBalance ?? (isPaidTier ? 50 : 0);
 
     // 2. Provision / update profile in Supabase
     const userProfile = await this.findOrCreateProfileByPhone(phone);
@@ -4139,6 +4140,7 @@ export class AuthService {
       phoneNumber: phone,
       plan: planTier,
       minutesBalance: mins,
+      hintsBalance: hintsAllowance,
       createdAt: new Date().toISOString(),
     };
     filtered.unshift(testAccountItem);

@@ -32,6 +32,7 @@ export interface TestAccountItem {
   phoneNumber: string;
   plan: 'starter' | 'basic' | 'pro' | 'premium' | 'unlimited';
   minutesBalance: number;
+  hintsBalance?: number;
   createdAt?: string;
 }
 
@@ -442,7 +443,7 @@ export default function AdminUsersScreen() {
       if (res.ok) {
         fetchComplaints();
       }
-    } catch {}
+    } catch { }
   };
 
   const handleDeleteComplaint = async (item: AdminComplaintItem) => {
@@ -463,7 +464,7 @@ export default function AdminUsersScreen() {
       if (res.ok) {
         fetchComplaints();
       }
-    } catch {}
+    } catch { }
   };
 
   // Pagination
@@ -480,6 +481,7 @@ export default function AdminUsersScreen() {
   const [newTestPhone, setNewTestPhone] = useState('+94');
   const [newTestPlan, setNewTestPlan] = useState<'starter' | 'premium'>('premium');
   const [newTestMinutes, setNewTestMinutes] = useState('9999');
+  const [newTestHints, setNewTestHints] = useState('50');
   const [isCreatingTestAccount, setIsCreatingTestAccount] = useState(false);
   const [deletingTestAccountId, setDeletingTestAccountId] = useState<string | null>(null);
 
@@ -521,8 +523,13 @@ export default function AdminUsersScreen() {
 
   const handleSelectTestPlan = (p: 'starter' | 'premium') => {
     setNewTestPlan(p);
-    if (p === 'starter') setNewTestMinutes('15');
-    else setNewTestMinutes('9999');
+    if (p === 'starter') {
+      setNewTestMinutes('15');
+      setNewTestHints('0');
+    } else {
+      setNewTestMinutes('9999');
+      setNewTestHints('50');
+    }
   };
 
   const handleCreateTestAccount = async () => {
@@ -558,6 +565,9 @@ export default function AdminUsersScreen() {
           phoneNumber: newTestPhone.trim(),
           plan: newTestPlan,
           minutesBalance: parseInt(newTestMinutes, 10) || (newTestPlan === 'premium' ? 9999 : 15),
+          hintsBalance: Number.isFinite(parseInt(newTestHints, 10))
+            ? parseInt(newTestHints, 10)
+            : (newTestPlan === 'premium' ? 50 : 0),
         }),
       });
 
@@ -570,6 +580,7 @@ export default function AdminUsersScreen() {
         setNewTestPhone('+94');
         setNewTestPlan('premium');
         setNewTestMinutes('9999');
+        setNewTestHints('50');
         fetchTestAccounts();
         fetchUsers();
         fetchStats();
@@ -1361,14 +1372,14 @@ export default function AdminUsersScreen() {
                                     u.onboardingCallStatus === 'completed'
                                       ? '#10b981'
                                       : u.onboardingCallStatus === 'cut_short'
-                                      ? '#f59e0b'
-                                      : u.onboardingCallStatus === 'skipped'
-                                      ? '#64748b'
-                                      : u.onboardingCallStatus === 'attempted'
-                                      ? '#3b82f6'
-                                      : u.onboardingCompletedAt
-                                      ? '#10b981'
-                                      : '#94a3b8',
+                                        ? '#f59e0b'
+                                        : u.onboardingCallStatus === 'skipped'
+                                          ? '#64748b'
+                                          : u.onboardingCallStatus === 'attempted'
+                                            ? '#3b82f6'
+                                            : u.onboardingCompletedAt
+                                              ? '#10b981'
+                                              : '#94a3b8',
                                 },
                               ]}
                             />
@@ -1380,14 +1391,14 @@ export default function AdminUsersScreen() {
                                     u.onboardingCallStatus === 'completed'
                                       ? '#0f766e'
                                       : u.onboardingCallStatus === 'cut_short'
-                                      ? '#b45309'
-                                      : u.onboardingCallStatus === 'skipped'
-                                      ? '#475569'
-                                      : u.onboardingCallStatus === 'attempted'
-                                      ? '#1d4ed8'
-                                      : u.onboardingCompletedAt
-                                      ? '#0f766e'
-                                      : '#64748b',
+                                        ? '#b45309'
+                                        : u.onboardingCallStatus === 'skipped'
+                                          ? '#475569'
+                                          : u.onboardingCallStatus === 'attempted'
+                                            ? '#1d4ed8'
+                                            : u.onboardingCompletedAt
+                                              ? '#0f766e'
+                                              : '#64748b',
                                 },
                               ]}
                               numberOfLines={1}
@@ -1395,14 +1406,14 @@ export default function AdminUsersScreen() {
                               {u.onboardingCallStatus === 'completed'
                                 ? `Call Done (${Math.round((u.onboardingCallDuration || 0) / 60) || 1}m)`
                                 : u.onboardingCallStatus === 'cut_short'
-                                ? `Call Cut (${u.onboardingCallDuration || 0}s)`
-                                : u.onboardingCallStatus === 'skipped'
-                                ? 'Call Skipped'
-                                : u.onboardingCallStatus === 'attempted'
-                                ? 'Call Attempted'
-                                : u.onboardingCompletedAt
-                                ? 'Completed'
-                                : 'In Progress'}
+                                  ? `Call Cut (${u.onboardingCallDuration || 0}s)`
+                                  : u.onboardingCallStatus === 'skipped'
+                                    ? 'Call Skipped'
+                                    : u.onboardingCallStatus === 'attempted'
+                                      ? 'Call Attempted'
+                                      : u.onboardingCompletedAt
+                                        ? 'Completed'
+                                        : 'In Progress'}
                             </Text>
                           </View>
                           <Text style={styles.onboardingStepSubText} numberOfLines={1}>
@@ -1827,8 +1838,8 @@ export default function AdminUsersScreen() {
                             {userDetail.subscription?.next_billing_date
                               ? new Date(userDetail.subscription.next_billing_date).toLocaleDateString()
                               : userDetail.profile.minutes_reset_at
-                              ? new Date(userDetail.profile.minutes_reset_at).toLocaleDateString()
-                              : 'None'}
+                                ? new Date(userDetail.profile.minutes_reset_at).toLocaleDateString()
+                                : 'None'}
                           </Text>
                         </View>
                         <View style={styles.attributeItem}>
@@ -1898,10 +1909,10 @@ export default function AdminUsersScreen() {
                                 color: userDetail.onboardingCallStatus === 'completed'
                                   ? '#0f766e'
                                   : userDetail.onboardingCallStatus === 'cut_short'
-                                  ? '#b45309'
-                                  : userDetail.onboardingCallStatus === 'skipped'
-                                  ? '#64748b'
-                                  : '#1d4ed8',
+                                    ? '#b45309'
+                                    : userDetail.onboardingCallStatus === 'skipped'
+                                      ? '#64748b'
+                                      : '#1d4ed8',
                               },
                             ]}
                           >
@@ -1934,18 +1945,18 @@ export default function AdminUsersScreen() {
                             {(Boolean(userDetail.onboardingCallTracking.micPermission) ||
                               typeof userDetail.onboardingCallTracking.micMuted === 'boolean' ||
                               typeof userDetail.onboardingCallTracking.hasUserSpoken === 'boolean') && (
-                              <View style={styles.attributeItem}>
-                                <Text style={styles.attrLabel}>Microphone State</Text>
-                                <Text
-                                  style={[
-                                    styles.attrValue,
-                                    { color: getMicStatusColor(userDetail.onboardingCallTracking) },
-                                  ]}
-                                >
-                                  {formatMicStatusLabel(userDetail.onboardingCallTracking)}
-                                </Text>
-                              </View>
-                            )}
+                                <View style={styles.attributeItem}>
+                                  <Text style={styles.attrLabel}>Microphone State</Text>
+                                  <Text
+                                    style={[
+                                      styles.attrValue,
+                                      { color: getMicStatusColor(userDetail.onboardingCallTracking) },
+                                    ]}
+                                  >
+                                    {formatMicStatusLabel(userDetail.onboardingCallTracking)}
+                                  </Text>
+                                </View>
+                              )}
                             {Boolean(userDetail.onboardingCallTracking.guideStatus) && (
                               <View style={styles.attributeItem}>
                                 <Text style={styles.attrLabel}>Intro Guide Progress</Text>
@@ -2040,8 +2051,8 @@ export default function AdminUsersScreen() {
                                 userDetail.onboardingCallStatus === 'completed'
                                   ? '#0f766e'
                                   : userDetail.onboardingCallStatus === 'cut_short'
-                                  ? '#b45309'
-                                  : '#1d4ed8',
+                                    ? '#b45309'
+                                    : '#1d4ed8',
                             },
                           ]}
                         >
@@ -2076,7 +2087,7 @@ export default function AdminUsersScreen() {
                       </View>
 
                       {(!userDetail.onboardingEvents || userDetail.onboardingEvents.length === 0) &&
-                       (!userDetail.onboardingFlow || userDetail.onboardingFlow.length === 0) ? (
+                        (!userDetail.onboardingFlow || userDetail.onboardingFlow.length === 0) ? (
                         <View style={styles.timelineContainer}>
                           {/* Fallback to profile baseline milestones if no events logged yet */}
                           {[
@@ -2147,23 +2158,23 @@ export default function AdminUsersScreen() {
                           {(userDetail.onboardingEvents && userDetail.onboardingEvents.length > 0
                             ? userDetail.onboardingEvents
                             : (userDetail.onboardingFlow || []).map((f, i) => ({
-                                id: `flow-${i}`,
-                                event_name: f.event,
-                                step: f.step,
-                                action: f.action || 'click',
-                                metadata: f.metadata || {},
-                                created_at: f.timestamp,
-                              }))
+                              id: `flow-${i}`,
+                              event_name: f.event,
+                              step: f.step,
+                              action: f.action || 'click',
+                              metadata: f.metadata || {},
+                              created_at: f.timestamp,
+                            }))
                           ).map((ev: any, idx: number, arr: any[]) => {
                             const eventKey = ev.event_name || ev.event || 'unknown';
                             const styleConfig = getEventIconAndColor(eventKey);
                             const formattedTitle = formatEventName(eventKey);
                             const timeStr = ev.created_at || ev.timestamp
                               ? new Date(ev.created_at || ev.timestamp).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                  second: '2-digit',
-                                })
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                              })
                               : '';
                             const metaObj = ev.metadata || {};
                             const metaEntries = Object.entries(metaObj);
@@ -2567,19 +2578,32 @@ export default function AdminUsersScreen() {
                   </View>
                 </View>
 
-                {/* Minutes Allowance */}
-                <View style={{ marginTop: 12 }}>
-                  <Text style={styles.formLabel}>Practice Minutes Balance</Text>
-                  <TextInput
-                    style={[styles.formInput, { maxWidth: 200 }]}
-                    value={newTestMinutes}
-                    onChangeText={setNewTestMinutes}
-                    keyboardType="number-pad"
-                    placeholder="9999"
-                    placeholderTextColor="#94a3b8"
-                  />
-                  <Text style={styles.formHint}>Premium plans get unlimited minutes (9,999) and hints (9,999). Starter gets 15 min/day and 2 hints/call.</Text>
+                {/* Minutes & Hints Allowance */}
+                <View style={{ marginTop: 12, flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
+                  <View style={{ flex: 1, minWidth: 160 }}>
+                    <Text style={styles.formLabel}>Practice Minutes Balance</Text>
+                    <TextInput
+                      style={[styles.formInput, { maxWidth: 200 }]}
+                      value={newTestMinutes}
+                      onChangeText={setNewTestMinutes}
+                      keyboardType="number-pad"
+                      placeholder="9999"
+                      placeholderTextColor="#94a3b8"
+                    />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 160 }}>
+                    <Text style={styles.formLabel}>Hints Balance</Text>
+                    <TextInput
+                      style={[styles.formInput, { maxWidth: 200 }]}
+                      value={newTestHints}
+                      onChangeText={setNewTestHints}
+                      keyboardType="number-pad"
+                      placeholder="50"
+                      placeholderTextColor="#94a3b8"
+                    />
+                  </View>
                 </View>
+                <Text style={styles.formHint}>Premium defaults to unlimited mins and 50 hints (customize to any amount). Starter gets 15 mins/day and 2 free hints/call.</Text>
 
                 <View style={{ alignItems: 'flex-end', marginTop: 14 }}>
                   <Pressable
@@ -2631,7 +2655,7 @@ export default function AdminUsersScreen() {
                           </View>
                           <Text style={styles.testAccountPhone}>{t.phoneNumber}</Text>
                           <Text style={styles.testAccountMins}>
-                            {t.minutesBalance.toLocaleString()} mins practice balance
+                            {t.minutesBalance.toLocaleString()} mins · {(t.hintsBalance ?? (t.plan === 'starter' ? 0 : 50)).toLocaleString()} hints
                           </Text>
                         </View>
 
