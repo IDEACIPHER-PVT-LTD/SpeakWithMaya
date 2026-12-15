@@ -33,7 +33,7 @@ export class NotificationsAdminController {
     private readonly notifications: NotificationsService,
     private readonly authService: AuthService,
     private readonly recurring: RecurringMessagesService,
-  ) {}
+  ) { }
 
   @Get('overview')
   async overview(): Promise<{ killSwitch: boolean; languageMode: LanguageMode }> {
@@ -78,7 +78,7 @@ export class NotificationsAdminController {
   async send(@Body() dto: AdminCustomSendDto): Promise<{ id: string; learners: number }> {
     const audience = await this.audience(dto.audience);
     // One text, as typed: everyone gets it whatever the language setting.
-    return this.sends.send({ si: { title: dto.title.trim(), body: dto.body.trim() }, en: null, link: dto.link || null, kind: dto.kind, email: dto.email === true, audience }, BY);
+    return this.sends.send({ si: { title: dto.title.trim(), body: dto.body.trim() }, en: null, link: dto.link || null, kind: dto.kind, email: dto.email === true, isTest: dto.isTest === true, audience }, BY);
   }
 
   /** The admin's own automatic messages, oldest first. */
@@ -128,6 +128,13 @@ export class NotificationsAdminController {
   @Get('custom')
   async history(): Promise<SendHistoryItem[]> {
     return this.sends.history();
+  }
+
+  @Delete('custom/:id')
+  @HttpCode(204)
+  async deleteCustom(@Param() p: RecurringIdParam): Promise<void> {
+    const deleted = await this.sends.deleteSend(p.id);
+    if (!deleted) throw new NotFoundException('Sent message not found.');
   }
 
   private async audience(a: AdminAudienceDto): Promise<Audience> {

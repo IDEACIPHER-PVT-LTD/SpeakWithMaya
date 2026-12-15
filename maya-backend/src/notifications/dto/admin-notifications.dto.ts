@@ -87,6 +87,9 @@ export class AdminCustomSendDto extends AdminAudiencePreviewDto {
 
   /** Also email each learner: news from newsletter@, offers from marketing@. */
   @IsOptional() @IsBoolean() email?: boolean;
+
+  /** Test send: delivers normally without showing in the Sent messages history. */
+  @IsOptional() @IsBoolean() isTest?: boolean;
 }
 
 export class RecurringIdParam {

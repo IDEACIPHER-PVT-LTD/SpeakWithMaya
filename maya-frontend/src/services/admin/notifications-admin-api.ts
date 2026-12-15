@@ -43,9 +43,10 @@ export const notificationsAdminApi = {
     call<{ override: TextOverride | null }>(`/texts/${encodeURIComponent(key)}`, { method: 'PUT', body: edit }),
   resetText: (key: string) => call<void>(`/texts/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   preview: (audience: AudienceInput) => call<{ learners: number }>('/custom/preview', { method: 'POST', body: { audience } }),
-  send: (m: { title: string; body: string; link?: string; kind: 'news' | 'offer'; email: boolean; audience: AudienceInput }) =>
+  send: (m: { title: string; body: string; link?: string; kind: 'news' | 'offer'; email: boolean; isTest?: boolean; audience: AudienceInput }) =>
     call<{ id: string; learners: number }>('/custom', { method: 'POST', body: m }),
   history: () => call<SendHistoryItem[]>('/custom'),
+  deleteSent: (id: string) => call<void>(`/custom/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** The heads-up before planned downtime (sent from Admin › Maintenance & SMS). */
   maintenance: (n: { title: string; body: string; startsAt: string; endsAt: string }) => call<{ learners: number }>('/maintenance', { method: 'POST', body: n }),
   recurring: () => call<RecurringMessage[]>('/recurring'),
