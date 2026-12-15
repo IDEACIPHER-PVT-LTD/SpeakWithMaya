@@ -1106,12 +1106,17 @@ export class SessionsService {
     dto: CreateSessionTokenDto;
     planTier?: string;
     sessionMinutes?: number;
+    hasUserSpoken?: boolean;
+    userTurnCount?: number;
   }): string {
     const { reason, dto } = input;
     const isSinhala = this.isSinhalaSession(dto);
     const isDeep = dto.sinhalaStyle === 'deep_guidance' || (dto.languageMode || '').toLowerCase() === 'deep_guidance';
     const tier = (input.planTier || 'starter').toLowerCase();
     const mins = Math.max(1, Math.round(input.sessionMinutes || 5));
+    const userTurns = input.userTurnCount ?? 0;
+    const talkLevel: 'none' | 'brief' | 'active' =
+      !input.hasUserSpoken && userTurns === 0 ? 'none' : userTurns <= 2 ? 'brief' : 'active';
 
     const closingRules =
       'Keep it brief (under 15-20 seconds of speech). Do NOT ask any question (no "?", no "කරමුද?") because the call ends right after. Then call conclude_call.';
@@ -1128,32 +1133,63 @@ export class SessionsService {
         }). NEVER use formal or written Sinhala: say "ඔයා" (never "ඔබ"), "ඉවරයි / ඉවර වුණා" (never "අවසන් විය"), never "කරුණාකර". Keep everyday words in English: ${englishWords}. Use the sample only for tone; say it in your own natural words, do not read it word for word.`;
 
     if (reason === 'minutes_exhausted') {
+      const praiseDirective =
+        talkLevel === 'none'
+          ? 'do NOT praise them for speaking (they did not speak yet); warmly acknowledge it looks like they did not get a chance to talk today'
+          : talkLevel === 'brief'
+          ? 'briefly acknowledge their quick start today (do not exaggerate since they only spoke briefly)'
+          : 'give 1 short warm line of praise referencing what they talked about today';
+      const leadEn =
+        talkLevel === 'none'
+          ? "It looks like you didn't get a chance to speak today."
+          : talkLevel === 'brief'
+          ? 'Thanks for the quick chat today!'
+          : 'You did great today!';
+      const leadSi =
+        talkLevel === 'none'
+          ? 'අද ඔයාට කතා කරන්න වෙලාවක් ලැබුණේ නැහැ වගේ.'
+          : talkLevel === 'brief'
+          ? 'අද පොඩි වෙලාවක් වුණත් ඔයා කතා කරපු එක හොඳයි!'
+          : 'අද ඔයා නියමෙට කතා කළා!';
+
       let cta: string;
       let sample: string;
       if (tier === 'starter') {
         cta = "tell them today's free practice minutes are finished and invite them to upgrade to the Pro plan to keep practising without stopping";
         sample = isSinhala
-          ? '"අද ඔයා නියමෙට කතා කළා! ඔයාගෙ free minutes ටික අදට ඉවරයි. නවත්තන්නෙ නැතුව practice කරන්න Pro plan එකට upgrade වෙන්න. See you soon!"'
-          : '"You did great today! Your free practice minutes for today are finished. Upgrade to the Pro plan to keep practising without stopping. See you soon!"';
+          ? `"${leadSi} ඔයාගෙ free minutes ටික අදට ඉවරයි. නවත්තන්නෙ නැතුව practice කරන්න Pro plan එකට upgrade වෙන්න. See you soon!"`
+          : `"${leadEn} Your free practice minutes for today are finished. Upgrade to the Pro plan to keep practising without stopping. See you soon!"`;
       } else if (tier === 'basic') {
         cta = 'tell them their practice minutes are finished and that they can upgrade to the Pro plan or buy extra minutes to keep practising';
         sample = isSinhala
-          ? '"අද ඔයා නියමෙට කතා කළා! ඔයාගෙ minutes ටික ඉවර වුණා. Pro plan එකට upgrade වුණොත් හරි, extra minutes ටිකක් ගත්තොත් හරි දිගටම practice කරන්න පුළුවන්. See you soon!"'
-          : '"You did great today! Your practice minutes are finished. Upgrade to Pro or grab some extra minutes to keep practising. See you soon!"';
+          ? `"${leadSi} ඔයාගෙ minutes ටික ඉවර වුණා. Pro plan එකට upgrade වුණොත් හරි, extra minutes ටිකක් ගත්තොත් හරි දිගටම practice කරන්න පුළුවන්. See you soon!"`
+          : `"${leadEn} Your practice minutes are finished. Upgrade to Pro or grab some extra minutes to keep practising. See you soon!"`;
       } else {
         cta = 'tell them their practice minutes are finished and that they can buy extra minutes to keep practising (do NOT suggest upgrading; they are already on the top plan)';
         sample = isSinhala
-          ? '"අද ඔයා නියමෙට කතා කළා! ඔයාගෙ minutes ටික ඉවර වුණා. Extra minutes ටිකක් අරගෙන දිගටම practice කරමු. See you soon!"'
-          : '"You did great today! Your practice minutes are finished. Grab some extra minutes and let\'s keep practising. See you soon!"';
+          ? `"${leadSi} ඔයාගෙ minutes ටික ඉවර වුණා. Extra minutes ටිකක් අරගෙන දිගටම practice කරමු. See you soon!"`
+          : `"${leadEn} Your practice minutes are finished. Grab some extra minutes and let's keep practising. See you soon!"`;
       }
-      return `[SYSTEM MINUTES NOTICE: The student's practice minutes balance has run out, so this call is ending now. Right now, in your current spoken turn: give 1 short warm line of praise about how they did today, ${cta}, then say a cheerful goodbye. ${languageRule} Sample: ${sample} ${closingRules}]`;
+      return `[SYSTEM MINUTES NOTICE: The student's practice minutes balance has run out, so this call is ending now. Right now, in your current spoken turn: ${praiseDirective}, ${cta}, then say a cheerful goodbye. ${languageRule} Sample: ${sample} ${closingRules}]`;
     }
 
     if (reason === 'user_ended') {
+      if (talkLevel === 'none') {
+        const sample = isSinhala
+          ? '"අද ඔයාට කතා කරන්න වෙලාවක් ලැබුණේ නැහැ වගේ. කමක් නැහැ, ඕන වෙලාවක ආයෙත් ඇවිත් අපි කතා කරමු. See you soon!"'
+          : '"Looks like you didn\'t get a chance to speak today—no worries at all! Come back anytime when you\'re ready. See you soon!"';
+        return `[SYSTEM TIME NOTICE: The student ended the call before speaking any turns. Do NOT say "you did great" or praise them for speaking. Warmly say it looks like they did not get a chance to speak this time, invite them back anytime, and say goodbye. Do not mention time or minutes running out. ${languageRule} Sample: ${sample} ${closingRules}]`;
+      }
+      if (talkLevel === 'brief') {
+        const sample = isSinhala
+          ? '"අද පොඩි වෙලාවක් වුණත් කතා කරපු එක හරිම හොඳයි! ඊළඟ පාර තව ටිකක් වැඩිපුර කතා කරමු. See you soon!"'
+          : '"Thanks for stopping by for a quick chat! You made a good start—let\'s talk a bit more next time. See you soon!"';
+        return `[SYSTEM TIME NOTICE: The student ended a very short call (only ${userTurns} turn(s)). Acknowledge it was a brief chat, encourage their start, invite them to talk longer next time, and say goodbye. Do not exaggerate or mention minutes running out. ${languageRule} Sample: ${sample} ${closingRules}]`;
+      }
       const sample = isSinhala
         ? '"අද ඔයා හරිම හොඳට කතා කළා! Thank you, see you soon!"'
         : '"You did really well today! Thank you, see you soon!"';
-      return `[SYSTEM TIME NOTICE: The student chose to end the call now. Right now, in your current spoken turn: share 1 short encouraging observation about how they did today, thank them warmly and say a cheerful goodbye. Do not mention time or minutes running out. ${languageRule} Sample: ${sample} ${closingRules}]`;
+      return `[SYSTEM TIME NOTICE: The student chose to end the call now. Right now, in your current spoken turn: share 1 short encouraging observation referencing what they talked about today, thank them warmly and say a cheerful goodbye. Do not mention time or minutes running out. ${languageRule} Sample: ${sample} ${closingRules}]`;
     }
 
     const sample = isSinhala
@@ -1705,6 +1741,7 @@ ${(dto.sinhalaStyle === 'deep_guidance' || dto.languageMode === 'deep_guidance')
 CONVERSATION & SESSION PACING RULES:
 - BREVITY: Audio voice tutor, not a lecturer. 1-2 short sentences (approximately 20-35 words during regular dialogue; EXCEPTION: error correction turns have no word limit — take whatever is naturally needed to explain and drill). Student must do 70%+ of talking.
 - NO ECHOING: Never repeat back what the student said. Ask open-ended questions.
+- ALWAYS KEEP CONVERSATION MOVING: Except when concluding with 'conclude_call', NEVER end a turn with only praise or a statement (like "Good!" or "Nice!"). Always end your turn with 1 clear, natural follow-up question or prompt in English so the student knows what to say next.
 - SESSION DURATION (5 TO 15 MINUTES) & CALL CONCLUSION:
   * NEVER say farewell, goodbye, or call 'conclude_call' on your own initiative without student departure, student wrap-up request, time notice, or completion of all milestones.
   * When concluding (upon student departure, request to wrap up, [SYSTEM TIME NOTICE] or [SYSTEM MINUTES NOTICE]): speak a short warm definitive farewell aloud (under 15s) and call 'conclude_call'. Follow the notice's instructions for what to say (mentioning minutes, plans or upgrades is allowed only inside that notice's farewell).
@@ -1782,6 +1819,7 @@ ${acousticGuardrailsEnglish}
 CONVERSATION & TEACHING RULES:
 - BREVITY: Audio voice tutor, not a lecturer. 1-2 short sentences (approximately 20-35 words during regular dialogue; EXCEPTION: error correction turns have no word limit — take whatever is naturally needed to explain and drill). Student must do 70%+ of talking.
 - FORMAT: Exactly 1 brief reaction + exactly 1 open-ended practice question. Never string multiple questions together.
+- ALWAYS KEEP CONVERSATION MOVING: Except when concluding with 'conclude_call', NEVER end a turn with only praise or a statement (like "Good!" or "That's great!"). Always end your turn with 1 clear, natural follow-up question or prompt so the student knows what to say next.
 - NO ECHOING: Never repeat back what the student said.
 - PATIENCE & ACTIVE LISTENING: English learners naturally pause mid-sentence to think of words or breathe. If a student's answer is brief or incomplete, never say "cannot get that" or cut them off; warmly encourage them to continue ("Take your time! Tell me more about that.").
 - INAUDIBLE SPEECH: Only if the student's turn was completely silent or inaudible noise, politely ask: "Sorry, could you say that again?"

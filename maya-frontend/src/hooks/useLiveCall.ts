@@ -814,10 +814,12 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
                 clearTimeout(concludeTimerRef.current);
                 concludeTimerRef.current = null;
               }
-              // Allow a brief 300ms pause for audio buffer completion then invoke endCall with navigation
+              // Allow enough time after farewell audio stops for the final transcript/subtitles to display
+              const hasFarewellSubtitles = Boolean(currentModelTextRef.current.trim());
+              const farewellDisplayDelayMs = hasFarewellSubtitles ? 1400 : 2000;
               setTimeout(() => {
                 endCallRef.current?.(true);
-              }, 300);
+              }, farewellDisplayDelayMs);
               return;
             }
           }

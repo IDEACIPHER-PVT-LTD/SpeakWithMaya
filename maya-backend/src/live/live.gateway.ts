@@ -1069,13 +1069,18 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const userEnded =
         state.disconnectReason === 'user_ended_call' || state.disconnectReason === 'user_force_ended';
       const reason = userEnded ? 'user_ended' : state.wrapupReason || 'time_up';
+      const hasSpoken = Boolean(state.hasUserSpoken) || (state.userTurnCount || 0) > 0;
       const wrapupNotice = isIntro
-        ? `[SYSTEM TIME NOTICE - INTRO CALL WRAP-UP]: The introductory chat time is up. In your very next spoken turn: keep it short (under 20 seconds) and deliver this uplifting wrap-up and premium conversion pitch STRICTLY in spoken Sinhala-English mix (NEVER in 100% English): warmly praise the student for speaking with you today ("Awesome job today! ඔයා හරිම ලස්සනට කතා කළා."), invite them in Sinhala to buy our Premium plan today to unlock unlimited daily calls, deep grammar coaching, and interview practice ("Maya එක්ක daily practice කරලා English 100% fluent කරගන්න පුළුවන්. Unlimited practice calls, deep grammar coaching, interview practice වගේ තව ගොඩක් දේවල් unlock කරගන්න අපේ Premium plan එක අදම buy කරන්න!"), say goodbye ("See you soon!"), and call tool conclude_call.`
+        ? hasSpoken
+          ? `[SYSTEM TIME NOTICE - INTRO CALL WRAP-UP]: The introductory chat time is up. In your very next spoken turn: keep it short (under 20 seconds) and deliver this uplifting wrap-up and premium conversion pitch STRICTLY in spoken Sinhala-English mix (NEVER in 100% English): warmly praise the student for speaking with you today ("Awesome job today! ඔයා හරිම ලස්සනට කතා කළා."), invite them in Sinhala to buy our Premium plan today to unlock unlimited daily calls, deep grammar coaching, and interview practice ("Maya එක්ක daily practice කරලා English 100% fluent කරගන්න පුළුවන්. Unlimited practice calls, deep grammar coaching, interview practice වගේ තව ගොඩක් දේවල් unlock කරගන්න අපේ Premium plan එක අදම buy කරන්න!"), say goodbye ("See you soon!"), and call tool conclude_call.`
+          : `[SYSTEM TIME NOTICE - INTRO CALL WRAP-UP]: The introductory chat ended before the student spoke. Do NOT praise them for speaking. In your very next spoken turn: keep it short (under 15 seconds) STRICTLY in spoken Sinhala-English mix: warmly say it looks like they did not get a chance to speak yet, invite them to try our Premium plan when they are ready for unlimited daily practice ("අද කතා කරන්න වෙලාවක් ලැබුණේ නැහැ වගේ. කමක් නැහැ, ඕන වෙලාවක අපේ Premium plan එකත් එක්ක unlimited practice කරන්න පුළුවන්. See you soon!"), and call tool conclude_call.`
         : this.sessionsService.buildWrapupNotice({
             reason,
             dto,
             planTier: state.planTier,
             sessionMinutes: (state.requestedDurationSec || Number(dto.durationSeconds) || 300) / 60,
+            hasUserSpoken: Boolean(state.hasUserSpoken),
+            userTurnCount: state.userTurnCount || 0,
           });
 
       if (state.userSpeechActive) {
@@ -3029,7 +3034,9 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
               instruction: alreadySpokeFarewell
                 ? 'Closing farewell already spoken. Do NOT speak another sentence or repeat goodbye. Remain silent.'
                 : isIntro
-                ? 'The introductory call is concluding right now. In natural spoken Sinhala-English mix, speak a warm, short final statement praising their speaking and telling them in Sinhala to buy our Premium plan today to unlock unlimited daily practice (e.g. "Awesome job today! ඔයා හරිම ලස්සනට කතා කළා. අපේ Premium plan එක අදම buy කරලා unlimited practice unlock කරගන්න, see you soon!"). ABSOLUTELY NEVER SPEAK IN 100% ENGLISH FOR THIS CLOSING STATEMENT. ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK "ප්‍රශ්න තියෙනවද?". Then stop speaking.'
+                ? (Boolean(state.hasUserSpoken) || (state.userTurnCount || 0) > 0)
+                  ? 'The introductory call is concluding right now. In natural spoken Sinhala-English mix, speak a warm, short final statement praising their speaking and telling them in Sinhala to buy our Premium plan today to unlock unlimited daily practice (e.g. "Awesome job today! ඔයා හරිම ලස්සනට කතා කළා. අපේ Premium plan එක අදම buy කරලා unlimited practice unlock කරගන්න, see you soon!"). ABSOLUTELY NEVER SPEAK IN 100% ENGLISH FOR THIS CLOSING STATEMENT. ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK "ප්‍රශ්න තියෙනවද?". Then stop speaking.'
+                  : 'The introductory call ended before the student spoke. Do NOT praise them for speaking. In natural spoken Sinhala-English mix, warmly say they can come back anytime to practice with Maya and unlock unlimited calls with Premium (e.g. "අද කතා කරන්න වෙලාවක් ලැබුණේ නැහැ වගේ. ඕන වෙලාවක ආයෙත් ඇවිත් practice කරන්න, see you soon!"). ABSOLUTELY NEVER ASK ANY QUESTION. Then stop speaking.'
                 : (isSinhala
                     ? 'The call is terminating right now. Speak a warm, 1-sentence definitive final goodbye statement (e.g. wishing them a great day or to keep practicing). ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK "ප්‍රශ්න තියෙනවද?" OR "කරමුද?". Then stop speaking.'
                     : 'The call is terminating right now. Speak a warm, 1-sentence definitive final goodbye statement (e.g. wishing them a great day or to keep practicing). ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK ANY QUESTION. Then stop speaking.'),

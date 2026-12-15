@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, usePathname } from 'expo-router';
+import { useKeepAwake } from 'expo-keep-awake';
 import { Feather } from '@expo/vector-icons';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { AmbientGlow } from '@/components/call/ambient-glow';
@@ -52,6 +53,7 @@ import { openPremiumSheet, openHintPacksSheet, PremiumStore } from '@/services/s
 import { billingApi } from '@/services/payment/billing-api';
 
 function CallScreenInner() {
+  useKeepAwake();
   const params = useLocalSearchParams<{
     phone?: string;
     name?: string;
