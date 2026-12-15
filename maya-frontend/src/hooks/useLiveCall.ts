@@ -124,6 +124,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const [previousSubtitles, setPreviousSubtitles] = useState<string>('');
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const isMutedRef = useRef<boolean>(false);
+  const hangupMutedRef = useRef<boolean>(false);
   const [feedbackVisible, setFeedbackVisible] = useState<boolean>(false);
   const [feedbackData, setFeedbackData] = useState<GrammarFeedbackData | null>(null);
   const [tokens, setTokens] = useState({ textIn: 0, audioIn: 0, audioOut: 0, textOut: 0, thoughtsTokens: 0, total: 0, costLkr: 0 });
@@ -393,7 +394,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           transportRef.current?.sendSessionMeta?.({
             disconnectReason: 'browser_tab_closed',
             micPermission: micPermissionRef.current,
-            micMuted: isHardwareMutedRef.current || isMutedRef.current,
+            micMuted: isHardwareMutedRef.current || (isMutedRef.current && !hangupMutedRef.current),
             hasUserSpoken: hasUserSpokenRef.current || userSpeakingSecondsRef.current > 0.5,
             guideStatus: guideStatusRef.current,
           });
@@ -1698,7 +1699,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       transportRef.current.sendSessionMeta?.({
         disconnectReason: disconnectReasonRef.current,
         micPermission: micPermissionRef.current,
-        micMuted: isHardwareMutedRef.current || isMutedRef.current,
+        micMuted: isHardwareMutedRef.current || (isMutedRef.current && !hangupMutedRef.current),
         hasUserSpoken: hasUserSpokenRef.current || userSpeakingSecondsRef.current > 0.5,
         guideStatus: guideStatusRef.current,
       });
@@ -1956,7 +1957,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             durationSeconds: secs,
             disconnectReason: disconnectReasonRef.current,
             micPermission: micPermissionRef.current,
-            micMuted: isHardwareMutedRef.current || isMutedRef.current,
+            micMuted: isHardwareMutedRef.current || (isMutedRef.current && !hangupMutedRef.current),
             hasUserSpoken: hasUserSpokenRef.current || userSpeakingSecondsRef.current > 0.5,
             guideStatus: guideStatusRef.current,
             tokensUsed: {
@@ -2033,6 +2034,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const toggleMute = useCallback(() => {
     setIsMuted((prev) => {
       const next = !prev;
+      hangupMutedRef.current = false;
       isMutedRef.current = next;
       if (next) {
         console.log('[useLiveCall] User muted mic -> sending audioStreamEnd');
@@ -2092,6 +2094,9 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     }
 
     // 1. Immediately mute mic so user speech stops streaming and echo is clamped
+    if (!isMutedRef.current) {
+      hangupMutedRef.current = true;
+    }
     isMutedRef.current = true;
     setIsMuted(true);
 

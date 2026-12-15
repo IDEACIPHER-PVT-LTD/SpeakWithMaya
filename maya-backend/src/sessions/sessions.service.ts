@@ -279,6 +279,55 @@ export class SessionsService {
     }
     throw lastError;
   }
+
+  /**
+   * Fallback transcription when Gemini Live emits model audio chunks with empty
+   * `outputAudioTranscription` (so subtitles and history still show Maya's words).
+   */
+  async transcribeModelTurnPcm(pcm24k: Buffer, isSinhala: boolean): Promise<string> {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || !pcm24k || pcm24k.length < 4800) return '';
+    try {
+      const wav = Buffer.alloc(44 + pcm24k.length);
+      wav.write('RIFF', 0);
+      wav.writeUInt32LE(36 + pcm24k.length, 4);
+      wav.write('WAVEfmt ', 8);
+      wav.writeUInt32LE(16, 16);
+      wav.writeUInt16LE(1, 20);
+      wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(24000, 24);
+      wav.writeUInt32LE(48000, 28);
+      wav.writeUInt16LE(2, 32);
+      wav.writeUInt16LE(16, 34);
+      wav.write('data', 36);
+      wav.writeUInt32LE(pcm24k.length, 40);
+      pcm24k.copy(wav, 44);
+
+      const prompt = isSinhala
+        ? 'Transcribe the exact spoken words in this audio (natural Sinhala in Sinhala script and English words in English). Return ONLY the exact spoken transcript, nothing else.'
+        : 'Transcribe the exact spoken words in this audio. Return ONLY the exact spoken transcript, nothing else.';
+
+      const res = await this.generateWithFlashFallback(
+        apiKey,
+        'ModelTurnTranscribe',
+        [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
+              { text: prompt },
+            ],
+          },
+        ],
+        { temperature: 0 },
+        { timeoutMs: QUICK_FLASH_CALL_TIMEOUT_MS },
+      );
+      return String(res?.text || '').trim();
+    } catch (err: any) {
+      this.logger.warn(`[SessionsService] ModelTurnTranscribe fallback failed: ${err?.message}`);
+      return '';
+    }
+  }
   private readonly usdToLkr = Number(process.env.USD_TO_LKR) || 308.50;
   private readonly activeSessions = new BoundedMap<string, { userId?: string; userName?: string; model?: string; topic?: string; scenarioId?: string; languageMode?: string; sinhalaStyle?: string; roadmapLevelId?: string }>(2000);
   private readonly recentDiagnostics = new Map<string, SessionDiagnosticsRecord>();

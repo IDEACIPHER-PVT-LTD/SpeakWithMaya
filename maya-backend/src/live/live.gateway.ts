@@ -2799,8 +2799,10 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         state.currentUserTurnAudioChunks = [];
 
         // Commit isolated model turn audio
+        let capturedModelTurnBuffer: Buffer | null = null;
         if (state.currentModelTurnAudioChunks.length > 0) {
           const modelTurnBuffer = Buffer.concat(state.currentModelTurnAudioChunks);
+          capturedModelTurnBuffer = modelTurnBuffer;
           const currentTurnIdx = state.modelTurnCount;
           state.modelTurnAudioMap.set(currentTurnIdx, modelTurnBuffer);
           state.chronologicalAudioTurns.push({
@@ -2835,15 +2837,40 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         const effectiveModelText =
           modelText ||
           state.greetingTranscriptReceived.trim() ||
-          (isGreetingTurn ? '(audio greeting)' : (state.currentModelTurnAudioChunks.length > 0 ? '(audio response)' : ''));
+          (isGreetingTurn ? '(audio greeting)' : (capturedModelTurnBuffer ? '(audio response)' : ''));
+        let pushedModelTurn: { role: 'user' | 'model'; text: string; timestamp: string } | null = null;
         if (effectiveModelText) {
-          state.authoritativeTurns.push({
+          pushedModelTurn = {
             role: 'model',
             text: effectiveModelText,
             timestamp: new Date().toISOString(),
-          });
+          };
+          state.authoritativeTurns.push(pushedModelTurn);
         }
         this.sessionsService.setAuthoritativeTurns(state.sessionId, state.authoritativeTurns);
+
+        // If Gemini sent audio without any outputAudioTranscription text, rescue the transcript via Flash
+        // so subtitles and session history show Maya's real words instead of blank / "(audio greeting)".
+        if (!modelText && !state.greetingTranscriptReceived.trim() && capturedModelTurnBuffer && capturedModelTurnBuffer.length >= 4800) {
+          const bufToTranscribe = capturedModelTurnBuffer;
+          const targetTurn = pushedModelTurn;
+          const isSi = this.sessionsService.isSinhalaSession(state.dto || {});
+          void this.sessionsService.transcribeModelTurnPcm(bufToTranscribe, isSi).then((rescued) => {
+            if (!rescued) return;
+            if (targetTurn) {
+              targetTurn.text = rescued;
+              this.sessionsService.setAuthoritativeTurns(state.sessionId, state.authoritativeTurns);
+            }
+            this.addSessionLog(state, 'transcript_rescued_via_flash', rescued.slice(0, 80));
+            if (!this.isSocketGone(client)) {
+              this.safeSendToClient(state, JSON.stringify({
+                type: 'transcript',
+                role: 'model',
+                text: rescued,
+              }));
+            }
+          });
+        }
 
         // Turn fully complete: clear accumulators & response watchdogs for the next conversational exchange
         this.clearResponseWatchdogTimers(state);
