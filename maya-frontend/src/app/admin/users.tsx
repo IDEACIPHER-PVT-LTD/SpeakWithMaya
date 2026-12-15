@@ -478,7 +478,7 @@ export default function AdminUsersScreen() {
   const [isTestAccountsModalOpen, setIsTestAccountsModalOpen] = useState(false);
   const [newTestName, setNewTestName] = useState('');
   const [newTestPhone, setNewTestPhone] = useState('+94');
-  const [newTestPlan, setNewTestPlan] = useState<'starter' | 'basic' | 'pro' | 'premium' | 'unlimited'>('unlimited');
+  const [newTestPlan, setNewTestPlan] = useState<'starter' | 'premium'>('premium');
   const [newTestMinutes, setNewTestMinutes] = useState('9999');
   const [isCreatingTestAccount, setIsCreatingTestAccount] = useState(false);
   const [deletingTestAccountId, setDeletingTestAccountId] = useState<string | null>(null);
@@ -519,13 +519,10 @@ export default function AdminUsersScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testAccountsKey]);
 
-  const handleSelectTestPlan = (p: 'starter' | 'basic' | 'pro' | 'premium' | 'unlimited') => {
+  const handleSelectTestPlan = (p: 'starter' | 'premium') => {
     setNewTestPlan(p);
     if (p === 'starter') setNewTestMinutes('15');
-    else if (p === 'basic') setNewTestMinutes('45');
-    else if (p === 'pro') setNewTestMinutes('120');
-    else if (p === 'premium') setNewTestMinutes('300');
-    else if (p === 'unlimited') setNewTestMinutes('9999');
+    else setNewTestMinutes('9999');
   };
 
   const handleCreateTestAccount = async () => {
@@ -560,7 +557,7 @@ export default function AdminUsersScreen() {
           name: newTestName.trim(),
           phoneNumber: newTestPhone.trim(),
           plan: newTestPlan,
-          minutesBalance: parseInt(newTestMinutes, 10) || (newTestPlan === 'unlimited' ? 9999 : 120),
+          minutesBalance: parseInt(newTestMinutes, 10) || (newTestPlan === 'premium' ? 9999 : 15),
         }),
       });
 
@@ -571,7 +568,7 @@ export default function AdminUsersScreen() {
         );
         setNewTestName('');
         setNewTestPhone('+94');
-        setNewTestPlan('unlimited');
+        setNewTestPlan('premium');
         setNewTestMinutes('9999');
         fetchTestAccounts();
         fetchUsers();
@@ -2553,7 +2550,7 @@ export default function AdminUsersScreen() {
                 <View style={{ marginTop: 12 }}>
                   <Text style={styles.formLabel}>Assigned Plan Tier</Text>
                   <View style={styles.tierSelectRow}>
-                    {(['starter', 'basic', 'pro', 'premium', 'unlimited'] as const).map((p) => {
+                    {(['starter', 'premium'] as const).map((p) => {
                       const isActive = newTestPlan === p;
                       return (
                         <Pressable
@@ -2581,7 +2578,7 @@ export default function AdminUsersScreen() {
                     placeholder="9999"
                     placeholderTextColor="#94a3b8"
                   />
-                  <Text style={styles.formHint}>Unlimited plans default to 9,999 practice minutes.</Text>
+                  <Text style={styles.formHint}>Premium plans get unlimited minutes (9,999) and hints (9,999). Starter gets 15 min/day and 2 hints/call.</Text>
                 </View>
 
                 <View style={{ alignItems: 'flex-end', marginTop: 14 }}>
