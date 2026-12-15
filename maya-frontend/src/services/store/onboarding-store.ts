@@ -22,6 +22,12 @@ export interface UserSessionData {
   dailyGoalMinutes?: number | null;
   aiCorrectionMode?: 'let_me_speak' | 'keep_on_track' | 'correct_instantly' | string | null;
   languageMode?: 'english_only' | 'sinhala_support' | 'deep_guidance' | string | null;
+  callSettings?: {
+    speakingSpeed?: 0.85 | 1 | 1.15;
+    showSubtitles?: boolean;
+    micSensitivity?: 'quiet' | 'noisy';
+    soundEffectsEnabled?: boolean;
+  } | null;
   isTestAccount?: boolean;
   lastActiveStep?: string | null;
   isCompleted?: boolean;

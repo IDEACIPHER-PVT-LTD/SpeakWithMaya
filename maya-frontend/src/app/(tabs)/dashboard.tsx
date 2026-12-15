@@ -893,20 +893,27 @@ function DashboardScreen() {
                             : 'Jump into a real-time conversation with your AI English partner.'}
                       </Text>
 
-                      <View style={styles.resumeButtonRow}>
+                      <View style={[styles.resumeButtonRow, !isDesktop && styles.resumeButtonRowMobile]}>
                         <Pressable
                           ref={startTourRef}
                           style={({ pressed }) => [
                             styles.startTalkingButton,
-                            styles.resumeActionButton,
                             isDesktop && styles.startTalkingButtonDesktop,
+                            styles.resumeActionButton,
+                            !isDesktop && styles.resumeButtonMobileCompact,
                             pressed && styles.startTalkingPressed,
                           ]}
                           onPress={handleResumeTalking}
                           accessibilityRole="button"
                           accessibilityLabel={`Resume ${activeConversation.scenarioTitle} with Maya`}
                         >
-                          <Text style={[styles.startTalkingText, isDesktop && styles.startTalkingTextDesktop]}>
+                          <Text
+                            style={[
+                              styles.startTalkingText,
+                              isDesktop && styles.startTalkingTextDesktop,
+                              !isDesktop && styles.resumeButtonTextMobile,
+                            ]}
+                          >
                             Resume Practice
                           </Text>
                         </Pressable>
@@ -914,14 +921,24 @@ function DashboardScreen() {
                         <Pressable
                           style={({ pressed }) => [
                             styles.resumeStartNewButton,
-                            pressed && { opacity: 0.7 },
+                            isDesktop && styles.resumeStartNewButtonDesktop,
+                            !isDesktop && styles.resumeButtonMobileCompact,
+                            pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] },
                           ]}
-                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                           onPress={handleStartTalking}
                           accessibilityRole="button"
                           accessibilityLabel="Start fresh conversation"
                         >
-                          <Text style={styles.resumeStartNewText}>New Conversation</Text>
+                          <Ionicons name="add-circle-outline" size={isDesktop ? 17 : 14} color="#0052FF" />
+                          <Text
+                            style={[
+                              styles.resumeStartNewText,
+                              isDesktop && styles.resumeStartNewTextDesktop,
+                              !isDesktop && styles.resumeButtonTextMobile,
+                            ]}
+                          >
+                            New Conversation
+                          </Text>
                         </Pressable>
                       </View>
                     </>
@@ -2109,25 +2126,62 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginTop: 16,
+    marginTop: 18,
     flexWrap: 'nowrap',
+  },
+  resumeButtonRowMobile: {
+    gap: 8,
+    marginTop: 14,
+  },
+  resumeButtonMobileCompact: {
+    height: 40,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+  },
+  resumeButtonTextMobile: {
+    fontSize: 12.5,
   },
   resumeActionButton: {
     marginTop: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    height: 44,
-    borderRadius: 12,
+    justifyContent: 'center',
+    paddingHorizontal: 20,
   },
   resumeStartNewButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 4,
+    marginTop: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: '0px 2px 6px rgba(15, 23, 42, 0.06)' } as any)
+      : {
+          shadowColor: '#0F172A',
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: 0.06,
+          shadowRadius: 6,
+          elevation: 1,
+        }),
+  },
+  resumeStartNewButtonDesktop: {
+    height: 46,
+    borderRadius: 14,
+    paddingHorizontal: 24,
   },
   resumeStartNewText: {
-    ...fontStyle('outfit', 'bold'),
-    fontSize: 13,
+    ...fontStyle('outfit', 'semiBold'),
+    fontSize: 13.5,
     color: '#0052FF',
+  },
+  resumeStartNewTextDesktop: {
+    fontSize: 14.5,
   },
 });
 

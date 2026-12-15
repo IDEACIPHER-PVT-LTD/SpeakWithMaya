@@ -396,6 +396,7 @@ class AuthService {
             dailyGoalMinutes: data.profile.daily_goal_minutes,
             aiCorrectionMode: data.profile.ai_correction_mode || 'keep_on_track',
             languageMode: data.profile.language_mode || 'english_only',
+            callSettings: data.profile.call_settings || undefined,
             lastActiveStep: onboarding.lastActiveStep,
             createdAt: data.profile.created_at,
             isCompleted: onboarding.isCompleted,

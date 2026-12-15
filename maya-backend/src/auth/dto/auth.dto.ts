@@ -90,6 +90,26 @@ export class BaselineScoresDto {
   pronunciation?: number;
 }
 
+export class CallSettingsDto {
+  @IsOptional()
+  @IsNumber()
+  @IsIn([0.85, 1, 1.15])
+  speakingSpeed?: 0.85 | 1 | 1.15;
+
+  @IsOptional()
+  @IsBoolean()
+  showSubtitles?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['quiet', 'noisy'])
+  micSensitivity?: 'quiet' | 'noisy';
+
+  @IsOptional()
+  @IsBoolean()
+  soundEffectsEnabled?: boolean;
+}
+
 export class SavePreferencesDto {
   @IsOptional()
   @IsString()
@@ -146,6 +166,11 @@ export class SavePreferencesDto {
   @ValidateNested()
   @Type(() => BaselineScoresDto)
   baselineScores?: BaselineScoresDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CallSettingsDto)
+  callSettings?: CallSettingsDto;
 }
 
 export class UpgradePlanDto {
@@ -423,6 +448,10 @@ export class UpdateAppConfigDto {
   @IsOptional()
   @IsBoolean()
   onboardingAudiosEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  proactiveAudioEnabled?: boolean;
 
   @IsOptional()
   @IsNumber()
