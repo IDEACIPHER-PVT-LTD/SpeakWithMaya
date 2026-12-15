@@ -1,6 +1,7 @@
-import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontStyle } from '@/theme/fonts';
 import type { InboxItem } from '@/services/notifications/inbox-model';
 import { InboxList } from './inbox-list';
@@ -19,11 +20,56 @@ export function NotificationsSheet({
   onReadAll: () => void;
   onPress: (item: InboxItem) => void;
 }) {
+  const anim = useRef(new Animated.Value(0)).current;
+  const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    if (visible) {
+      anim.setValue(0);
+      Animated.spring(anim, {
+        toValue: 1,
+        tension: 65,
+        friction: 11,
+        useNativeDriver: Platform.OS !== 'web',
+      }).start();
+    }
+  }, [visible, anim]);
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent statusBarTranslucent animationType="none" onRequestClose={onClose}>
       <View style={styles.root}>
-        <Pressable style={[StyleSheet.absoluteFill, styles.backdrop]} onPress={onClose} accessibilityLabel="Close notifications" />
-        <View style={styles.sheet} accessibilityViewIsModal accessibilityLabel="Notifications">
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            styles.backdrop,
+            {
+              opacity: anim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, 1],
+                extrapolate: 'clamp',
+              }),
+            },
+          ]}
+        >
+          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close notifications" />
+        </Animated.View>
+        <Animated.View
+          style={[
+            styles.sheet,
+            {
+              transform: [
+                {
+                  translateY: anim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [680, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
+          accessibilityViewIsModal
+          accessibilityLabel="Notifications"
+        >
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.title} accessibilityRole="header">
@@ -38,10 +84,13 @@ export function NotificationsSheet({
               </Pressable>
             </View>
           </View>
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}
+          >
             <InboxList items={items} onPress={onPress} />
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -49,18 +98,13 @@ export function NotificationsSheet({
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { backgroundColor: 'rgba(15,23,42,0.45)' },
+  backdrop: { backgroundColor: 'rgba(15,23,42,0.38)' },
   sheet: {
     height: 640,
     maxHeight: '92%',
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    shadowColor: '#000',
-    shadowOpacity: 0.16,
-    shadowRadius: 28,
-    shadowOffset: { width: 0, height: -12 },
-    elevation: 16,
   },
   handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: '#E2E8F0', marginTop: 10 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 14, paddingHorizontal: 20, paddingBottom: 4 },

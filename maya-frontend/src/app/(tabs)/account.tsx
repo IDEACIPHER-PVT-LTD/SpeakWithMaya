@@ -938,7 +938,8 @@ function AccountScreen() {
         <Modal
           visible={isEditProfileModalOpen}
           transparent
-          animationType={isPhone ? 'slide' : 'fade'}
+          statusBarTranslucent
+          animationType="fade"
           onRequestClose={() => setIsEditProfileModalOpen(false)}
         >
           <View style={[styles.modalOverlay, isPhone && styles.modalOverlaySheet]}>
@@ -1298,7 +1299,8 @@ function AccountScreen() {
         <Modal
           visible={isLanguageModalOpen}
           transparent
-          animationType={isPhone ? 'slide' : 'fade'}
+          statusBarTranslucent
+          animationType="fade"
           onRequestClose={() => setIsLanguageModalOpen(false)}
         >
           <View style={[styles.modalOverlay, isPhone && styles.modalOverlaySheet]}>
@@ -1374,7 +1376,8 @@ function AccountScreen() {
         <Modal
           visible={isComplaintModalOpen}
           transparent
-          animationType={isPhone ? 'slide' : 'fade'}
+          statusBarTranslucent
+          animationType="fade"
           onRequestClose={() => setIsComplaintModalOpen(false)}
         >
           <View style={[styles.modalOverlay, isPhone && styles.modalOverlaySheet]}>
@@ -1451,7 +1454,8 @@ function AccountScreen() {
         <Modal
           visible={isReactivateSelectionModalOpen}
           transparent
-          animationType={isPhone ? 'slide' : 'fade'}
+          statusBarTranslucent
+          animationType="fade"
           onRequestClose={() => setIsReactivateSelectionModalOpen(false)}
         >
           <View style={[styles.modalOverlay, isPhone && styles.modalOverlaySheet]}>

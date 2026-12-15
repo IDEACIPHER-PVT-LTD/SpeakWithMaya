@@ -38,6 +38,7 @@ export function SendMessageModal({ visible, stacked, onClose, onSent }: { visibl
   const [link, setLink] = useState('');
   const [kind, setKind] = useState<'news' | 'offer'>('news');
   const [email, setEmail] = useState(false);
+  const [isTest, setIsTest] = useState(false);
   const [who, setWho] = useState<Who>('active');
   const [plan, setPlan] = useState<PlanFilter>('all');
   const [days, setDays] = useState('14');
@@ -94,12 +95,17 @@ export function SendMessageModal({ visible, stacked, onClose, onSent }: { visibl
         type: 'warning',
       });
       if (!ok) return;
-      const r = await notificationsAdminApi.send({ title: title.trim(), body: body.trim(), link: link || undefined, kind, email, audience: a });
+      const r = await notificationsAdminApi.send({ title: title.trim(), body: body.trim(), link: link || undefined, kind, email, isTest, audience: a });
       setTitle('');
       setBody('');
       setCount(null);
       onSent();
-      await mayaAlert.success(`Queued for ${r.learners} learner${r.learners === 1 ? '' : 's'}. They're reached within a minute or so; progress shows under Sent.`, 'Sent');
+      await mayaAlert.success(
+        isTest
+          ? `Test notification queued for ${r.learners} learner${r.learners === 1 ? '' : 's'}. It won't appear in Sent messages.`
+          : `Queued for ${r.learners} learner${r.learners === 1 ? '' : 's'}. They're reached within a minute or so; progress shows under Sent.`,
+        'Sent',
+      );
     } catch (e: any) {
       setError(e?.message || 'Could not send.');
     } finally {
@@ -145,6 +151,9 @@ export function SendMessageModal({ visible, stacked, onClose, onSent }: { visibl
           </Field>
           <Field label="Email" hint={email ? `From ${EMAIL_FROM[kind]}, Only to learners with an email address who haven’t turned these emails off; at most 2 such emails a week each.` : 'Off: in the app and by push only.'}>
             <Toggle on={email} onPress={() => setEmail(!email)} label="Also send by email" />
+          </Field>
+          <Field label="Test notification" hint={isTest ? 'On: sends as usual for testing, without showing under Sent messages.' : 'Off: recorded in Sent messages.'}>
+            <Toggle on={isTest} onPress={() => setIsTest(!isTest)} label="Hide from Sent messages" />
           </Field>
         </View>
 

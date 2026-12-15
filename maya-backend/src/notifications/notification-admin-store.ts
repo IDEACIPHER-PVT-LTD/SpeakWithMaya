@@ -84,6 +84,7 @@ export interface NotificationAdminStore {
   insertSend(row: Omit<AdminSendRow, 'id'>, by: string, userIds: string[]): Promise<string>;
   /** Newest first. */
   listSends(limit: number): Promise<AdminSendRow[]>;
+  deleteSend(id: string): Promise<boolean>;
   sendsByIds(ids: string[]): Promise<AdminSendRow[]>;
   /** Moves up to `limit` waiting learners to 'sending' (claimed now). Two servers never get the same learner. */
   claimTargets(now: Date, limit: number): Promise<SendTarget[]>;

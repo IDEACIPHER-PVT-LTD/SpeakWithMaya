@@ -83,7 +83,7 @@ export function YourWeekHost() {
   );
 
   return (
-    <Modal visible transparent animationType={isDesktop ? 'fade' : 'slide'} onRequestClose={close}>
+    <Modal visible transparent statusBarTranslucent animationType="fade" onRequestClose={close}>
       <View style={[styles.root, isDesktop && styles.rootDesktop]}>
         <Pressable style={[StyleSheet.absoluteFill, styles.backdrop]} onPress={close} accessibilityLabel="Close your week" />
         {isDesktop ? (
@@ -107,7 +107,7 @@ export function YourWeekHost() {
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   rootDesktop: { flexDirection: 'row', justifyContent: 'flex-end' },
-  backdrop: { backgroundColor: 'rgba(15,23,42,0.45)' },
+  backdrop: { backgroundColor: 'rgba(15,23,42,0.38)' },
   sheet: {
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 28,
@@ -116,11 +116,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingBottom: 28,
     gap: 14,
-    shadowColor: '#000',
-    shadowOpacity: 0.16,
-    shadowRadius: 28,
-    shadowOffset: { width: 0, height: -12 },
-    elevation: 16,
   },
   panel: {
     width: 440,

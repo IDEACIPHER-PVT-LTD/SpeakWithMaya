@@ -233,6 +233,14 @@ export class SupabaseNotificationAdminStore implements NotificationAdminStore {
     return ((data as any[]) ?? []).map(toSend);
   }
 
+  async deleteSend(id: string): Promise<boolean> {
+    const { error: targetErr } = await this.db.from(TARGETS).delete().eq('send_id', id);
+    this.check('deleteSend targets', targetErr);
+    const { data, error } = await this.db.from('notification_admin_sends').delete().eq('id', id).select('id');
+    this.check('deleteSend', error);
+    return ((data as unknown[]) ?? []).length > 0;
+  }
+
   async sendStats(ids: string[]): Promise<Map<string, SendStats>> {
     const out = new Map<string, SendStats>(ids.map((i) => [i, { pushed: 0, opened: 0, waiting: 0, failed: 0, expired: 0 }]));
     // Queue numbers: counted, not fetched, so a send to many learners stays one small query each.
