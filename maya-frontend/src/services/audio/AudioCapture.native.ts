@@ -45,7 +45,11 @@ export class NativeAudioCapture implements IAudioCapture {
     try {
       const perm = await requestRecordingPermissionsAsync();
       if (!perm.granted) {
-        throw new Error('Microphone permission was not granted');
+        const err = new Error(
+          `Microphone permission was not granted (canAskAgain=${Boolean(perm.canAskAgain)})`,
+        ) as Error & { canAskAgain?: boolean };
+        err.canAskAgain = Boolean(perm.canAskAgain);
+        throw err;
       }
 
       await setAudioModeAsync({
@@ -88,6 +92,7 @@ export class NativeAudioCapture implements IAudioCapture {
               clearTimeout(this.firstBufferTimer);
               this.firstBufferTimer = null;
             }
+            this.callbacks?.onDiagnostic?.('mic_first_buffer', `bytes=${pcmData.byteLength}`);
           }
 
           // CRITICAL: Copy the NativeArrayBuffer into a regular JS ArrayBuffer immediately.
@@ -118,6 +123,7 @@ export class NativeAudioCapture implements IAudioCapture {
         this.firstBufferTimer = null;
         if (this.isRec && !this.hasReceivedBuffer) {
           console.warn(`[${getLogTimestamp()}] [NativeAudioCapture] ⚠️ No audio buffers received within 2500ms of start`);
+          this.callbacks?.onDiagnostic?.('mic_no_buffers_2500ms');
         }
       }, 2500);
 

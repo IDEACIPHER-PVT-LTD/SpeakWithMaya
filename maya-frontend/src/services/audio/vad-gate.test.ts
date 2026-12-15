@@ -95,4 +95,15 @@ describe('vad-gate', () => {
     expect(events).toEqual(['start', 'end']);
     expect(sent.length).toBe(before);
   });
+
+  it('does not let Maya speaker echo raise noiseFloor and block subsequent normal speech', () => {
+    const { events, feed, setOutputPlaying } = setup(100);
+    // Long speaker echo while Maya is talking (RMS 0.04 would raise noiseFloor to ~0.032 -> threshold ~0.07)
+    setOutputPlaying(true);
+    feed(10000, 0.04);
+    setOutputPlaying(false);
+    // Normal-volume learner speech (RMS 0.035) should still trigger voice start
+    feed(300, 0.035);
+    expect(events).toEqual(['start']);
+  });
 });

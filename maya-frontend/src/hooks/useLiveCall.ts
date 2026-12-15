@@ -209,6 +209,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const getVoiceLevels = useCallback(() => voiceLevelsRef.current, []);
   const [isPermissionModalVisible, setIsPermissionModalVisible] = useState<boolean>(false);
   const [permissionErrorType, setPermissionErrorType] = useState<MicPermissionErrorType>(null);
+  const [permissionCanAskAgain, setPermissionCanAskAgain] = useState<boolean>(false);
   const [missionReport, setMissionReport] = useState<MissionReportData | null>(null);
   const [isSlowResponse, setIsSlowResponse] = useState<boolean>(false);
   const [lastTurnLatencyMs, setLastTurnLatencyMs] = useState<number | null>(null);
@@ -234,10 +235,17 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   /** The learner finished a turn and Maya's reply has not started yet (drives the "thinking" orb). */
   const [isAwaitingReply, setIsAwaitingReply] = useState<boolean>(false);
   const greetingBufferedMsRef = useRef(0);
+  const tryMarkGreetingReady = () => {
+    const hasAudio = greetingBufferedMsRef.current >= GREETING_READY_MS || isInitialGreetingTurnCompleteRef.current;
+    const hasTranscript = initialGreetingTranscriptRef.current.trim().length > 0;
+    if (hasAudio && hasTranscript) {
+      setGreetingReady(true);
+    }
+  };
   const markGreetingBuffered = (ms: number) => {
     if (greetingBufferedMsRef.current >= GREETING_READY_MS) return;
     greetingBufferedMsRef.current += ms;
-    if (greetingBufferedMsRef.current >= GREETING_READY_MS) setGreetingReady(true);
+    tryMarkGreetingReady();
   };
   const isInitialGreetingHeldRef = useRef<boolean>(true);
   const isInitialGreetingTurnCompleteRef = useRef<boolean>(false);
@@ -819,6 +827,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             transportRef.current.sendSessionMeta({ micMuted: isMuted });
           }
         },
+        onDiagnostic: (event: string, detail?: string) => reportCallEvent(event, detail),
         onUserSpeechDetected: () => {
           hasUserSpokenRef.current = true;
           if (transportRef.current?.sendSessionMeta) {
@@ -940,6 +949,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       micPermissionRef.current = 'granted';
       setIsPermissionModalVisible(false);
       setPermissionErrorType(null);
+      setPermissionCanAskAgain(false);
 
       // Compute rolling text memory from recent conversation turns to preserve context
       const turnsMemory = turnsRef.current
@@ -1156,6 +1166,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
                     ? initialGreetingTranscriptRef.current + text
                     : initialGreetingTranscriptRef.current + ' ' + text)
                 : text;
+              tryMarkGreetingReady();
               return;
             }
 
@@ -1167,7 +1178,9 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
               if (!currentModelTextRef.current.trim()) {
                 currentModelTextRef.current = cleaned;
                 setSubtitles(cleaned);
+                speechSyncRef.current.startTurn();
                 speechSyncRef.current.updateWords(cleaned.split(/\s+/).filter(Boolean));
+                speechSyncRef.current.endTurn();
               }
               const lastTurn = turnsRef.current[turnsRef.current.length - 1];
               if (lastTurn && lastTurn.role === 'model' && (!lastTurn.text || lastTurn.text === '(audio greeting)' || lastTurn.text === '(audio response)')) {
@@ -1255,11 +1268,10 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           onTurnComplete: (data?: { userText?: string; modelText?: string }) => {
             if (isInitialGreetingHeldRef.current) {
               isInitialGreetingTurnCompleteRef.current = true;
-              // A very short greeting is complete before reaching the threshold: it is ready
-              setGreetingReady(true);
               if (data?.modelText && !initialGreetingTranscriptRef.current) {
                 initialGreetingTranscriptRef.current = data.modelText;
               }
+              tryMarkGreetingReady();
               console.log(
                 `[useLiveCall] ⏳ [Greeting Turn Complete While Held] Buffered ${initialGreetingBufferRef.current.length} audio chunks & transcript ("${(initialGreetingTranscriptRef.current || '').slice(0, 60)}") until releaseGreeting()`,
               );
@@ -1641,6 +1653,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
         setIsPermissionModalVisible(true);
       } else if (isNotAllowed) {
         micPermissionRef.current = 'denied';
+        setPermissionCanAskAgain(err?.canAskAgain === true);
         setPermissionErrorType('denied');
         setIsPermissionModalVisible(true);
       } else if (isUnsupported) {
@@ -2016,11 +2029,11 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
 
         if (finishRes.ok) {
           const finishData = await finishRes.json().catch(() => null);
-          // XP is now stored on the server: refresh stats everywhere right away
-          notifyStatsChanged();
           if (!options.isIntroCall && finishData && typeof finishData.remainingMinutes === 'number') {
             OnboardingStore.updateMinutesBalance(finishData.remainingMinutes);
           }
+          // XP is now stored on the server: refresh stats everywhere right away
+          notifyStatsChanged();
           // Server-authoritative XP: what the call actually added to the learner's total
           // (practice / level pass / failed attempt / replay) + the streak bonus. The report and the
           // complete screen switch to this exact number, so they always match the dashboard.
@@ -2301,6 +2314,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     getVoiceLevels,
     isPermissionModalVisible,
     permissionErrorType,
+    permissionCanAskAgain,
     setIsPermissionModalVisible,
     closePermissionModal,
     requestMicrophoneAndStart,

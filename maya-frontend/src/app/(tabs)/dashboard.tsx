@@ -312,6 +312,13 @@ function DashboardScreen() {
 
   const store = useOnboardingStore();
   const stats = useUserStats();
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (isFocused) {
+      void stats.refreshStats();
+    }
+  }, [isFocused, stats.refreshStats]);
   const premiumState = usePremiumState();
   const xpCelebration = useXpCelebration(stats.xpSnapshot, stats.refreshStats, true);
   const xpGainSignal = useMemo(() => xpDockSignal(xpCelebration), [xpCelebration.runId, xpCelebration.gain]);

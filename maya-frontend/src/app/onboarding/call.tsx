@@ -672,9 +672,9 @@ function CallScreenInner() {
     return () => stopConnectingToneRef.current?.(0);
   }, []);
 
-  // Wait for Maya's voice, not just the connection. If her greeting is slow, give up waiting
-  // after GREETING_WAIT_MAX_MS so the screen never looks stuck.
-  const GREETING_WAIT_MAX_MS = 8000;
+  // Wait for Maya's voice + transcript, not just the connection. If her greeting or Flash fallback
+  // is slow, give up waiting after GREETING_WAIT_MAX_MS so the screen never looks stuck.
+  const GREETING_WAIT_MAX_MS = 14000;
   const [greetingWaitExpired, setGreetingWaitExpired] = useState(false);
   const connectedAtRef = useRef<number | null>(null);
   const callIsUp = liveCall.isConnected || (liveCall.status !== 'connecting' && liveCall.status !== 'idle');
@@ -1479,6 +1479,7 @@ function CallScreenInner() {
         }}
         onAllow={liveCall.requestMicrophoneAndStart}
         errorType={liveCall.permissionErrorType}
+        canAskAgain={liveCall.permissionCanAskAgain}
       />
 
       {/* Force End Call Confirmation Popup */}
