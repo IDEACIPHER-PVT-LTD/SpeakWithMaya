@@ -20,6 +20,7 @@ export class NativeAudioCapture implements IAudioCapture {
   private callbacks: AudioCaptureCallbacks | null = null;
   private networkQuality: 'good' | 'fair' | 'poor' = 'good';
   private gate: VadGate | null = null;
+  private passthrough: boolean = false;
   private firstBufferTimer: ReturnType<typeof setTimeout> | null = null;
   private hasReceivedBuffer: boolean = false;
   private restartCount: number = 0;
@@ -77,6 +78,7 @@ export class NativeAudioCapture implements IAudioCapture {
         log: (message) => console.log(`[${getLogTimestamp()}] 🎤 [VAD] ${message}`),
       });
       this.gate.setNetworkQuality(this.networkQuality);
+      this.gate.setPassthrough(this.passthrough);
 
       this.bufferSub = stream.addListener('audioStreamBuffer', (event: any) =>
         traceCallback('capture.audioBuffer', () => {
@@ -205,6 +207,11 @@ export class NativeAudioCapture implements IAudioCapture {
   setNetworkQuality(quality: 'good' | 'fair' | 'poor'): void {
     this.networkQuality = quality;
     this.gate?.setNetworkQuality(quality);
+  }
+
+  setPassthrough(enabled: boolean): void {
+    this.passthrough = enabled;
+    this.gate?.setPassthrough(enabled);
   }
 }
 

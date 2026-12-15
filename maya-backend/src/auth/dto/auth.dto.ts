@@ -425,6 +425,10 @@ export class UpdateAppConfigDto {
   onboardingAudiosEnabled?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  proactiveAudioEnabled?: boolean;
+
+  @IsOptional()
   @IsNumber()
   telcoDailyPriceLkr?: number;
 

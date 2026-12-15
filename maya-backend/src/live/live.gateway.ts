@@ -198,6 +198,8 @@ interface ClientSessionState {
   wrapupNoticeSent?: boolean;
   /** Server-side fallback that sends the goodbye notice if the client cue never arrives. */
   wrapupTimer?: ReturnType<typeof setTimeout> | null;
+  /** When true, uses Gemini server-side VAD + proactiveAudio instead of manual activityStart/activityEnd. */
+  proactiveAudio?: boolean;
 }
 
 interface PersistentSessionAudioState {
@@ -285,6 +287,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly pendingFinalizeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private static readonly SESSION_STATE_TTL_MS = 2 * 60 * 1000;
   private readonly ai: GoogleGenAI;
+  private readonly aiAlpha: GoogleGenAI;
   private readonly liveModel: string;
 
   constructor(
@@ -293,6 +296,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
   ) {
     const apiKey = process.env.GEMINI_API_KEY || '';
     this.ai = new GoogleGenAI({ apiKey, apiVersion: GENAI_API_VERSION });
+    this.aiAlpha = new GoogleGenAI({ apiKey, apiVersion: 'v1alpha' });
     this.liveModel = process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live';
 
     // Lets the orphan-session cron skip calls that are still running on this process.
@@ -1635,6 +1639,20 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
+      // Proactive Audio mode: stream audio continuously to Gemini server-side VAD without manual activityStart/activityEnd
+      if (state.proactiveAudio) {
+        if (!buffer || buffer.length === 0) return;
+        this.clearIdleFollowUp(state);
+        state.currentUserTurnAudioChunks.push(buffer);
+        state.geminiSession.sendRealtimeInput({
+          audio: {
+            data: buffer.toString('base64'),
+            mimeType: 'audio/pcm;rate=16000',
+          },
+        });
+        return;
+      }
+
       // Manual VAD onset hysteresis: buffer initial chunks and only emit activityStart once sustained
       // speech is confirmed (3 chunks normally, 5 chunks while awaiting reply / within post-end cooldown).
       if (!state.userSpeechActive) {
@@ -1808,6 +1826,10 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (state.isGreetingInProgress) {
       state.pendingStartAudioChunks = [];
       this.logger.debug(`[${state.sessionId}] Suppressing handleEndOfTurn during opening greeting`);
+      return;
+    }
+
+    if (state.proactiveAudio) {
       return;
     }
 
@@ -2144,11 +2166,15 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       let session: any = null;
 
+      const appCfg = await this.authService.getAppConfig().catch(() => null);
+      state.proactiveAudio = Boolean(appCfg?.proactiveAudioEnabled);
+
       // LIVE_FAKE_UPSTREAM=1 (never in NODE_ENV=production) swaps in a local fake for
       // cost-free load tests; see fake-live-upstream.ts.
+      const aiClient = state.proactiveAudio ? this.aiAlpha : this.ai;
       const connectLive = isFakeLiveUpstreamEnabled()
         ? (params: any) => connectFakeLiveSession(params)
-        : (params: any) => this.ai.live.connect(params);
+        : (params: any) => aiClient.live.connect(params);
       const liveConfig: any = {
         responseModalities: [Modality.AUDIO],
         speechConfig: {
@@ -2163,12 +2189,21 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           parts: [{ text: systemInstruction }],
         },
         tools: toolsDeclaration as any,
-        realtimeInputConfig: {
-          activityHandling: ActivityHandling.NO_INTERRUPTION,
-          automaticActivityDetection: {
-            disabled: true,  // Manual VAD: we control turns via activityStart/activityEnd
-          },
-        },
+        ...(state.proactiveAudio
+          ? {
+              proactivity: { proactiveAudio: true },
+              realtimeInputConfig: {
+                activityHandling: ActivityHandling.NO_INTERRUPTION,
+              },
+            }
+          : {
+              realtimeInputConfig: {
+                activityHandling: ActivityHandling.NO_INTERRUPTION,
+                automaticActivityDetection: {
+                  disabled: true, // Manual VAD: we control turns via activityStart/activityEnd
+                },
+              },
+            }),
         inputAudioTranscription: {
           languageCodes: ['en-US', 'si-LK'],
         },
@@ -2272,6 +2307,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         sessionLimitSeconds: state.sessionLimitSec,
         wrapupReason: state.wrapupReason,
         turnLevel: state.turnProfile?.level,
+        proactiveAudio: Boolean(state.proactiveAudio),
       }));
 
       // Server-side fallback for the goodbye. The client normally sends time_wrapup_cue when its

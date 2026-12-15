@@ -343,6 +343,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const userChunksSentRef = useRef<number>(0);
   const userTurnSpeechMsRef = useRef<number>(0);
   const micGatedSinceRef = useRef<number>(0);
+  const proactiveAudioRef = useRef<boolean>(false);
   const rateMultiplierRef = useRef<number>(Number((0.37 + Math.random() * 0.03).toFixed(4)));
   const endCallRef = useRef<((shouldNavigate?: boolean) => Promise<void>) | null>(null);
   const lastModelAudioChunkTimeRef = useRef<number>(Date.now());
@@ -722,6 +723,8 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           initialGreetingTranscriptRef.current = '';
         }
       } else {
+        proactiveAudioRef.current = false;
+        captureRef.current.setPassthrough?.(false);
         setStatus('connecting');
         sessionIdRef.current = `session-${Date.now()}`;
         turnsRef.current = [];
@@ -922,6 +925,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           }
         },
         onVoiceEnd: () => {
+          if (proactiveAudioRef.current) return;
           // Never leave an open activityStart turn stranded if chunks were already sent before mute/cooldown/playback-edge
           const now = Date.now();
           const sentChunks = userChunksSentRef.current;
@@ -1657,6 +1661,10 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           onSessionLimit: (limitSeconds: number, reason: 'time_up' | 'minutes_exhausted') => {
             setSessionLimitSeconds(limitSeconds);
             setWrapupReason(reason);
+          },
+          onProactiveAudioMode: (enabled: boolean) => {
+            proactiveAudioRef.current = enabled;
+            captureRef.current.setPassthrough?.(enabled);
           },
           onNetworkQualityChange: (quality: 'good' | 'fair' | 'poor', rtt: number) => {
             setNetworkQuality(quality);

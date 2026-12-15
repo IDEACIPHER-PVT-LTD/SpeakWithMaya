@@ -138,6 +138,7 @@ export interface AppConfigData {
   mspaceBaseUrl: string;
   telcoUnsubButtonEnabled: boolean;
   onboardingAudiosEnabled?: boolean;
+  proactiveAudioEnabled?: boolean;
   telcoDailyPriceLkr?: number;
   telcoRateHistory?: Array<{ rateLkr: number; effectiveFrom: string }>;
   testAccounts?: TestAccountItem[];
@@ -171,6 +172,7 @@ const DEFAULT_APP_CONFIG: AppConfigData = {
   mspaceBaseUrl: 'https://api.mspace.lk',
   telcoUnsubButtonEnabled: true,
   onboardingAudiosEnabled: false,
+  proactiveAudioEnabled: false,
   telcoDailyPriceLkr: 12,
   telcoRateHistory: [{ rateLkr: 12, effectiveFrom: '2026-01-01T00:00:00.000Z' }],
   testAccounts: [],

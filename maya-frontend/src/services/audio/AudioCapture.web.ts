@@ -11,6 +11,7 @@ export class WebAudioCapture implements IAudioCapture {
   private recording: boolean = false;
   private callbacks: AudioCaptureCallbacks | null = null;
   private networkQuality: 'good' | 'fair' | 'poor' = 'good';
+  private passthrough: boolean = false;
   private gate: VadGate | null = null;
 
   async start(callbacks: AudioCaptureCallbacks): Promise<void> {
@@ -75,6 +76,7 @@ export class WebAudioCapture implements IAudioCapture {
         log: (message) => console.log(`[${getLogTimestamp()}] 🎤 [VAD] ${message}`),
       });
       this.gate.setNetworkQuality(this.networkQuality);
+      this.gate.setPassthrough(this.passthrough);
 
       this.workletNode.port.onmessage = (event) => {
         if (!this.recording) return;
@@ -126,6 +128,11 @@ export class WebAudioCapture implements IAudioCapture {
   setNetworkQuality(quality: 'good' | 'fair' | 'poor'): void {
     this.networkQuality = quality;
     this.gate?.setNetworkQuality(quality);
+  }
+
+  setPassthrough(enabled: boolean): void {
+    this.passthrough = enabled;
+    this.gate?.setPassthrough(enabled);
   }
 }
 

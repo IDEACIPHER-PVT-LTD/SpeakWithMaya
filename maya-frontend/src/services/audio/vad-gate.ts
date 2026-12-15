@@ -47,6 +47,7 @@ export interface VadGateOptions {
 export interface VadGate {
   process(chunk: ArrayBuffer): void;
   setNetworkQuality(quality: NetworkQuality): void;
+  setPassthrough(enabled: boolean): void;
 }
 
 export function computeRms(chunk: ArrayBuffer): number {
@@ -65,6 +66,7 @@ export function createVadGate(options: VadGateOptions): VadGate {
   const silenceMs = options.silenceMs ?? CLIENT_SILENCE_MS;
 
   let networkQuality: NetworkQuality = 'good';
+  let passthrough = false;
   let noiseFloor = 0.01;
   let isSpeaking = false;
   let silenceRemainingMs = 0;
@@ -125,6 +127,11 @@ export function createVadGate(options: VadGateOptions): VadGate {
     // Conversational voice mapped to 0..1 for the UI glow (noise gate below the floor)
     const volume = rms < noiseFloor ? 0 : Math.min(1, Math.max(0, (rms - noiseFloor) * 7.5));
     callbacks.onVolumeChange?.(volume);
+
+    if (passthrough) {
+      callbacks.onAudioData(chunk);
+      return;
+    }
 
     const multiplier = networkQuality === 'poor' ? 2.6 : goodMultiplier;
     const minThreshold = networkQuality === 'poor' ? 0.032 : 0.024;
@@ -188,6 +195,9 @@ export function createVadGate(options: VadGateOptions): VadGate {
     process,
     setNetworkQuality(quality: NetworkQuality) {
       networkQuality = quality;
+    },
+    setPassthrough(enabled: boolean) {
+      passthrough = enabled;
     },
   };
 }

@@ -893,21 +893,27 @@ function DashboardScreen() {
                             : 'Jump into a real-time conversation with your AI English partner.'}
                       </Text>
 
-                      <View style={[styles.resumeButtonRow, !isDesktop && styles.resumeButtonColMobile]}>
+                      <View style={[styles.resumeButtonRow, !isDesktop && styles.resumeButtonRowMobile]}>
                         <Pressable
                           ref={startTourRef}
                           style={({ pressed }) => [
                             styles.startTalkingButton,
                             isDesktop && styles.startTalkingButtonDesktop,
                             styles.resumeActionButton,
-                            !isDesktop && styles.resumeButtonMobileFull,
+                            !isDesktop && styles.resumeButtonMobileCompact,
                             pressed && styles.startTalkingPressed,
                           ]}
                           onPress={handleResumeTalking}
                           accessibilityRole="button"
                           accessibilityLabel={`Resume ${activeConversation.scenarioTitle} with Maya`}
                         >
-                          <Text style={[styles.startTalkingText, isDesktop && styles.startTalkingTextDesktop]}>
+                          <Text
+                            style={[
+                              styles.startTalkingText,
+                              isDesktop && styles.startTalkingTextDesktop,
+                              !isDesktop && styles.resumeButtonTextMobile,
+                            ]}
+                          >
                             Resume Practice
                           </Text>
                         </Pressable>
@@ -916,15 +922,21 @@ function DashboardScreen() {
                           style={({ pressed }) => [
                             styles.resumeStartNewButton,
                             isDesktop && styles.resumeStartNewButtonDesktop,
-                            !isDesktop && styles.resumeButtonMobileFull,
+                            !isDesktop && styles.resumeButtonMobileCompact,
                             pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] },
                           ]}
                           onPress={handleStartTalking}
                           accessibilityRole="button"
                           accessibilityLabel="Start fresh conversation"
                         >
-                          <Ionicons name="add-circle-outline" size={isDesktop ? 17 : 16} color="#0052FF" />
-                          <Text style={[styles.resumeStartNewText, isDesktop && styles.resumeStartNewTextDesktop]}>
+                          <Ionicons name="add-circle-outline" size={isDesktop ? 17 : 14} color="#0052FF" />
+                          <Text
+                            style={[
+                              styles.resumeStartNewText,
+                              isDesktop && styles.resumeStartNewTextDesktop,
+                              !isDesktop && styles.resumeButtonTextMobile,
+                            ]}
+                          >
                             New Conversation
                           </Text>
                         </Pressable>
@@ -2117,18 +2129,17 @@ const styles = StyleSheet.create({
     marginTop: 18,
     flexWrap: 'nowrap',
   },
-  resumeButtonColMobile: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    width: 188,
-    gap: 10,
+  resumeButtonRowMobile: {
+    gap: 8,
     marginTop: 14,
   },
-  resumeButtonMobileFull: {
-    width: '100%',
-    height: 44,
-    borderRadius: 12,
-    justifyContent: 'center',
+  resumeButtonMobileCompact: {
+    height: 40,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+  },
+  resumeButtonTextMobile: {
+    fontSize: 12.5,
   },
   resumeActionButton: {
     marginTop: 0,
