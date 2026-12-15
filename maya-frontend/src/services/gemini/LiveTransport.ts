@@ -75,6 +75,8 @@ export interface LiveTransportCallbacks {
   onLevelEvaluationCompleted?: (evaluation: LevelEvaluationPayload) => void;
   onObjectiveRecorded?: (payload: RecordedObjectivePayload) => void;
   onConcludeCall?: (reason: string) => void;
+  /** Server informs client whether Gemini Proactive Audio (server VAD) is active for this call. */
+  onProactiveAudioMode?: (enabled: boolean) => void;
   onUsageUpdate?: (tokens: {
     textIn: number;
     audioIn: number;

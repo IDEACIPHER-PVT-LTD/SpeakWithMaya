@@ -643,6 +643,7 @@ export class ServerLiveTransport implements ILiveTransport {
           `[${getLogTimestamp()}] 🤖 [ServerLiveTransport:${this.clientSessionId}] Gemini session ready via Backend (Model: ${msg.model}, mic: ${this.uplinkOpus ? 'Opus 32kbps' : this.uplinkAdpcm ? 'ADPCM 64kbps' : 'PCM'})`,
         );
         this.flushReplayLog();
+        this.callbacks.onProactiveAudioMode?.(Boolean(msg.proactiveAudio));
         if (typeof msg.sessionLimitSeconds === 'number' && msg.sessionLimitSeconds > 0) {
           this.callbacks.onSessionLimit?.(
             msg.sessionLimitSeconds,

@@ -14,6 +14,7 @@ export class WebAudioPlayer implements IAudioPlayer {
   /** Measures what the speaker is playing right now (voice-synced glow). */
   private analyser: AnalyserNode | null = null;
   private analyserBuf: Float32Array | null = null;
+  private playbackRate: number = 1;
 
   async init(callbacks?: AudioPlayerCallbacks): Promise<void> {
     this.callbacks = callbacks;
@@ -48,6 +49,9 @@ export class WebAudioPlayer implements IAudioPlayer {
     };
 
     this.playerNode.connect(this.audioCtx.destination);
+    if (this.playbackRate !== 1) {
+      this.playerNode.port.postMessage({ type: 'set_rate', rate: this.playbackRate });
+    }
 
     // Parallel tap for visuals only (not connected to the speakers, adds no latency)
     try {
@@ -152,6 +156,11 @@ export class WebAudioPlayer implements IAudioPlayer {
       type: 'set_jitter_buffer',
       prebufferSamples,
     });
+  }
+
+  setPlaybackRate(rate: number): void {
+    this.playbackRate = Math.max(0.5, Math.min(2.0, rate));
+    this.playerNode?.port.postMessage({ type: 'set_rate', rate: this.playbackRate });
   }
 
   clear(): void {

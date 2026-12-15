@@ -1,6 +1,5 @@
 import {
   AudioModule,
-  setAudioModeAsync,
   requestRecordingPermissionsAsync,
 } from 'expo-audio';
 import { IAudioCapture, AudioCaptureCallbacks } from './AudioCapture';
@@ -21,8 +20,10 @@ export class NativeAudioCapture implements IAudioCapture {
   private callbacks: AudioCaptureCallbacks | null = null;
   private networkQuality: 'good' | 'fair' | 'poor' = 'good';
   private gate: VadGate | null = null;
+  private passthrough: boolean = false;
   private firstBufferTimer: ReturnType<typeof setTimeout> | null = null;
   private hasReceivedBuffer: boolean = false;
+  private restartCount: number = 0;
 
   async start(callbacks: AudioCaptureCallbacks): Promise<void> {
     if (this.isRec) return;
@@ -52,11 +53,8 @@ export class NativeAudioCapture implements IAudioCapture {
         throw err;
       }
 
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-        interruptionMode: 'duckOthers',
-      });
+      // Audio mode is configured once per call in AudioPlayer.init() to avoid mid-call AVAudioSession resets.
+      this.restartCount = 0;
 
       // Native real-time PCM microphone streaming (16kHz, 16-bit mono)
       const stream = new AudioModule.AudioStream({
@@ -80,6 +78,7 @@ export class NativeAudioCapture implements IAudioCapture {
         log: (message) => console.log(`[${getLogTimestamp()}] 🎤 [VAD] ${message}`),
       });
       this.gate.setNetworkQuality(this.networkQuality);
+      this.gate.setPassthrough(this.passthrough);
 
       this.bufferSub = stream.addListener('audioStreamBuffer', (event: any) =>
         traceCallback('capture.audioBuffer', () => {
@@ -92,6 +91,7 @@ export class NativeAudioCapture implements IAudioCapture {
               clearTimeout(this.firstBufferTimer);
               this.firstBufferTimer = null;
             }
+            console.log(`[${getLogTimestamp()}] [NativeAudioCapture] mic_first_buffer bytes=${pcmData.byteLength}`);
             this.callbacks?.onDiagnostic?.('mic_first_buffer', `bytes=${pcmData.byteLength}`);
           }
 
@@ -106,8 +106,27 @@ export class NativeAudioCapture implements IAudioCapture {
 
       this.statusSub = stream.addListener('audioStreamStatus', (status: any) =>
         traceCallback('capture.status', () => {
+          console.log(`[${getLogTimestamp()}] [NativeAudioCapture] audioStreamStatus: ${JSON.stringify(status)}`);
           if (status && typeof status.isStreaming === 'boolean') {
+            const wasRec = this.isRec;
             this.isRec = status.isStreaming;
+            // If native stream stopped unexpectedly while call is active, report and try up to 3 restarts
+            if (wasRec && !status.isStreaming && this.stream === stream) {
+              this.callbacks?.onDiagnostic?.('mic_stream_stopped', `restarts=${this.restartCount}`);
+              if (this.restartCount < 3) {
+                this.restartCount += 1;
+                console.warn(`[${getLogTimestamp()}] [NativeAudioCapture] ⚠️ Stream stopped unexpectedly; attempting restart #${this.restartCount}`);
+                Promise.resolve(stream.start())
+                  .then(() => {
+                    if (this.stream === stream) {
+                      this.isRec = true;
+                    }
+                  })
+                  .catch((err: any) => {
+                    console.warn(`[${getLogTimestamp()}] [NativeAudioCapture] Restart #${this.restartCount} failed:`, err?.message || err);
+                  });
+              }
+            }
           }
         }),
       );
@@ -188,6 +207,11 @@ export class NativeAudioCapture implements IAudioCapture {
   setNetworkQuality(quality: 'good' | 'fair' | 'poor'): void {
     this.networkQuality = quality;
     this.gate?.setNetworkQuality(quality);
+  }
+
+  setPassthrough(enabled: boolean): void {
+    this.passthrough = enabled;
+    this.gate?.setPassthrough(enabled);
   }
 }
 

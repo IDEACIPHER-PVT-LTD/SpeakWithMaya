@@ -30,6 +30,7 @@ export interface AppConfigState {
   mspaceEnabled: boolean;
   telcoUnsubButtonEnabled: boolean;
   onboardingAudiosEnabled?: boolean;
+  proactiveAudioEnabled?: boolean;
 }
 
 const DEFAULT_CONFIG: AppConfigState = {
@@ -44,6 +45,7 @@ const DEFAULT_CONFIG: AppConfigState = {
   mspaceEnabled: true,
   telcoUnsubButtonEnabled: true,
   onboardingAudiosEnabled: false,
+  proactiveAudioEnabled: false,
 };
 
 export default function AdminSettingsScreen() {
@@ -68,6 +70,7 @@ export default function AdminSettingsScreen() {
   const [mspaceEnabled, setMspaceEnabled] = useState(true);
   const [telcoUnsubButtonEnabled, setTelcoUnsubButtonEnabled] = useState(true);
   const [onboardingAudiosEnabled, setOnboardingAudiosEnabledState] = useState(false);
+  const [proactiveAudioEnabled, setProactiveAudioEnabled] = useState(false);
 
   const getEffectiveTelcoPricingNotice = (ideaOn: boolean, mspaceOn: boolean, customVal?: string) => {
     if (customVal !== undefined && customVal !== '') return customVal;
@@ -144,6 +147,7 @@ export default function AdminSettingsScreen() {
         const isAudioEnabled = data.onboardingAudiosEnabled ?? false;
         setOnboardingAudiosEnabledState(isAudioEnabled);
         setOnboardingAudiosEnabled(isAudioEnabled);
+        setProactiveAudioEnabled(data.proactiveAudioEnabled ?? false);
       }
     } catch (err: any) {
       setErrorMsg(`Failed to load app config: ${err?.message}`);
@@ -174,6 +178,7 @@ export default function AdminSettingsScreen() {
         mspaceEnabled,
         telcoUnsubButtonEnabled,
         onboardingAudiosEnabled,
+        proactiveAudioEnabled,
       };
 
       const res = await fetch(`${getBackendBaseUrl()}/v1/admin/app-config`, {
@@ -559,6 +564,32 @@ export default function AdminSettingsScreen() {
                         style={[styles.switchTrack, onboardingAudiosEnabled && styles.switchTrackActive]}
                       >
                         <View style={[styles.switchThumb, onboardingAudiosEnabled && styles.switchThumbActive]} />
+                      </Pressable>
+                    </View>
+
+                    {/* Proactive Audio (Gemini Server VAD) Toggle */}
+                    <View style={[styles.providerHeaderRow, { marginTop: 18, paddingTop: 18, borderTopWidth: 1, borderTopColor: '#e2e8f0' }]}>
+                      <View style={{ flex: 1, paddingRight: 12 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                          <Text style={styles.providerTitle}>Gemini Proactive Audio (Server VAD)</Text>
+                          <View style={[styles.statusPill, proactiveAudioEnabled ? styles.statusPillOn : styles.statusPillOff]}>
+                            <Text style={[styles.statusPillText, proactiveAudioEnabled ? styles.statusPillTextOn : styles.statusPillTextOff]}>
+                              {proactiveAudioEnabled ? 'PROACTIVE ON' : 'MANUAL VAD (DEFAULT)'}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={styles.providerSub}>
+                          {proactiveAudioEnabled
+                            ? 'Proactive Audio ON (v1alpha): Continuous mic stream with Gemini server-side VAD deciding when to respond. Higher audio-input token cost.'
+                            : 'Manual VAD (Default): Client VAD gates silence and sends explicit activityStart/activityEnd turns for lowest cost.'}
+                        </Text>
+                      </View>
+
+                      <Pressable
+                        onPress={() => setProactiveAudioEnabled((prev) => !prev)}
+                        style={[styles.switchTrack, proactiveAudioEnabled && styles.switchTrackActive]}
+                      >
+                        <View style={[styles.switchThumb, proactiveAudioEnabled && styles.switchThumbActive]} />
                       </Pressable>
                     </View>
                   </View>

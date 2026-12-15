@@ -19,6 +19,7 @@ export interface IAudioCapture {
   stop(): Promise<void>;
   isRecording(): boolean;
   setNetworkQuality?(quality: 'good' | 'fair' | 'poor'): void;
+  setPassthrough?(enabled: boolean): void;
 }
 
 export const createAudioCapture = (): IAudioCapture => {

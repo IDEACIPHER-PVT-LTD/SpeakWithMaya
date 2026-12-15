@@ -83,6 +83,7 @@ export interface UserProfileData {
   employment_status: string | null;
   daily_goal_minutes: number;
   ai_correction_mode?: string | null;
+  call_settings?: Record<string, any> | null;
   language_mode?: string | null;
   baseline_fluency_score: number;
   baseline_grammar_score: number;
@@ -138,6 +139,7 @@ export interface AppConfigData {
   mspaceBaseUrl: string;
   telcoUnsubButtonEnabled: boolean;
   onboardingAudiosEnabled?: boolean;
+  proactiveAudioEnabled?: boolean;
   telcoDailyPriceLkr?: number;
   telcoRateHistory?: Array<{ rateLkr: number; effectiveFrom: string }>;
   testAccounts?: TestAccountItem[];
@@ -171,6 +173,7 @@ const DEFAULT_APP_CONFIG: AppConfigData = {
   mspaceBaseUrl: 'https://api.mspace.lk',
   telcoUnsubButtonEnabled: true,
   onboardingAudiosEnabled: false,
+  proactiveAudioEnabled: false,
   telcoDailyPriceLkr: 12,
   telcoRateHistory: [{ rateLkr: 12, effectiveFrom: '2026-01-01T00:00:00.000Z' }],
   testAccounts: [],
@@ -390,7 +393,7 @@ export class AuthService {
       const resetIntervalMs = isPaidTier ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
       const targetResetIso = new Date(Date.now() + resetIntervalMs).toISOString();
 
-      await this.supabase
+      const { error: updateErr } = await this.supabase
         .from('profiles')
         .update({
           display_name: testAccount.name || userProfile.display_name,
@@ -400,13 +403,15 @@ export class AuthService {
           minutes_balance: Math.max(userProfile.minutes_balance || 0, mins),
           monthly_minutes_allowance: Math.max(userProfile.monthly_minutes_allowance || 0, mins),
           hints_balance: isPaidTier ? Math.max((userProfile as any).hints_balance || 0, hintsAllowance) : hintsAllowance,
-          monthly_hints_allowance: hintsAllowance,
           minutes_reset_at: targetResetIso,
           onboarding_completed_at: userProfile.onboarding_completed_at || new Date().toISOString(),
           last_active_step: '/(tabs)/dashboard',
           updated_at: new Date().toISOString(),
         })
         .eq('id', userProfile.id);
+      if (updateErr) {
+        this.logger.warn(`[Test Account] Failed to sync test profile on sendOtp (${phone}): ${updateErr.message}`);
+      }
 
       userProfile.display_name = testAccount.name || userProfile.display_name;
       userProfile.plan_tier = planTier;
@@ -1390,6 +1395,7 @@ export class AuthService {
     if (dto.dailyGoalMinutes !== undefined) updates.daily_goal_minutes = dto.dailyGoalMinutes;
     if (dto.aiCorrectionMode !== undefined) updates.ai_correction_mode = dto.aiCorrectionMode;
     if (dto.languageMode !== undefined) updates.language_mode = dto.languageMode;
+    if (dto.callSettings !== undefined) updates.call_settings = dto.callSettings;
 
     if (dto.baselineScores) {
       if (dto.baselineScores.overall !== undefined) {
@@ -1605,7 +1611,7 @@ export class AuthService {
       'baseline_fluency_score', 'baseline_grammar_score', 'baseline_pronunciation_score',
       'last_active_step', 'onboarding_completed_at', 'created_at', 'updated_at',
       'telco_provider', 'telco_subscriber_id', 'telco_reference_no',
-      'active_promo_code', 'ai_correction_mode'
+      'active_promo_code', 'ai_correction_mode', 'call_settings'
       // telco_status / has_telco_subscription / is_subscription_locked / is_grace_period_active /
       // grace_period_end are computed below, not columns. Selecting them made every call fail
       // and retry with the fallback list (2 round-trips per /auth/me, and telco fields dropped).
@@ -4111,7 +4117,7 @@ export class AuthService {
     const resetIntervalMs = isPaidTier ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
     const targetResetIso = new Date(Date.now() + resetIntervalMs).toISOString();
 
-    await this.supabase
+    const { error: createUpdateErr } = await this.supabase
       .from('profiles')
       .update({
         display_name: name,
@@ -4121,13 +4127,15 @@ export class AuthService {
         minutes_balance: mins,
         monthly_minutes_allowance: mins,
         hints_balance: hintsAllowance,
-        monthly_hints_allowance: hintsAllowance,
         minutes_reset_at: targetResetIso,
         onboarding_completed_at: userProfile.onboarding_completed_at || new Date().toISOString(),
         last_active_step: '/(tabs)/dashboard',
         updated_at: new Date().toISOString(),
       })
       .eq('id', userProfile.id);
+    if (createUpdateErr) {
+      this.logger.warn(`[Test Account] Failed to update profile on createTestAccount (${phone}): ${createUpdateErr.message}`);
+    }
 
     // 3. Persist to sys_app_settings.testAccounts
     const filtered = existingList.filter(

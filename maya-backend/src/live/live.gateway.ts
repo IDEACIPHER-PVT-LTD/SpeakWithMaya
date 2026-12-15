@@ -198,6 +198,8 @@ interface ClientSessionState {
   wrapupNoticeSent?: boolean;
   /** Server-side fallback that sends the goodbye notice if the client cue never arrives. */
   wrapupTimer?: ReturnType<typeof setTimeout> | null;
+  /** When true, uses Gemini server-side VAD + proactiveAudio instead of manual activityStart/activityEnd. */
+  proactiveAudio?: boolean;
 }
 
 interface PersistentSessionAudioState {
@@ -285,6 +287,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly pendingFinalizeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private static readonly SESSION_STATE_TTL_MS = 2 * 60 * 1000;
   private readonly ai: GoogleGenAI;
+  private readonly aiAlpha: GoogleGenAI;
   private readonly liveModel: string;
 
   constructor(
@@ -293,6 +296,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
   ) {
     const apiKey = process.env.GEMINI_API_KEY || '';
     this.ai = new GoogleGenAI({ apiKey, apiVersion: GENAI_API_VERSION });
+    this.aiAlpha = new GoogleGenAI({ apiKey, apiVersion: 'v1alpha' });
     this.liveModel = process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live';
 
     // Lets the orphan-session cron skip calls that are still running on this process.
@@ -1069,13 +1073,18 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const userEnded =
         state.disconnectReason === 'user_ended_call' || state.disconnectReason === 'user_force_ended';
       const reason = userEnded ? 'user_ended' : state.wrapupReason || 'time_up';
+      const hasSpoken = Boolean(state.hasUserSpoken) || (state.userTurnCount || 0) > 0;
       const wrapupNotice = isIntro
-        ? `[SYSTEM TIME NOTICE - INTRO CALL WRAP-UP]: The introductory chat time is up. In your very next spoken turn: keep it short (under 20 seconds) and deliver this uplifting wrap-up and premium conversion pitch STRICTLY in spoken Sinhala-English mix (NEVER in 100% English): warmly praise the student for speaking with you today ("Awesome job today! ඔයා හරිම ලස්සනට කතා කළා."), invite them in Sinhala to buy our Premium plan today to unlock unlimited daily calls, deep grammar coaching, and interview practice ("Maya එක්ක daily practice කරලා English 100% fluent කරගන්න පුළුවන්. Unlimited practice calls, deep grammar coaching, interview practice වගේ තව ගොඩක් දේවල් unlock කරගන්න අපේ Premium plan එක අදම buy කරන්න!"), say goodbye ("See you soon!"), and call tool conclude_call.`
+        ? hasSpoken
+          ? `[SYSTEM TIME NOTICE - INTRO CALL WRAP-UP]: The introductory chat time is up. In your very next spoken turn: keep it short (under 20 seconds) and deliver this uplifting wrap-up and premium conversion pitch STRICTLY in spoken Sinhala-English mix (NEVER in 100% English): warmly praise the student for speaking with you today ("Awesome job today! ඔයා හරිම ලස්සනට කතා කළා."), invite them in Sinhala to buy our Premium plan today to unlock unlimited daily calls, deep grammar coaching, and interview practice ("Maya එක්ක daily practice කරලා English 100% fluent කරගන්න පුළුවන්. Unlimited practice calls, deep grammar coaching, interview practice වගේ තව ගොඩක් දේවල් unlock කරගන්න අපේ Premium plan එක අදම buy කරන්න!"), say goodbye ("See you soon!"), and call tool conclude_call.`
+          : `[SYSTEM TIME NOTICE - INTRO CALL WRAP-UP]: The introductory chat ended before the student spoke. Do NOT praise them for speaking. In your very next spoken turn: keep it short (under 15 seconds) STRICTLY in spoken Sinhala-English mix: warmly say it looks like they did not get a chance to speak yet, invite them to try our Premium plan when they are ready for unlimited daily practice ("අද කතා කරන්න වෙලාවක් ලැබුණේ නැහැ වගේ. කමක් නැහැ, ඕන වෙලාවක අපේ Premium plan එකත් එක්ක unlimited practice කරන්න පුළුවන්. See you soon!"), and call tool conclude_call.`
         : this.sessionsService.buildWrapupNotice({
             reason,
             dto,
             planTier: state.planTier,
             sessionMinutes: (state.requestedDurationSec || Number(dto.durationSeconds) || 300) / 60,
+            hasUserSpoken: Boolean(state.hasUserSpoken),
+            userTurnCount: state.userTurnCount || 0,
           });
 
       if (state.userSpeechActive) {
@@ -1630,6 +1639,20 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
+      // Proactive Audio mode: stream audio continuously to Gemini server-side VAD without manual activityStart/activityEnd
+      if (state.proactiveAudio) {
+        if (!buffer || buffer.length === 0) return;
+        this.clearIdleFollowUp(state);
+        state.currentUserTurnAudioChunks.push(buffer);
+        state.geminiSession.sendRealtimeInput({
+          audio: {
+            data: buffer.toString('base64'),
+            mimeType: 'audio/pcm;rate=16000',
+          },
+        });
+        return;
+      }
+
       // Manual VAD onset hysteresis: buffer initial chunks and only emit activityStart once sustained
       // speech is confirmed (3 chunks normally, 5 chunks while awaiting reply / within post-end cooldown).
       if (!state.userSpeechActive) {
@@ -1803,6 +1826,10 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (state.isGreetingInProgress) {
       state.pendingStartAudioChunks = [];
       this.logger.debug(`[${state.sessionId}] Suppressing handleEndOfTurn during opening greeting`);
+      return;
+    }
+
+    if (state.proactiveAudio) {
       return;
     }
 
@@ -2139,11 +2166,15 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       let session: any = null;
 
+      const appCfg = await this.authService.getAppConfig().catch(() => null);
+      state.proactiveAudio = Boolean(appCfg?.proactiveAudioEnabled);
+
       // LIVE_FAKE_UPSTREAM=1 (never in NODE_ENV=production) swaps in a local fake for
       // cost-free load tests; see fake-live-upstream.ts.
+      const aiClient = state.proactiveAudio ? this.aiAlpha : this.ai;
       const connectLive = isFakeLiveUpstreamEnabled()
         ? (params: any) => connectFakeLiveSession(params)
-        : (params: any) => this.ai.live.connect(params);
+        : (params: any) => aiClient.live.connect(params);
       const liveConfig: any = {
         responseModalities: [Modality.AUDIO],
         speechConfig: {
@@ -2158,12 +2189,21 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           parts: [{ text: systemInstruction }],
         },
         tools: toolsDeclaration as any,
-        realtimeInputConfig: {
-          activityHandling: ActivityHandling.NO_INTERRUPTION,
-          automaticActivityDetection: {
-            disabled: true,  // Manual VAD: we control turns via activityStart/activityEnd
-          },
-        },
+        ...(state.proactiveAudio
+          ? {
+              proactivity: { proactiveAudio: true },
+              realtimeInputConfig: {
+                activityHandling: ActivityHandling.NO_INTERRUPTION,
+              },
+            }
+          : {
+              realtimeInputConfig: {
+                activityHandling: ActivityHandling.NO_INTERRUPTION,
+                automaticActivityDetection: {
+                  disabled: true, // Manual VAD: we control turns via activityStart/activityEnd
+                },
+              },
+            }),
         inputAudioTranscription: {
           languageCodes: ['en-US', 'si-LK'],
         },
@@ -2267,6 +2307,7 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         sessionLimitSeconds: state.sessionLimitSec,
         wrapupReason: state.wrapupReason,
         turnLevel: state.turnProfile?.level,
+        proactiveAudio: Boolean(state.proactiveAudio),
       }));
 
       // Server-side fallback for the goodbye. The client normally sends time_wrapup_cue when its
@@ -3020,13 +3061,18 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             args: fc.args,
           }));
 
+          const alreadySpokeFarewell = Boolean(state.wrapupNoticeSent && state.currentModelTurnAudioChunks.length > 0);
           functionResponses.push({
             name: fc.name,
             id: fc.id,
             response: {
               result: 'concluding',
-              instruction: isIntro
-                ? 'The introductory call is concluding right now. In natural spoken Sinhala-English mix, speak a warm, short final statement praising their speaking and telling them in Sinhala to buy our Premium plan today to unlock unlimited daily practice (e.g. "Awesome job today! ඔයා හරිම ලස්සනට කතා කළා. අපේ Premium plan එක අදම buy කරලා unlimited practice unlock කරගන්න, see you soon!"). ABSOLUTELY NEVER SPEAK IN 100% ENGLISH FOR THIS CLOSING STATEMENT. ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK "ප්‍රශ්න තියෙනවද?". Then stop speaking.'
+              instruction: alreadySpokeFarewell
+                ? 'Closing farewell already spoken. Do NOT speak another sentence or repeat goodbye. Remain silent.'
+                : isIntro
+                ? (Boolean(state.hasUserSpoken) || (state.userTurnCount || 0) > 0)
+                  ? 'The introductory call is concluding right now. In natural spoken Sinhala-English mix, speak a warm, short final statement praising their speaking and telling them in Sinhala to buy our Premium plan today to unlock unlimited daily practice (e.g. "Awesome job today! ඔයා හරිම ලස්සනට කතා කළා. අපේ Premium plan එක අදම buy කරලා unlimited practice unlock කරගන්න, see you soon!"). ABSOLUTELY NEVER SPEAK IN 100% ENGLISH FOR THIS CLOSING STATEMENT. ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK "ප්‍රශ්න තියෙනවද?". Then stop speaking.'
+                  : 'The introductory call ended before the student spoke. Do NOT praise them for speaking. In natural spoken Sinhala-English mix, warmly say they can come back anytime to practice with Maya and unlock unlimited calls with Premium (e.g. "අද කතා කරන්න වෙලාවක් ලැබුණේ නැහැ වගේ. ඕන වෙලාවක ආයෙත් ඇවිත් practice කරන්න, see you soon!"). ABSOLUTELY NEVER ASK ANY QUESTION. Then stop speaking.'
                 : (isSinhala
                     ? 'The call is terminating right now. Speak a warm, 1-sentence definitive final goodbye statement (e.g. wishing them a great day or to keep practicing). ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK "ප්‍රශ්න තියෙනවද?" OR "කරමුද?". Then stop speaking.'
                     : 'The call is terminating right now. Speak a warm, 1-sentence definitive final goodbye statement (e.g. wishing them a great day or to keep practicing). ABSOLUTELY NEVER ASK ANY QUESTION. STRICTLY FORBIDDEN TO USE "?" OR ASK ANY QUESTION. Then stop speaking.'),
