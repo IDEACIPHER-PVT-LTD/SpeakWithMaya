@@ -1317,7 +1317,7 @@ function DashboardScreen() {
           planTier={stats.planTier}
           onUpgradePrompt={() => {
             setCreateSessionVisible(false);
-            setActivePopup('unlock-premium');
+            openPremiumSheet();
           }}
         />
 

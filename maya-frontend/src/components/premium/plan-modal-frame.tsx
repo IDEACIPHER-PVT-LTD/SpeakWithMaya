@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -7,9 +7,11 @@ import {
   StyleSheet,
   useWindowDimensions,
   Platform,
+  Animated,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 /**
@@ -34,22 +36,76 @@ export function PlanModalFrame({
   header?: React.ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isSheet = width < 768;
+  const anim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (visible) {
+      anim.setValue(0);
+      Animated.spring(anim, {
+        toValue: 1,
+        tension: 65,
+        friction: 11,
+        useNativeDriver: Platform.OS !== 'web',
+      }).start();
+    }
+  }, [visible, anim]);
 
   return (
-    <Modal transparent visible={visible} animationType={isSheet ? 'slide' : 'fade'} onRequestClose={onClose}>
+    <Modal transparent statusBarTranslucent visible={visible} animationType="none" onRequestClose={onClose}>
       <View style={[styles.backdrop, isSheet ? styles.backdropSheet : styles.backdropCenter]}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={dismissible ? onClose : undefined}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-        />
-        <View
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            styles.backdropDim,
+            {
+              opacity: anim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, 1],
+                extrapolate: 'clamp',
+              }),
+            },
+          ]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={dismissible ? onClose : undefined}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          />
+        </Animated.View>
+        <Animated.View
           style={[
             styles.card,
             isSheet ? styles.cardSheet : [styles.cardCenter, { maxWidth }],
             { maxHeight: isSheet ? height * 0.94 : Math.min(height - 48, 860) },
+            isSheet
+              ? {
+                  transform: [
+                    {
+                      translateY: anim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [Math.max(height, 700), 0],
+                      }),
+                    },
+                  ],
+                }
+              : {
+                  opacity: anim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, 1],
+                    extrapolate: 'clamp',
+                  }),
+                  transform: [
+                    {
+                      scale: anim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0.95, 1],
+                      }),
+                    },
+                  ],
+                },
             cardStyle,
           ]}
         >
@@ -71,11 +127,14 @@ export function PlanModalFrame({
           <ScrollView
             bounces={false}
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={[
+              styles.scrollContent,
+              isSheet && insets.bottom > 0 && { paddingBottom: insets.bottom },
+            ]}
           >
             {children}
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -84,26 +143,31 @@ export function PlanModalFrame({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(8, 15, 35, 0.55)',
+  },
+  backdropDim: {
+    backgroundColor: 'rgba(8, 15, 35, 0.48)',
   },
   backdropSheet: { justifyContent: 'flex-end' },
   backdropCenter: { justifyContent: 'center', alignItems: 'center', padding: 24 },
   card: {
     backgroundColor: '#FFFFFF',
     overflow: 'hidden',
-    ...Platform.select({
-      web: { boxShadow: '0 24px 64px rgba(15, 23, 42, 0.28)' } as any,
-      default: { elevation: 24 },
-    }),
   },
   cardSheet: {
     width: '100%',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: 'none' } as any)
+      : { shadowOpacity: 0, shadowRadius: 0, elevation: 0 }),
   },
   cardCenter: {
     width: '100%',
     borderRadius: 28,
+    ...Platform.select({
+      web: { boxShadow: '0 24px 64px rgba(15, 23, 42, 0.28)' } as any,
+      default: { elevation: 24 },
+    }),
   },
   handle: {
     position: 'absolute',

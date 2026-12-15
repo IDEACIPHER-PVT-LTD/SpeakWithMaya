@@ -6,6 +6,7 @@ import {
   StyleSheet,
   Pressable,
   ScrollView,
+  FlatList,
   Platform,
   useWindowDimensions,
   ActivityIndicator,
@@ -162,6 +163,7 @@ function RoadmapScreen() {
 
   const insets = useSafeAreaInsets();
 const scrollRef = useRef<ScrollView>(null);
+const mobileListRef = useRef<FlatList<MilestoneItem>>(null);
 const scrollMetrics = useRef({ y: 0, viewH: 0, contentH: 0 });
 const [showScrollHint, setShowScrollHint] = useState(false);
 const [showScrollTop, setShowScrollTop] = useState(false);
@@ -182,11 +184,20 @@ const updateScrollHint = useCallback(() => {
 
 const handleScrollHintPress = useCallback(() => {
   const { y, viewH } = scrollMetrics.current;
-  scrollRef.current?.scrollTo({ y: y + viewH * 0.8, animated: true });
+  const nextY = y + viewH * 0.8;
+  if (mobileListRef.current) {
+    mobileListRef.current.scrollToOffset({ offset: nextY, animated: true });
+  } else {
+    scrollRef.current?.scrollTo({ y: nextY, animated: true });
+  }
 }, []);
 
 const handleScrollTopPress = useCallback(() => {
-  scrollRef.current?.scrollTo({ y: 0, animated: true });
+  if (mobileListRef.current) {
+    mobileListRef.current.scrollToOffset({ offset: 0, animated: true });
+  } else {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }
 }, []);
 
 // Sits above the mobile tab bar; flush with the bottom on desktop
@@ -680,17 +691,7 @@ const scrollTopBottomOffset = isDesktop
       return;
     }
 
-    const isStarter = (stats.planTier || 'starter').toLowerCase() === 'starter';
-    const minutesBalance = onboardingState.user?.minutesBalance ?? stats.minutesBalance ?? 5;
-    if (!stats.isUnlimited && minutesBalance <= 0) {
-      if (isStarter) {
-        setActivePopup('daily-limit');
-      } else {
-        openPremiumSheet('roadmap', 'daily_limit');
-      }
-      return;
-    }
-
+    // Roleplay levels are not gated by practice minutes balance (only hint limits apply).
     const briefingData = resolveScenarioBriefingData(item);
 
     CallSessionStore.startCall({
@@ -765,6 +766,75 @@ const scrollTopBottomOffset = isDesktop
           />
 
           {/* MAIN SCROLLABLE CONTENT */}
+          {!isDesktop && !isLoadingLevels && milestones.length > 0 ? (
+            <FlatList
+              ref={mobileListRef}
+              data={milestones}
+              keyExtractor={(item) => item.id}
+              style={styles.mainScroll}
+              contentContainerStyle={styles.mainScrollContent}
+              showsVerticalScrollIndicator={false}
+              scrollEventThrottle={100}
+              initialNumToRender={7}
+              maxToRenderPerBatch={6}
+              windowSize={5}
+              removeClippedSubviews={Platform.OS === 'android'}
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={onRefresh}
+                  tintColor="#0052FF"
+                  colors={['#0052FF']}
+                />
+              }
+              onScroll={(e) => {
+                scrollMetrics.current.y = e.nativeEvent.contentOffset.y;
+                updateScrollHint();
+              }}
+              onLayout={(e) => {
+                scrollMetrics.current.viewH = e.nativeEvent.layout.height;
+                updateScrollHint();
+              }}
+              onContentSizeChange={(_, h) => {
+                scrollMetrics.current.contentH = h;
+                updateScrollHint();
+              }}
+              ListHeaderComponent={
+                <View
+                  style={styles.mobileHeadingSection}
+                  onLayout={(e) => {
+                    const w = Math.round(e.nativeEvent.layout.width);
+                    if (w > 0 && Math.abs(w - mobileWidth) > 3) {
+                      setLayoutMobileWidth(w);
+                    }
+                  }}
+                >
+                  <Text style={styles.headingTitleMobile}>Interactive Roleplays</Text>
+                  <Text style={styles.headingSubtitleMobile}>
+                    Master real-world English through interactive speaking roleplays!
+                  </Text>
+                </View>
+              }
+              ListFooterComponent={<View style={{ height: 140 }} />}
+              renderItem={({ item, index }) => (
+                <MobileRoadmapRow
+                  item={item}
+                  idx={index}
+                  totalCount={milestones.length}
+                  targetCompletedProgressIdx={targetCompletedProgressIdx}
+                  mobileWidth={mobileWidth}
+                  mobileIconLeftX={mobileIconLeftX}
+                  mobileIconRightX={mobileIconRightX}
+                  mobileR={mobileR}
+                  mobileTierHeight={mobileTierHeight}
+                  mobileYTrack1={mobileYTrack1}
+                  mobileYDropLen={mobileYDropLen}
+                  mobileIconSize={mobileIconSize}
+                  onPress={handleMilestonePress}
+                />
+              )}
+            />
+          ) : (
        <ScrollView
   ref={scrollRef}
   style={[styles.mainScroll, isDesktop && styles.mainScrollDesktop]}
@@ -773,7 +843,7 @@ const scrollTopBottomOffset = isDesktop
     isDesktop && styles.mainScrollContentDesktop,
   ]}
   showsVerticalScrollIndicator={false}
-  scrollEventThrottle={16}
+  scrollEventThrottle={100}
   refreshControl={
     !isDesktop ? (
       <RefreshControl
@@ -1202,6 +1272,7 @@ const scrollTopBottomOffset = isDesktop
           {/* Bottom extra scroll clearance */}
           <View style={{ height: 80 }} />
        </ScrollView>
+          )}
 
 <ScrollDownHint
   visible={showScrollHint && !isLoadingLevels && milestones.length > 0}
@@ -1987,9 +2058,162 @@ function MilestoneCardDesktop({
 }
 
 /**
+ * Virtualized single mobile roadmap row (128px tall).
+ * Renders only its own tiny 128px SVG tile of the serpentine track + its milestone node
+ * so Android never allocates a multi-thousand-pixel software SVG canvas.
+ */
+const MobileRoadmapRow = React.memo(function MobileRoadmapRow({
+  item,
+  idx,
+  totalCount,
+  targetCompletedProgressIdx,
+  mobileWidth,
+  mobileIconLeftX,
+  mobileIconRightX,
+  mobileR,
+  mobileTierHeight,
+  mobileYTrack1,
+  mobileYDropLen,
+  mobileIconSize,
+  onPress,
+}: {
+  item: MilestoneItem;
+  idx: number;
+  totalCount: number;
+  targetCompletedProgressIdx: number;
+  mobileWidth: number;
+  mobileIconLeftX: number;
+  mobileIconRightX: number;
+  mobileR: number;
+  mobileTierHeight: number;
+  mobileYTrack1: number;
+  mobileYDropLen: number;
+  mobileIconSize: number;
+  onPress: (item: MilestoneItem) => void;
+}) {
+  const isLeft = idx % 2 === 0;
+  const sliceTop = idx * mobileTierHeight;
+  const yTrack = mobileYTrack1 + sliceTop;
+  const yPrev = yTrack - mobileTierHeight;
+  const yNext = yTrack + mobileTierHeight;
+  const x = isLeft ? mobileIconLeftX : mobileIconRightX;
+  const yStart = yTrack - mobileYDropLen;
+
+  // Build only the 1-2 background track segments intersecting this row's 128px slice
+  let bgPath = '';
+  if (totalCount === 1) {
+    bgPath = `M ${mobileIconLeftX} ${yTrack} L ${mobileIconLeftX} ${yTrack}`;
+  } else {
+    if (idx > 0) {
+      if ((idx - 1) % 2 === 0) {
+        bgPath = `M ${mobileIconRightX} ${yPrev} A ${mobileR} ${mobileR} 0 0 1 ${mobileIconRightX} ${yTrack}`;
+      } else {
+        bgPath = `M ${mobileIconLeftX} ${yPrev} A ${mobileR} ${mobileR} 0 0 0 ${mobileIconLeftX} ${yTrack}`;
+      }
+    }
+    if (idx < totalCount - 1) {
+      if (idx === 0) {
+        bgPath = `M ${mobileIconLeftX} ${yTrack} L ${mobileIconRightX} ${yTrack} A ${mobileR} ${mobileR} 0 0 1 ${mobileIconRightX} ${yNext}`;
+      } else if (idx % 2 === 0) {
+        bgPath += ` L ${mobileIconRightX} ${yTrack} A ${mobileR} ${mobileR} 0 0 1 ${mobileIconRightX} ${yNext}`;
+      } else {
+        bgPath += ` L ${mobileIconLeftX} ${yTrack} A ${mobileR} ${mobileR} 0 0 0 ${mobileIconLeftX} ${yNext}`;
+      }
+    }
+  }
+
+  // Build only the completed blue segments intersecting this row (if any)
+  const clampedTarget = Math.min(targetCompletedProgressIdx, totalCount - 1);
+  let completedPath = '';
+  if (clampedTarget > 0) {
+    if (idx > 0 && idx <= clampedTarget) {
+      if ((idx - 1) % 2 === 0) {
+        completedPath = `M ${mobileIconRightX} ${yPrev} A ${mobileR} ${mobileR} 0 0 1 ${mobileIconRightX} ${yTrack}`;
+      } else {
+        completedPath = `M ${mobileIconLeftX} ${yPrev} A ${mobileR} ${mobileR} 0 0 0 ${mobileIconLeftX} ${yTrack}`;
+      }
+    }
+    if (idx < clampedTarget) {
+      if (idx === 0) {
+        completedPath = `M ${mobileIconLeftX} ${yTrack} L ${mobileIconRightX} ${yTrack} A ${mobileR} ${mobileR} 0 0 1 ${mobileIconRightX} ${yNext}`;
+      } else if (idx % 2 === 0) {
+        completedPath += ` L ${mobileIconRightX} ${yTrack} A ${mobileR} ${mobileR} 0 0 1 ${mobileIconRightX} ${yNext}`;
+      } else {
+        completedPath += ` L ${mobileIconLeftX} ${yTrack} A ${mobileR} ${mobileR} 0 0 0 ${mobileIconLeftX} ${yNext}`;
+      }
+    }
+  }
+
+  const isLocked = item.status === 'locked';
+  const isAvailable = item.status === 'in-progress';
+  const isItemCompleted = item.status === 'completed';
+  const innerDotColor = isLocked ? '#64748B' : '#3B82F6';
+  const outerBorderColor = isLocked ? '#CBD5E1' : '#BFDBFE';
+
+  const handlePress = useCallback(() => {
+    onPress(item);
+  }, [onPress, item]);
+
+  return (
+    <View style={{ width: '100%', height: mobileTierHeight, position: 'relative', overflow: 'visible' }}>
+      <Svg
+        style={StyleSheet.absoluteFill}
+        width={mobileWidth}
+        height={mobileTierHeight}
+        viewBox={`0 ${sliceTop} ${mobileWidth} ${mobileTierHeight}`}
+      >
+        {bgPath ? (
+          <>
+            <Path d={bgPath} stroke="#c8c8c8ff" strokeWidth="13" fill="none" strokeLinecap="round" opacity={0.65} />
+            <Path d={bgPath} stroke="rgba(235, 235, 235, 0.85)" strokeWidth="10" fill="none" strokeLinecap="round" />
+          </>
+        ) : null}
+
+        {completedPath ? (
+          <>
+            <Path d={completedPath} stroke="rgba(96, 165, 250, 0.25)" strokeWidth="17" fill="none" strokeLinecap="round" />
+            <Path d={completedPath} stroke="#0057FF" strokeWidth="10" fill="none" strokeLinecap="round" />
+            <Path d={completedPath} stroke="rgba(255, 255, 255, 0.35)" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+          </>
+        ) : null}
+
+        <Line
+          x1={x}
+          y1={yStart}
+          x2={x}
+          y2={yTrack}
+          stroke={isLocked ? '#CBD5E1' : isItemCompleted ? '#60A5FA' : '#93C5FD'}
+          strokeWidth="1.8"
+          strokeDasharray="3,3"
+        />
+
+        {isAvailable && <Circle cx={x} cy={yTrack} r={13} fill="rgba(59, 130, 246, 0.16)" />}
+        <Circle cx={x} cy={yTrack} r={9} fill="#FFFFFF" stroke={outerBorderColor} strokeWidth={1.5} />
+        <Circle cx={x} cy={yTrack} r={4} fill={innerDotColor} />
+      </Svg>
+
+      <View
+        style={[
+          styles.mobileNodeSlot,
+          {
+            top: 0,
+            ...(isLeft
+              ? { left: mobileIconLeftX - mobileIconSize / 2 }
+              : { right: mobileWidth - mobileIconRightX - mobileIconSize / 2 }),
+            width: Math.max(160, mobileWidth - (mobileIconLeftX - mobileIconSize / 2) - 8),
+          },
+        ]}
+      >
+        <MilestoneCardMobile item={item} isLeft={isLeft} onPress={handlePress} />
+      </View>
+    </View>
+  );
+});
+
+/**
  * Mobile Milestone Node Component (Matches Desktop Floating Style without Card Box)
  */
-function MilestoneCardMobile({
+const MilestoneCardMobile = React.memo(function MilestoneCardMobile({
   item,
   isLeft = true,
   onPress,
@@ -2209,7 +2433,7 @@ function MilestoneCardMobile({
       )}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   safeArea: {

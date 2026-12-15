@@ -378,19 +378,22 @@ function CallScreenInner() {
   toggleTranslationRef.current = handleToggleTranslation;
   const stableToggleTranslation = useCallback(() => toggleTranslationRef.current(), []);
 
+  // Roleplay sessions (from Interactive Roleplays / roadmap) have no session time limit; only hint limits apply.
+  const isRoleplay = Boolean(effectiveRoadmapLevelId);
+
   // Timer & Farewell logic
   const hasTriggeredFarewellRef = useRef(false);
   const farewellGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The server can shorten the call when the minute balance runs out before the picked duration
   const callDuration =
-    !isIntro && liveCall.sessionLimitSeconds && liveCall.sessionLimitSeconds < targetDuration
+    !isIntro && !isRoleplay && liveCall.sessionLimitSeconds && liveCall.sessionLimitSeconds < targetDuration
       ? liveCall.sessionLimitSeconds
       : targetDuration;
-  const isMinutesExhausted = !isIntro && liveCall.wrapupReason === 'minutes_exhausted';
-  const isTimeUp =liveCall.secondsElapsed >= callDuration && liveCall.secondsElapsed > 0;
+  const isMinutesExhausted = !isIntro && !isRoleplay && liveCall.wrapupReason === 'minutes_exhausted';
+  const isTimeUp = !isRoleplay && liveCall.secondsElapsed >= callDuration && liveCall.secondsElapsed > 0;
 
-  const displayedElapsed = Math.min(liveCall.secondsElapsed, callDuration);
-  const remainingSeconds = Math.max(0, callDuration - displayedElapsed);
+  const displayedElapsed = isRoleplay ? liveCall.secondsElapsed : Math.min(liveCall.secondsElapsed, callDuration);
+  const remainingSeconds = isRoleplay ? Number.POSITIVE_INFINITY : Math.max(0, callDuration - displayedElapsed);
   const isFarewellPhase = isTimeUp && hasTriggeredFarewellRef.current;
   const [isConcludingCall, setIsConcludingCall] = useState(false);
 
@@ -536,7 +539,7 @@ function CallScreenInner() {
   const isCallReconnecting = liveCall.status === 'reconnecting' || connection.isReconnecting;
   const isCallConnectionLost = (connection.isLost || !connection.isOnline) && liveCall.status !== 'ended';
   const isSlowNetwork = liveCall.isSlowResponse || connection.isWeak;
-  const isNaturalTimeRunningOut = (remainingSeconds <= 30 && liveCall.secondsElapsed > 0) || isFarewellPhase;
+  const isNaturalTimeRunningOut = !isRoleplay && ((remainingSeconds <= 30 && liveCall.secondsElapsed > 0) || isFarewellPhase);
 
   const activeToastPreset: ToastPillPreset | null = isCallConnectionLost
     ? 'connection-lost'
@@ -1190,8 +1193,13 @@ function CallScreenInner() {
                         ]}
                       />
                       <Text style={styles.timerText}>
-                        {formatTime(displayedElapsed)}{' '}
-                        <Text style={styles.timerMax}>/ {formatTime(callDuration)}</Text>
+                        {formatTime(displayedElapsed)}
+                        {!isRoleplay && (
+                          <>
+                            {' '}
+                            <Text style={styles.timerMax}>/ {formatTime(callDuration)}</Text>
+                          </>
+                        )}
                       </Text>
                     </View>
                     <Text
@@ -1264,8 +1272,13 @@ function CallScreenInner() {
                         ]}
                       />
                       <Text style={styles.timerTextDesktop}>
-                        {formatTime(displayedElapsed)}{' '}
-                        <Text style={styles.timerMax}>/ {formatTime(callDuration)}</Text>
+                        {formatTime(displayedElapsed)}
+                        {!isRoleplay && (
+                          <>
+                            {' '}
+                            <Text style={styles.timerMax}>/ {formatTime(callDuration)}</Text>
+                          </>
+                        )}
                       </Text>
                     </View>
                     <Text
