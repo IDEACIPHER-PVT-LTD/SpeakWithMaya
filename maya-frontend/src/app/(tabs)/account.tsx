@@ -898,8 +898,6 @@ function AccountScreen() {
                     rank={stats.rank}
                   />
 
-                  {stats.isTestAccount && <TestAccountDemoCard />}
-
                   <AccountActionCards
                     language={stats.nativeLanguageDisplay}
                     onLanguagePress={() => setIsLanguageModalOpen(true)}
@@ -949,8 +947,6 @@ function AccountScreen() {
                   levelNumber={stats.currentLevelNumber}
                   rank={stats.rank}
                 />
-
-                {stats.isTestAccount && <TestAccountDemoCard />}
 
                 <AccountActionCards
                   language={stats.nativeLanguageDisplay}
