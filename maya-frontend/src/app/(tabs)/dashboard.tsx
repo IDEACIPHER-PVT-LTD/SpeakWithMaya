@@ -898,9 +898,9 @@ function DashboardScreen() {
                           ref={startTourRef}
                           style={({ pressed }) => [
                             styles.startTalkingButton,
+                            isDesktop && styles.startTalkingButtonDesktop,
                             styles.resumeActionButton,
                             !isDesktop && styles.resumeButtonMobileFull,
-                            isDesktop && styles.startTalkingButtonDesktop,
                             pressed && styles.startTalkingPressed,
                           ]}
                           onPress={handleResumeTalking}
@@ -915,15 +915,18 @@ function DashboardScreen() {
                         <Pressable
                           style={({ pressed }) => [
                             styles.resumeStartNewButton,
+                            isDesktop && styles.resumeStartNewButtonDesktop,
                             !isDesktop && styles.resumeButtonMobileFull,
-                            pressed && { opacity: 0.82, transform: [{ scale: 0.985 }] },
+                            pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] },
                           ]}
                           onPress={handleStartTalking}
                           accessibilityRole="button"
                           accessibilityLabel="Start fresh conversation"
                         >
-                          <Ionicons name="add-circle-outline" size={16} color="#0052FF" />
-                          <Text style={styles.resumeStartNewText}>New Conversation</Text>
+                          <Ionicons name="add-circle-outline" size={isDesktop ? 17 : 16} color="#0052FF" />
+                          <Text style={[styles.resumeStartNewText, isDesktop && styles.resumeStartNewTextDesktop]}>
+                            New Conversation
+                          </Text>
                         </Pressable>
                       </View>
                     </>
@@ -2111,17 +2114,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginTop: 16,
+    marginTop: 18,
     flexWrap: 'nowrap',
   },
   resumeButtonColMobile: {
     flexDirection: 'column',
-    alignItems: 'flex-start',
-    gap: 9,
+    alignItems: 'stretch',
+    width: 188,
+    gap: 10,
     marginTop: 14,
   },
   resumeButtonMobileFull: {
-    minWidth: 168,
+    width: '100%',
+    height: 44,
+    borderRadius: 12,
     justifyContent: 'center',
   },
   resumeActionButton: {
@@ -2129,31 +2135,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
-    height: 44,
-    borderRadius: 12,
+    paddingHorizontal: 20,
   },
   resumeStartNewButton: {
+    marginTop: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    height: 40,
-    paddingHorizontal: 14,
+    height: 44,
+    paddingHorizontal: 18,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
-    borderColor: '#BFDBFE',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-    elevation: 1,
+    borderColor: '#CBD5E1',
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: '0px 2px 6px rgba(15, 23, 42, 0.06)' } as any)
+      : {
+          shadowColor: '#0F172A',
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: 0.06,
+          shadowRadius: 6,
+          elevation: 1,
+        }),
+  },
+  resumeStartNewButtonDesktop: {
+    height: 46,
+    borderRadius: 14,
+    paddingHorizontal: 24,
   },
   resumeStartNewText: {
     ...fontStyle('outfit', 'semiBold'),
-    fontSize: 13,
+    fontSize: 13.5,
     color: '#0052FF',
+  },
+  resumeStartNewTextDesktop: {
+    fontSize: 14.5,
   },
 });
 
