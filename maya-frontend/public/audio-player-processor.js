@@ -32,6 +32,22 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
     // with no sound, and the stuck-call watchdog believed audio was playing.
     this.announceSpeaking = false;
 
+    // Pitch-preserving WSOLA time-stretcher state (24kHz domain)
+    this.wsolaHop = 480; // 20ms at 24kHz
+    this.wsolaWin = 960; // 40ms window
+    this.wsolaSearch = 96; // ±4ms phase-alignment search
+    this.wsolaIn = new Float32Array(0);
+    this.wsolaNominalPos = 0;
+    this.wsolaPrevTail = new Float32Array(this.wsolaHop);
+    this.wsolaHasPrev = false;
+    this.wsolaFadeOut = new Float32Array(this.wsolaHop);
+    this.wsolaFadeIn = new Float32Array(this.wsolaHop);
+    for (let j = 0; j < this.wsolaHop; j++) {
+      const fOut = 0.5 * (1 + Math.cos((Math.PI * j) / this.wsolaHop));
+      this.wsolaFadeOut[j] = fOut;
+      this.wsolaFadeIn[j] = 1 - fOut;
+    }
+
     this.port.onmessage = (event) => {
       const msg = event.data;
       if (!msg) return;
@@ -42,15 +58,18 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
       }
 
       if (msg.type === 'set_rate' && typeof msg.rate === 'number') {
-        this.playbackRate = Math.max(0.5, Math.min(2.0, msg.rate));
+        const nextRate = Math.max(0.5, Math.min(2.0, msg.rate));
+        if (Math.abs(nextRate - 1.0) < 0.01 && Math.abs(this.playbackRate - 1.0) >= 0.01) {
+          this.flushWsola();
+        }
+        this.playbackRate = nextRate;
         return;
       }
 
       if (msg.type === 'audio' && msg.samples) {
         const samples = msg.samples;
         if (samples.length > 0) {
-          this.queue.push(samples);
-          this.totalBufferedSamples += samples.length;
+          this.enqueuePcm(samples);
           this.underflowFrames = 0;
 
           // Start playing when pre-buffer threshold is reached, or resume immediately if already active
@@ -64,6 +83,7 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
           }
         }
       } else if (msg.type === 'flush') {
+        this.flushWsola();
         this.isFlushing = true;
         this.rebuffering = false; // turn complete: play out whatever is left
         if (!this.underrunThisTurn) this.adaptiveExtra = Math.max(0, this.adaptiveExtra - 1200);
@@ -82,6 +102,7 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
         }
       } else if (msg.type === 'clear') {
         // Instant interruption (barge-in): discard all audio immediately
+        this.resetWsola();
         this.queue = [];
         this.readOffset = 0.0;
         this.totalBufferedSamples = 0;
@@ -132,8 +153,8 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
       }
     }
 
-    // Step ratio for hardware resampling + user speaking speed
-    const step = (this.sourceSampleRate / sampleRate) * this.playbackRate;
+    // Hardware resampling at natural 1.0x pitch (speed is handled pitch-preserving via WSOLA)
+    const step = this.sourceSampleRate / sampleRate;
 
     for (let i = 0; i < outputFrames; i++) {
       if (this.queue.length === 0) {
@@ -192,6 +213,97 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
     }
 
     return true;
+  }
+
+  pushToQueue(samples) {
+    if (!samples || samples.length === 0) return;
+    this.queue.push(samples);
+    this.totalBufferedSamples += samples.length;
+  }
+
+  resetWsola() {
+    this.wsolaIn = new Float32Array(0);
+    this.wsolaNominalPos = 0;
+    this.wsolaPrevTail.fill(0);
+    this.wsolaHasPrev = false;
+  }
+
+  flushWsola() {
+    const start = Math.max(0, Math.floor(this.wsolaNominalPos));
+    if (this.wsolaHasPrev) {
+      this.pushToQueue(this.wsolaPrevTail.slice(0));
+      const tailStart = start + this.wsolaHop;
+      if (tailStart < this.wsolaIn.length) {
+        this.pushToQueue(this.wsolaIn.slice(tailStart));
+      }
+    } else if (start < this.wsolaIn.length) {
+      this.pushToQueue(this.wsolaIn.slice(start));
+    }
+    this.resetWsola();
+  }
+
+  enqueuePcm(samples) {
+    if (Math.abs(this.playbackRate - 1.0) < 0.01) {
+      if (this.wsolaIn.length > 0 || this.wsolaHasPrev) {
+        this.flushWsola();
+      }
+      this.pushToQueue(samples);
+      return;
+    }
+
+    // Append incoming 24kHz samples to WSOLA staging buffer
+    const merged = new Float32Array(this.wsolaIn.length + samples.length);
+    merged.set(this.wsolaIn, 0);
+    merged.set(samples, this.wsolaIn.length);
+    this.wsolaIn = merged;
+
+    const H = this.wsolaHop;
+    const W = this.wsolaWin;
+    const S = this.wsolaSearch;
+
+    if (!this.wsolaHasPrev) {
+      if (this.wsolaIn.length < W + S) return;
+      this.pushToQueue(this.wsolaIn.slice(0, H));
+      this.wsolaPrevTail.set(this.wsolaIn.subarray(H, W));
+      this.wsolaHasPrev = true;
+      this.wsolaNominalPos = H * this.playbackRate;
+    }
+
+    while (Math.floor(this.wsolaNominalPos) + S + W <= this.wsolaIn.length) {
+      const nom = Math.round(this.wsolaNominalPos);
+      const minPos = Math.max(0, nom - S);
+      const maxPos = Math.min(this.wsolaIn.length - W, nom + S);
+
+      // Phase-aligned cross-correlation search (step by 2 for low CPU)
+      let bestPos = nom;
+      let bestCorr = -Infinity;
+      for (let pos = minPos; pos <= maxPos; pos++) {
+        let corr = 0;
+        for (let j = 0; j < H; j += 2) {
+          corr += this.wsolaPrevTail[j] * this.wsolaIn[pos + j];
+        }
+        if (corr > bestCorr) {
+          bestCorr = corr;
+          bestPos = pos;
+        }
+      }
+
+      const out = new Float32Array(H);
+      for (let j = 0; j < H; j++) {
+        out[j] = this.wsolaPrevTail[j] * this.wsolaFadeOut[j] + this.wsolaIn[bestPos + j] * this.wsolaFadeIn[j];
+      }
+      this.pushToQueue(out);
+
+      this.wsolaPrevTail.set(this.wsolaIn.subarray(bestPos + H, bestPos + W));
+      this.wsolaNominalPos += H * this.playbackRate;
+    }
+
+    // Trim consumed prefix from staging buffer
+    const keepFrom = Math.max(0, Math.floor(this.wsolaNominalPos) - S);
+    if (keepFrom > 0) {
+      this.wsolaIn = this.wsolaIn.slice(keepFrom);
+      this.wsolaNominalPos -= keepFrom;
+    }
   }
 }
 
