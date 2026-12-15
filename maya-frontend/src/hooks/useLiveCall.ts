@@ -310,13 +310,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     setLastUserUtterance((prev) => {
       if (prev && prev.text === clean) return prev;
       userUtteranceIdRef.current += 1;
-      const applyCallSettings = useCallback((settings: CallSettings) => {
-    playerRef.current?.setPlaybackRate?.(settings.speakingSpeed);
-    captureRef.current?.setNetworkQuality?.(settings.micSensitivity === 'noisy' ? 'poor' : 'good');
-    setCallSoundEffectsMuted(!settings.soundEffectsEnabled);
-  }, []);
-
-  return { id: userUtteranceIdRef.current, text: clean };
+      return { id: userUtteranceIdRef.current, text: clean };
     });
   }, []);
   const activeRoleRef = useRef<'user' | 'model' | null>(null);
