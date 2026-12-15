@@ -139,6 +139,20 @@ export class AzureBlobBucketClient {
       return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
     }
   }
+
+  async remove(paths: string[]): Promise<{ data: Array<{ name: string }> | null; error: Error | null }> {
+    try {
+      const cleanPaths = paths.map((p) => p.replace(/^\/+/, '')).filter(Boolean);
+      if (cleanPaths.length === 0) return { data: [], error: null };
+      const containerClient = this.blobServiceClient.getContainerClient(this.containerName);
+      for (const p of cleanPaths) {
+        await containerClient.getBlockBlobClient(p).deleteIfExists();
+      }
+      return { data: cleanPaths.map((name) => ({ name })), error: null };
+    } catch (err: any) {
+      return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
+    }
+  }
 }
 
 export class AzureStorageAdapter {

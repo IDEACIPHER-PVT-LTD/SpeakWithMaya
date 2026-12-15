@@ -3,6 +3,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   ListObjectsV2Command,
+  DeleteObjectsCommand,
   CreateBucketCommand,
   ListBucketsCommand,
 } from '@aws-sdk/client-s3';
@@ -159,6 +160,30 @@ export class R2BucketClient {
       const buf = await streamToBuffer(response.Body);
       const blob = new Blob([new Uint8Array(buf)], { type: response.ContentType || 'audio/wav' });
       return { data: blob, error: null };
+    } catch (err: any) {
+      return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
+    }
+  }
+
+  async remove(paths: string[]): Promise<{ data: Array<{ name: string }> | null; error: Error | null }> {
+    try {
+      const cleanPaths = paths.map((p) => p.replace(/^\/+/, '')).filter(Boolean);
+      if (cleanPaths.length === 0) return { data: [], error: null };
+
+      for (let i = 0; i < cleanPaths.length; i += 1000) {
+        const batch = cleanPaths.slice(i, i + 1000);
+        await this.s3Client.send(
+          new DeleteObjectsCommand({
+            Bucket: this.physicalBucket,
+            Delete: {
+              Objects: batch.map((p) => ({ Key: this.key(p) })),
+              Quiet: true,
+            },
+          }),
+        );
+      }
+
+      return { data: cleanPaths.map((name) => ({ name })), error: null };
     } catch (err: any) {
       return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
     }
