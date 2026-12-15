@@ -32,7 +32,8 @@ import { MissionReportData, MissionObjectiveResult } from '@/components/roadmap/
 import { getLogTimestamp } from '@/utils/time';
 import { sanitizeModelText } from '@/utils/text-sanitizer';
 import { createWavBlobUrlFromPcm } from '@/utils/audio-wav';
-import { registerMicSuppressor } from '@/services/sound/sound-service';
+import { registerMicSuppressor, setCallSoundEffectsMuted } from '@/services/sound/sound-service';
+import { getCallSettings, CallSettings } from '@/services/store/call-settings-store';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { trackSessionStart, trackSessionComplete } from '@/utils/analytics';
 import { getBackendBaseUrl } from '@/utils/backend-url';
@@ -309,7 +310,13 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     setLastUserUtterance((prev) => {
       if (prev && prev.text === clean) return prev;
       userUtteranceIdRef.current += 1;
-      return { id: userUtteranceIdRef.current, text: clean };
+      const applyCallSettings = useCallback((settings: CallSettings) => {
+    playerRef.current?.setPlaybackRate?.(settings.speakingSpeed);
+    captureRef.current?.setNetworkQuality?.(settings.micSensitivity === 'noisy' ? 'poor' : 'good');
+    setCallSoundEffectsMuted(!settings.soundEffectsEnabled);
+  }, []);
+
+  return { id: userUtteranceIdRef.current, text: clean };
     });
   }, []);
   const activeRoleRef = useRef<'user' | 'model' | null>(null);
@@ -1004,6 +1011,11 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       });
 
       mark('microphone start');
+      // Apply persisted user Call Settings (speaking speed, mic sensitivity, SFX mute)
+      const activeCallSettings = getCallSettings();
+      playerRef.current?.setPlaybackRate?.(activeCallSettings.speakingSpeed);
+      captureRef.current?.setNetworkQuality?.(activeCallSettings.micSensitivity === 'noisy' ? 'poor' : 'good');
+      setCallSoundEffectsMuted(!activeCallSettings.soundEffectsEnabled);
       // Microphone initialized successfully -> dismiss permission modal
       micPermissionRef.current = 'granted';
       setIsPermissionModalVisible(false);
@@ -1833,7 +1845,13 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           obj.title.toLowerCase().includes(k.toLowerCase()) ||
           k.toLowerCase().includes(obj.title.toLowerCase())
         )?.[1];
-      return {
+      const applyCallSettings = useCallback((settings: CallSettings) => {
+    playerRef.current?.setPlaybackRate?.(settings.speakingSpeed);
+    captureRef.current?.setNetworkQuality?.(settings.micSensitivity === 'noisy' ? 'poor' : 'good');
+    setCallSoundEffectsMuted(!settings.soundEffectsEnabled);
+  }, []);
+
+  return {
         id: obj.id,
         title: obj.title,
         description: obj.description,
@@ -1961,7 +1979,13 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
         } else if (!isVeryShortSession) {
           status = 'assisted';
         }
-        return {
+        const applyCallSettings = useCallback((settings: CallSettings) => {
+    playerRef.current?.setPlaybackRate?.(settings.speakingSpeed);
+    captureRef.current?.setNetworkQuality?.(settings.micSensitivity === 'noisy' ? 'poor' : 'good');
+    setCallSoundEffectsMuted(!settings.soundEffectsEnabled);
+  }, []);
+
+  return {
           id: `task-${idx}`,
           title: pt,
           status,
@@ -2117,7 +2141,13 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           publishCallXpResult(total, bonus);
           setMissionReport((prev) => {
             if (!prev) return prev;
-            return {
+            const applyCallSettings = useCallback((settings: CallSettings) => {
+    playerRef.current?.setPlaybackRate?.(settings.speakingSpeed);
+    captureRef.current?.setNetworkQuality?.(settings.micSensitivity === 'noisy' ? 'poor' : 'good');
+    setCallSoundEffectsMuted(!settings.soundEffectsEnabled);
+  }, []);
+
+  return {
               ...prev,
               streakBonusXp: bonus,
               longestStreak: Number(finishData?.longestStreak) || 0,
@@ -2363,6 +2393,12 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     }, 7000);
   }, [checkAudioOutput]);
 
+  const applyCallSettings = useCallback((settings: CallSettings) => {
+    playerRef.current?.setPlaybackRate?.(settings.speakingSpeed);
+    captureRef.current?.setNetworkQuality?.(settings.micSensitivity === 'noisy' ? 'poor' : 'good');
+    setCallSoundEffectsMuted(!settings.soundEffectsEnabled);
+  }, []);
+
   return {
     status,
     sessionId: sessionIdRef.current,
@@ -2427,6 +2463,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     suppressMicFor,
     speechSync: speechSyncRef.current,
     lastUserUtterance,
+    applyCallSettings,
   };
 }
 

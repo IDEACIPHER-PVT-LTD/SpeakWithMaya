@@ -156,6 +156,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
   /** Dev only: detects JS-thread stalls (captions and playback status freeze while blocked). */
   private stallTimer: any = null;
   private stallLastTickMs: number = 0;
+  private playbackRate: number = 1;
 
   async init(callbacks?: AudioPlayerCallbacks): Promise<void> {
     this.callbacks = callbacks;
@@ -220,6 +221,11 @@ export class NativeAudioPlayer implements IAudioPlayer {
         sources: [],
         updateInterval: 50,
       });
+      if (this.playbackRate !== 1) {
+        try {
+          (this.playlist as any).playbackRate = this.playbackRate;
+        } catch {}
+      }
 
       this.statusSub = this.playlist.addListener('playlistStatusUpdate', (status: any) =>
         traceCallback('player.statusUpdate', () => {
@@ -638,6 +644,15 @@ export class NativeAudioPlayer implements IAudioPlayer {
 
   setJitterBuffer(_targetMs: number): void {
     // Native expo-audio playlist manages hardware jitter buffers automatically
+  }
+
+  setPlaybackRate(rate: number): void {
+    this.playbackRate = Math.max(0.5, Math.min(2.0, rate));
+    if (this.playlist) {
+      try {
+        (this.playlist as any).playbackRate = this.playbackRate;
+      } catch {}
+    }
   }
 
   async stop(): Promise<void> {

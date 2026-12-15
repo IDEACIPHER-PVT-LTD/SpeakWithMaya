@@ -44,7 +44,14 @@ import { CommonPopup } from '@/components/ui/common-popup';
 import {
   playCallConnectedSound,
   playOtherButtonSound,
+  setCallSoundEffectsMuted,
 } from '@/services/sound/sound-service';
+import { CallSettingsSheet } from '@/components/call/call-settings-sheet';
+import {
+  useCallSettings,
+  updateCallSettings,
+  CallSettings,
+} from '@/services/store/call-settings-store';
 import { CallSessionStore } from '@/services/store/call-session-store';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { authService } from '@/services/auth/auth-service';
@@ -189,6 +196,14 @@ function CallScreenInner() {
 
   const displayMayaRole = formatRoleTitle(resolvedMayaRole);
   const displayUserRole = formatRoleTitle(resolvedUserRole);
+
+  // Persisted Call Settings (synced to DB across devices)
+  const callSettings = useCallSettings();
+  const [showCallSettings, setShowCallSettings] = useState(false);
+
+  useEffect(() => {
+    setCallSoundEffectsMuted(!callSettings.soundEffectsEnabled);
+  }, [callSettings.soundEffectsEnabled]);
 
   // Core Gemini Live Audio & Call Engine
   // In-call streak bonus, sent with "finish" so the summary matches what the learner saw
@@ -1118,6 +1133,7 @@ function CallScreenInner() {
                 {/* Right: Settings & End Session Pill */}
                 <View style={styles.desktopRightActions}>
                   <Pressable
+                    onPress={() => setShowCallSettings(true)}
                     style={({ pressed }) => [
                       styles.settingsButton,
                       pressed && styles.buttonPressed,
@@ -1159,6 +1175,7 @@ function CallScreenInner() {
               /* Mobile Phone Top Bar */
               <View style={styles.mobileTopBar}>
                 <Pressable
+                  onPress={() => setShowCallSettings(true)}
                   style={({ pressed }) => [
                     styles.settingsButton,
                     pressed && styles.buttonPressed,
@@ -1377,11 +1394,17 @@ function CallScreenInner() {
               {/* Conversation Display with Multi-Turn History */}
               <ConversationDisplay
                 previousText={
-                  liveCall.lastUserUtterance ? `You: ${liveCall.lastUserUtterance.text}` : liveCall.previousSubtitles
+                  !callSettings.showSubtitles
+                    ? ''
+                    : liveCall.lastUserUtterance
+                    ? `You: ${liveCall.lastUserUtterance.text}`
+                    : liveCall.previousSubtitles
                 }
                 previousIsUser={!!liveCall.lastUserUtterance}
                 currentText={
-                  isIntro && guideStepIndex !== null && !liveCall.subtitles
+                  !callSettings.showSubtitles
+                    ? ''
+                    : isIntro && guideStepIndex !== null && !liveCall.subtitles
                     ? "Hi! I'm Maya. Let's have a quick conversation in English. Don't worry about making mistakes. I'm here to help you!"
                     : liveCall.subtitles
                 }
@@ -1548,6 +1571,16 @@ function CallScreenInner() {
       {/* Floating "+5 XP" / streak rewards and practice-point confetti (top layer, above everything) */}
       <MilestoneOverlay milestone={rewards.milestone} targetRef={isWebOrDesktop ? desktopAvatarRef : mobileAvatarRef} />
       {rewards.milestone && <ConfettiOverlay key={rewards.milestone.id} count={40} duration={1800} />}
+
+      <CallSettingsSheet
+        visible={showCallSettings}
+        onClose={() => setShowCallSettings(false)}
+        settings={callSettings}
+        onChange={(patch) => {
+          const next = updateCallSettings(patch);
+          liveCall.applyCallSettings(next);
+        }}
+      />
     </SafeAreaView>
   );
 }

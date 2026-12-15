@@ -587,6 +587,15 @@ export function suppressMicDuringSound(durationMs: number): void {
   }
 }
 
+let callSoundEffectsMuted = false;
+
+/**
+ * Mute or unmute all in-call UI sound effects (connecting tone, connected chime, etc.).
+ */
+export function setCallSoundEffectsMuted(muted: boolean): void {
+  callSoundEffectsMuted = muted;
+}
+
 /**
  * Universal sound player using HTMLAudioElement with instant overlapping cloning
  * and automatic fallback to Web Audio synthesis.
@@ -599,6 +608,10 @@ export function playSoundAsset(
   maxDurationMs?: number,
   suppressMic: boolean = true,
 ): void {
+  if (callSoundEffectsMuted) {
+    if (onEnded) onEnded();
+    return;
+  }
   const estimatedDuration = maxDurationMs || 1000;
   if (suppressMic) {
     suppressMicDuringSound(estimatedDuration + 250);
@@ -711,6 +724,9 @@ export function playSoundAsset(
  * If playback is blocked (browser autoplay policy) it simply stays silent.
  */
 export function startConnectingTone(volume = 0.18): (fadeMs?: number) => void {
+  if (callSoundEffectsMuted) {
+    return () => {};
+  }
   let stopped = false;
   let player: any = null;
   let micTimer: ReturnType<typeof setInterval> | null = null;

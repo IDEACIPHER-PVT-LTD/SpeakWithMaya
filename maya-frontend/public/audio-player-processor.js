@@ -8,6 +8,7 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.sourceSampleRate = 24000;
+    this.playbackRate = 1.0;
     this.queue = [];
     this.readOffset = 0.0;
     this.totalBufferedSamples = 0;
@@ -37,6 +38,11 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
 
       if (msg.type === 'set_jitter_buffer' && typeof msg.prebufferSamples === 'number') {
         this.prebufferTarget = Math.max(1200, Math.min(12000, msg.prebufferSamples));
+        return;
+      }
+
+      if (msg.type === 'set_rate' && typeof msg.rate === 'number') {
+        this.playbackRate = Math.max(0.5, Math.min(2.0, msg.rate));
         return;
       }
 
@@ -126,8 +132,8 @@ class PCMPlayerProcessor extends AudioWorkletProcessor {
       }
     }
 
-    // Step ratio for hardware resampling
-    const step = this.sourceSampleRate / sampleRate;
+    // Step ratio for hardware resampling + user speaking speed
+    const step = (this.sourceSampleRate / sampleRate) * this.playbackRate;
 
     for (let i = 0; i < outputFrames; i++) {
       if (this.queue.length === 0) {

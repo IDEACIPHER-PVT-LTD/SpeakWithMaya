@@ -20,6 +20,7 @@ export interface IAudioPlayer {
   /** 24 kHz 16-bit PCM (e.g. decoded ADPCM downlink); avoids a base64 round trip. */
   playPcm16Chunk?(pcm: Int16Array): void;
   setJitterBuffer?(targetMs: number): void;
+  setPlaybackRate?(rate: number): void;
   flush(): void;
   clear(): void; // Barge-in instant interruption
   stop(): Promise<void>;
