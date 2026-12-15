@@ -18,6 +18,7 @@ import { Ionicons, Feather, MaterialCommunityIcons, FontAwesome5 } from '@expo/v
 import { fontStyle } from '@/theme/fonts';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { MayaPrimaryButton } from '@/components/ui';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 import {
   playOtherButtonSound,
   playAnalysisCompleteSound,
@@ -887,7 +888,7 @@ export default function PersonalizedPlanScreen() {
             )}
           </View>
 
-          {/* Primary Action Button */}
+          {PURCHASES_ENABLED && (
           <View style={styles.primaryButtonWrapper}>
             <MayaPrimaryButton
               label="Get Premium"
@@ -898,6 +899,7 @@ export default function PersonalizedPlanScreen() {
               borderRadius={27}
             />
           </View>
+          )}
 
           {/* Secondary Action Button */}
           <Pressable
@@ -913,6 +915,8 @@ export default function PersonalizedPlanScreen() {
           </Pressable>
 
           {/* Payment Trust & Gateways */}
+          {PURCHASES_ENABLED && (
+          <>
           <View style={styles.securityRow}>
             <Feather name="lock" size={12} color="#64748B" style={styles.lockSmallIcon} />
             <Text style={styles.securityText}>Secure payment powered by PayHere · Cancel anytime</Text>
@@ -942,6 +946,8 @@ export default function PersonalizedPlanScreen() {
               </View>
             ))}
           </View>
+          </>
+          )}
 
           {/* Everything in Premium Section */}
           <View style={styles.proFeaturesCard}>

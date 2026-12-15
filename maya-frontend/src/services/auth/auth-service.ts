@@ -463,6 +463,29 @@ class AuthService {
   }
 
   /**
+   * Permanently deletes the signed-in user's account and clears local session caches.
+   */
+  async deleteAccount(): Promise<void> {
+    const token = OnboardingStore.getState().accessToken;
+    if (!token) {
+      throw new Error('You must be signed in to delete your account.');
+    }
+    await withTimeout(unregisterCurrentDevice(), 3000);
+    const res = await fetch(`${this.baseUrl}/v1/auth/me`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const msg = Array.isArray(body?.message) ? body.message[0] : body?.message;
+      throw new Error(msg || 'Could not delete account. Please try again.');
+    }
+    OnboardingStore.clear();
+  }
+
+  /**
    * Submits a student complaint or feedback item to the database so it appears in the Admin Portal.
    */
   async submitComplaint(message: string): Promise<boolean> {

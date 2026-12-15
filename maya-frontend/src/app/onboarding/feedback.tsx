@@ -29,6 +29,7 @@ import Svg, { Path } from 'react-native-svg';
 import { useUserStats } from '@/hooks/useUserStats';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { CommonPopup } from '@/components/ui/common-popup';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 
 function CorrectCardStarIcon({ size = 19, color = '#00BCA5' }: { size?: number; color?: string }) {
@@ -945,7 +946,7 @@ export default function SessionFeedbackScreen() {
           </View>
 
           {/* Starter Plan: Upgrade Prompt Banner encouraging users to unlock all review suggestions */}
-          {hasHiddenSuggestions && (
+          {hasHiddenSuggestions && PURCHASES_ENABLED && (
             <Pressable
               onPress={() => setShowUpgradeModal(true)}
               style={({ pressed }) => [

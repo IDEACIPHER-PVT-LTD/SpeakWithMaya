@@ -40,6 +40,7 @@ import Svg, {
 } from 'react-native-svg';
 import { fontStyle } from '@/theme/fonts';
 import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 
 export type PopupPreset =
   | 'unlock-premium'
@@ -257,17 +258,24 @@ export function CommonPopup({
 
   if (resolvedPreset === 'unlock-premium') {
     if (!finalTitle) {
-      finalTitle = 'Unlock with Premium';
+      finalTitle = PURCHASES_ENABLED ? 'Unlock with Premium' : 'Premium Feature';
       finalHighlight = 'Premium';
     }
     if (!finalSubtitle) {
       finalSubtitle = 'This feature is available for Premium users only.';
     }
-    if (!finalBtnText) finalBtnText = 'Upgrade Your Plan';
-    if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
-    if (finalShowArrow === undefined) finalShowArrow = true;
-    if (finalFooterText === undefined) {
-      finalFooterText = 'Upgrade and get access to all features.';
+    if (!PURCHASES_ENABLED) {
+      finalBtnText = 'Got It';
+      finalBtnIcon = 'none';
+      finalShowArrow = false;
+      finalFooterText = '';
+    } else {
+      if (!finalBtnText) finalBtnText = 'Upgrade Your Plan';
+      if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
+      if (finalShowArrow === undefined) finalShowArrow = true;
+      if (finalFooterText === undefined) {
+        finalFooterText = 'Upgrade and get access to all features.';
+      }
     }
   } else if (resolvedPreset === 'daily-limit') {
     if (!finalTitle) {
@@ -275,13 +283,22 @@ export function CommonPopup({
       finalHighlight = 'daily limit!';
     }
     if (!finalSubtitle) {
-      finalSubtitle = 'Continue your practice with Premium.';
+      finalSubtitle = PURCHASES_ENABLED
+        ? 'Continue your practice with Premium.'
+        : 'Come back tomorrow for your next free practice session.';
     }
-    if (!finalBtnText) finalBtnText = 'Upgrade Your Plan';
-    if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
-    if (finalShowArrow === undefined) finalShowArrow = true;
-    if (finalFooterText === undefined) {
-      finalFooterText = 'Upgrade to Premium and get access to all features.';
+    if (!PURCHASES_ENABLED) {
+      finalBtnText = 'Got It';
+      finalBtnIcon = 'none';
+      finalShowArrow = false;
+      finalFooterText = '';
+    } else {
+      if (!finalBtnText) finalBtnText = 'Upgrade Your Plan';
+      if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
+      if (finalShowArrow === undefined) finalShowArrow = true;
+      if (finalFooterText === undefined) {
+        finalFooterText = 'Upgrade to Premium and get access to all features.';
+      }
     }
   } else if (resolvedPreset === 'practice-complete') {
     if (!finalTitle) {
@@ -294,7 +311,7 @@ export function CommonPopup({
     if (!finalBtnText) finalBtnText = 'Keep Talking';
     if (finalBtnIcon === undefined) finalBtnIcon = 'play';
     if (finalShowArrow === undefined) finalShowArrow = true;
-    if (finalFooterBtn === undefined) {
+    if (finalFooterBtn === undefined && PURCHASES_ENABLED) {
       finalFooterBtn = 'Get Premium for unlimited practice →';
     }
     if (finalShowClose === undefined) finalShowClose = true;
@@ -325,21 +342,39 @@ export function CommonPopup({
     if (finalShowClose === undefined) finalShowClose = true;
   } else if (resolvedPreset === 'hint-limit') {
     if (!finalTitle) {
-      finalTitle = 'Get Premium to Unlock More Hints';
-      finalHighlight = 'Unlock More Hints';
+      finalTitle = PURCHASES_ENABLED ? 'Get Premium to Unlock More Hints' : 'Hint Limit Reached';
+      finalHighlight = PURCHASES_ENABLED ? 'Unlock More Hints' : 'Limit Reached';
     }
     if (!finalSubtitle) {
-      finalSubtitle = "You've used your 2 free hints for this call. Premium gives you a fresh set of hints every month, plus unlimited practice.";
+      finalSubtitle = PURCHASES_ENABLED
+        ? "You've used your 2 free hints for this call. Premium gives you a fresh set of hints every month, plus unlimited practice."
+        : "You've used your free hints for this call.";
     }
-    if (!finalBtnText) finalBtnText = 'See Premium';
-    if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
-    if (finalShowArrow === undefined) finalShowArrow = true;
-    if (finalFooterText === undefined) {
-      finalFooterText = 'Or buy a hint pack. Bought hints never expire.';
+    if (!PURCHASES_ENABLED) {
+      finalBtnText = 'Got It';
+      finalBtnIcon = 'none';
+      finalShowArrow = false;
+      finalFooterText = '';
+    } else {
+      if (!finalBtnText) finalBtnText = 'See Premium';
+      if (finalBtnIcon === undefined) finalBtnIcon = 'crown';
+      if (finalShowArrow === undefined) finalShowArrow = true;
+      if (finalFooterText === undefined) {
+        finalFooterText = 'Or buy a hint pack. Bought hints never expire.';
+      }
     }
     if (finalShowClose === undefined) finalShowClose = true;
   } else if (resolvedPreset === 'reactivate-plan') {
-    if (isPastDue) {
+    if (!PURCHASES_ENABLED) {
+      finalTitle = 'Account Inactive';
+      finalHighlight = 'Inactive';
+      finalSubtitle = 'Your plan is currently inactive. Please check your account settings to continue.';
+      finalBtnText = 'Got It';
+      finalBtnIcon = 'none';
+      finalShowArrow = false;
+      finalFooterBtn = undefined;
+      finalShowClose = true;
+    } else if (isPastDue) {
       if (!finalTitle) {
         finalTitle = 'Auto-Payment Failed\nAccess Paused';
         finalHighlight = 'Access Paused';
@@ -391,6 +426,14 @@ export function CommonPopup({
       </Text>
     );
   };
+
+  const isPurchaseBlockedPreset =
+    !PURCHASES_ENABLED &&
+    (resolvedPreset === 'unlock-premium' ||
+      resolvedPreset === 'daily-limit' ||
+      resolvedPreset === 'hint-limit' ||
+      resolvedPreset === 'reactivate-plan' ||
+      resolvedPreset === 'get-extra-time');
 
   // Render primary button icon
   const renderPrimaryIcon = () => {
@@ -909,7 +952,7 @@ export function CommonPopup({
                     : styles.primaryButtonPressed),
                 primaryButtonStyle,
               ]}
-              onPress={onPrimaryPress || onClose}
+              onPress={isPurchaseBlockedPreset ? onClose : onPrimaryPress || onClose}
               accessibilityRole="button"
               accessibilityLabel={finalBtnText}
             >
