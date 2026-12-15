@@ -1142,7 +1142,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           onAudioPcm16: (pcm: Int16Array) => {
             handleModelAudio({ type: 'pcm16', data: pcm }, 'adpcm');
           },
-          onOutputTranscript: (text) => {
+          onOutputTranscript: (text, meta) => {
             if (hasFinishedRef.current || statusRef.current === 'ended') return;
 
             if (isFirstGreetingPendingRef.current) {
@@ -1156,6 +1156,29 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
                     ? initialGreetingTranscriptRef.current + text
                     : initialGreetingTranscriptRef.current + ' ' + text)
                 : text;
+              return;
+            }
+
+            // Late Flash fallback transcript after turn_complete: update subtitles and turn history
+            // without re-entering speaking state (so we never lock the mic after Maya finished).
+            if (meta?.rescued) {
+              const cleaned = sanitizeModelText(text.trim());
+              if (!cleaned) return;
+              if (!currentModelTextRef.current.trim()) {
+                currentModelTextRef.current = cleaned;
+                setSubtitles(cleaned);
+                speechSyncRef.current.updateWords(cleaned.split(/\s+/).filter(Boolean));
+              }
+              const lastTurn = turnsRef.current[turnsRef.current.length - 1];
+              if (lastTurn && lastTurn.role === 'model' && (!lastTurn.text || lastTurn.text === '(audio greeting)' || lastTurn.text === '(audio response)')) {
+                lastTurn.text = cleaned;
+              } else if (!lastTurn || lastTurn.role !== 'model') {
+                turnsRef.current.push({
+                  role: 'model',
+                  text: cleaned,
+                  timestamp: new Date().toISOString(),
+                });
+              }
               return;
             }
 

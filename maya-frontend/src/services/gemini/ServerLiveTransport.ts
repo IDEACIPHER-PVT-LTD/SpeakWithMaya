@@ -759,11 +759,16 @@ export class ServerLiveTransport implements ILiveTransport {
 
       case 'output_transcript':
         if (msg.text) {
-          this.hasModelSpokenThisTurn = true;
-          this.acknowledgeUserTurns();
-          this.modelTranscriptAccumulator += msg.text;
-          console.log(`[${getLogTimestamp()}] 💬 [ServerLiveTransport:${this.clientSessionId}] Output transcript chunk: "${msg.text}"`);
-          this.callbacks.onOutputTranscript?.(msg.text);
+          if (msg.rescued) {
+            console.log(`[${getLogTimestamp()}] 💬 [ServerLiveTransport:${this.clientSessionId}] Rescued output transcript: "${msg.text}"`);
+            this.callbacks.onOutputTranscript?.(msg.text, { rescued: true });
+          } else {
+            this.hasModelSpokenThisTurn = true;
+            this.acknowledgeUserTurns();
+            this.modelTranscriptAccumulator += msg.text;
+            console.log(`[${getLogTimestamp()}] 💬 [ServerLiveTransport:${this.clientSessionId}] Output transcript chunk: "${msg.text}"`);
+            this.callbacks.onOutputTranscript?.(msg.text);
+          }
         }
         break;
 

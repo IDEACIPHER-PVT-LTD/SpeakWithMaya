@@ -2864,9 +2864,9 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             this.addSessionLog(state, 'transcript_rescued_via_flash', rescued.slice(0, 80));
             if (!this.isSocketGone(client)) {
               this.safeSendToClient(state, JSON.stringify({
-                type: 'transcript',
-                role: 'model',
+                type: 'output_transcript',
                 text: rescued,
+                rescued: true,
               }));
             }
           });
