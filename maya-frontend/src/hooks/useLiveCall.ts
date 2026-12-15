@@ -2020,11 +2020,11 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
 
         if (finishRes.ok) {
           const finishData = await finishRes.json().catch(() => null);
-          // XP is now stored on the server: refresh stats everywhere right away
-          notifyStatsChanged();
           if (!options.isIntroCall && finishData && typeof finishData.remainingMinutes === 'number') {
             OnboardingStore.updateMinutesBalance(finishData.remainingMinutes);
           }
+          // XP is now stored on the server: refresh stats everywhere right away
+          notifyStatsChanged();
           // Server-authoritative XP: what the call actually added to the learner's total
           // (practice / level pass / failed attempt / replay) + the streak bonus. The report and the
           // complete screen switch to this exact number, so they always match the dashboard.
