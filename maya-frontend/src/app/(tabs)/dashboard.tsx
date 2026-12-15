@@ -893,12 +893,13 @@ function DashboardScreen() {
                             : 'Jump into a real-time conversation with your AI English partner.'}
                       </Text>
 
-                      <View style={styles.resumeButtonRow}>
+                      <View style={[styles.resumeButtonRow, !isDesktop && styles.resumeButtonColMobile]}>
                         <Pressable
                           ref={startTourRef}
                           style={({ pressed }) => [
                             styles.startTalkingButton,
                             styles.resumeActionButton,
+                            !isDesktop && styles.resumeButtonMobileFull,
                             isDesktop && styles.startTalkingButtonDesktop,
                             pressed && styles.startTalkingPressed,
                           ]}
@@ -914,13 +915,14 @@ function DashboardScreen() {
                         <Pressable
                           style={({ pressed }) => [
                             styles.resumeStartNewButton,
-                            pressed && { opacity: 0.7 },
+                            !isDesktop && styles.resumeButtonMobileFull,
+                            pressed && { opacity: 0.82, transform: [{ scale: 0.985 }] },
                           ]}
-                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                           onPress={handleStartTalking}
                           accessibilityRole="button"
                           accessibilityLabel="Start fresh conversation"
                         >
+                          <Ionicons name="add-circle-outline" size={16} color="#0052FF" />
                           <Text style={styles.resumeStartNewText}>New Conversation</Text>
                         </Pressable>
                       </View>
@@ -2112,20 +2114,44 @@ const styles = StyleSheet.create({
     marginTop: 16,
     flexWrap: 'nowrap',
   },
+  resumeButtonColMobile: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 9,
+    marginTop: 14,
+  },
+  resumeButtonMobileFull: {
+    minWidth: 168,
+    justifyContent: 'center',
+  },
   resumeActionButton: {
     marginTop: 0,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 16,
     height: 44,
     borderRadius: 12,
   },
   resumeStartNewButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 1,
   },
   resumeStartNewText: {
-    ...fontStyle('outfit', 'bold'),
+    ...fontStyle('outfit', 'semiBold'),
     fontSize: 13,
     color: '#0052FF',
   },
