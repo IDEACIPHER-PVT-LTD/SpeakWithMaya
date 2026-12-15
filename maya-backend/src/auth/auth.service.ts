@@ -390,7 +390,7 @@ export class AuthService {
       const resetIntervalMs = isPaidTier ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
       const targetResetIso = new Date(Date.now() + resetIntervalMs).toISOString();
 
-      await this.supabase
+      const { error: updateErr } = await this.supabase
         .from('profiles')
         .update({
           display_name: testAccount.name || userProfile.display_name,
@@ -400,13 +400,15 @@ export class AuthService {
           minutes_balance: Math.max(userProfile.minutes_balance || 0, mins),
           monthly_minutes_allowance: Math.max(userProfile.monthly_minutes_allowance || 0, mins),
           hints_balance: isPaidTier ? Math.max((userProfile as any).hints_balance || 0, hintsAllowance) : hintsAllowance,
-          monthly_hints_allowance: hintsAllowance,
           minutes_reset_at: targetResetIso,
           onboarding_completed_at: userProfile.onboarding_completed_at || new Date().toISOString(),
           last_active_step: '/(tabs)/dashboard',
           updated_at: new Date().toISOString(),
         })
         .eq('id', userProfile.id);
+      if (updateErr) {
+        this.logger.warn(`[Test Account] Failed to sync test profile on sendOtp (${phone}): ${updateErr.message}`);
+      }
 
       userProfile.display_name = testAccount.name || userProfile.display_name;
       userProfile.plan_tier = planTier;
@@ -4111,7 +4113,7 @@ export class AuthService {
     const resetIntervalMs = isPaidTier ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
     const targetResetIso = new Date(Date.now() + resetIntervalMs).toISOString();
 
-    await this.supabase
+    const { error: createUpdateErr } = await this.supabase
       .from('profiles')
       .update({
         display_name: name,
@@ -4121,13 +4123,15 @@ export class AuthService {
         minutes_balance: mins,
         monthly_minutes_allowance: mins,
         hints_balance: hintsAllowance,
-        monthly_hints_allowance: hintsAllowance,
         minutes_reset_at: targetResetIso,
         onboarding_completed_at: userProfile.onboarding_completed_at || new Date().toISOString(),
         last_active_step: '/(tabs)/dashboard',
         updated_at: new Date().toISOString(),
       })
       .eq('id', userProfile.id);
+    if (createUpdateErr) {
+      this.logger.warn(`[Test Account] Failed to update profile on createTestAccount (${phone}): ${createUpdateErr.message}`);
+    }
 
     // 3. Persist to sys_app_settings.testAccounts
     const filtered = existingList.filter(
