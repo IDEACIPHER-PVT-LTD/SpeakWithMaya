@@ -58,6 +58,7 @@ import { DASHBOARD_WELCOME_TOUR } from '@/tours/dashboard-welcome';
 import { promotionsApi } from '@/services/promotions/promotions-api';
 import { AppStorage } from '@/services/storage/storage-adapter';
 import { openPremiumSheet, openHintPacksSheet, usePremiumState } from '@/services/store/premium-store';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 
 interface ScenarioItem {
   id: string;
@@ -1102,6 +1103,7 @@ function DashboardScreen() {
                       </>
                     )}
 
+                    {(PURCHASES_ENABLED || isInactiveMobile) && (
                     <Pressable
                       style={[
                         styles.extraTimeButton,
@@ -1148,6 +1150,7 @@ function DashboardScreen() {
                         </>
                       )}
                     </Pressable>
+                    )}
                   </View>
                 );
               })()}
@@ -1166,14 +1169,14 @@ function DashboardScreen() {
               ]}>
                 <View style={[styles.roadmapLeft, !isDesktop && styles.roadmapLeftMobile]}>
                   <View style={styles.roadmapIconWrapper}>
-                    {isPro ? (
+                    {isPro || !PURCHASES_ENABLED ? (
                       <BannerRoadmapIcon width={28} height={28} color="#2B7FFF" />
                     ) : (
                       <BannerCrownIcon width={30} height={24} color="#0D4EFD" />
                     )}
                   </View>
                   <View style={styles.roadmapTextCol}>
-                    {isPro ? (
+                    {isPro || !PURCHASES_ENABLED ? (
                       <>
                         <Text style={styles.roadmapTitle}>Your Learning Roadmap</Text>
                         <Text style={styles.roadmapSubtitle}>
@@ -1198,17 +1201,17 @@ function DashboardScreen() {
                     pressed && styles.buttonPressed,
                   ]}
                   onPress={() => {
-                    if (isPro) {
+                    if (isPro || !PURCHASES_ENABLED) {
                       router.navigate({ pathname: '/roadmap', params: params.name ? { name: params.name } : undefined });
                     } else {
                       openPremiumSheet();
                     }
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel={isPro ? 'View Roadmap' : 'Get Premium'}
+                  accessibilityLabel={isPro || !PURCHASES_ENABLED ? 'View Roadmap' : 'Get Premium'}
                 >
                   <Text style={styles.roadmapButtonText}>
-                    {isPro ? 'View Roadmap →' : 'Get Premium →'}
+                    {isPro || !PURCHASES_ENABLED ? 'View Roadmap →' : 'Get Premium →'}
                   </Text>
                 </Pressable>
               </View>

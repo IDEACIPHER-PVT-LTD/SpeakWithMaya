@@ -13,6 +13,7 @@ import { Ionicons, Feather } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { usePremiumState, openPremiumSheet } from '@/services/store/premium-store';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 import { DEFAULT_PREMIUM, formatLkr } from '@/services/payment/billing-api';
 
 export interface ProPassExpiredModalProps {
@@ -115,6 +116,7 @@ export const ProPassExpiredModal: React.FC<ProPassExpiredModalProps> = ({
           </View>
 
           {/* Primary Action Button: Pay with Card */}
+          {PURCHASES_ENABLED && (
           <Pressable
             style={({ pressed }) => [
               styles.primaryBtn,
@@ -130,6 +132,7 @@ export const ProPassExpiredModal: React.FC<ProPassExpiredModalProps> = ({
               <Text style={styles.primaryBtnText}>Get Premium →</Text>
             )}
           </Pressable>
+          )}
 
           {/* Secondary Actions */}
           <View style={styles.secondaryActions}>

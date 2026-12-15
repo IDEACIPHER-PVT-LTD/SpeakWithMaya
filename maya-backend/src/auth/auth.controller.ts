@@ -107,6 +107,15 @@ export class AuthController {
     return this.authService.revokeToken(authHeader);
   }
 
+  /**
+   * User: Permanently delete their own account and all associated data
+   */
+  @Delete('auth/me')
+  @UseGuards(AuthGuard)
+  async deleteMyAccount(@GetUser('id') userId: string) {
+    return this.authService.deleteUser(userId);
+  }
+
   @Post('users/onboarding-preferences')
   @UseGuards(AuthGuard)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))

@@ -42,6 +42,7 @@ import {
   trackPaymentCancelled,
 } from '@/utils/analytics';
 import { openPremiumSheet, openHintPacksSheet, usePremiumState } from '@/services/store/premium-store';
+import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 import { formatLkr } from '@/services/payment/billing-api';
 import { InvoicesModal } from '@/components/billing/invoices-modal';
 
@@ -330,6 +331,37 @@ function AccountScreen() {
 
     await authService.logout();
     router.replace('/onboarding/phone?mode=login');
+  };
+
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+  const handleOpenPrivacyPolicy = () => {
+    Linking.openURL('https://speakwithmaya.com/privacy').catch(() => {});
+  };
+
+  const handleDeleteAccount = async () => {
+    const confirmed = await mayaAlert.confirm({
+      title: 'Delete Account?',
+      message:
+        'This permanently deletes your SpeakWithMaya account, profile, speaking history, and progress. This action cannot be undone.',
+      confirmText: 'Delete Account',
+      cancelText: 'Cancel',
+      type: 'warning',
+      isDestructive: true,
+      icon: 'trash-outline',
+    });
+    if (!confirmed) return;
+
+    setIsDeletingAccount(true);
+    try {
+      await authService.deleteAccount();
+      await mayaAlert.success('Your account and associated data have been permanently deleted.', 'Account Deleted');
+      router.replace('/onboarding/phone?mode=login');
+    } catch (err: any) {
+      await mayaAlert.error(err?.message || 'Could not delete your account. Please try again.', 'Delete Failed');
+    } finally {
+      setIsDeletingAccount(false);
+    }
   };
 
   const [isCancellingSub, setIsCancellingSub] = useState(false);
@@ -883,7 +915,11 @@ function AccountScreen() {
 
                   <CustomerSupportCard onEmailPress={handleSupportEmail} />
 
-                  <AboutCard />
+                  <AboutCard
+                    onPrivacyPress={handleOpenPrivacyPolicy}
+                    onDeleteAccount={handleDeleteAccount}
+                    isDeletingAccount={isDeletingAccount}
+                  />
                 </View>
               </View>
             ) : (
@@ -926,7 +962,11 @@ function AccountScreen() {
 
                 <CustomerSupportCard onEmailPress={handleSupportEmail} />
 
-                <AboutCard />
+                <AboutCard
+                  onPrivacyPress={handleOpenPrivacyPolicy}
+                  onDeleteAccount={handleDeleteAccount}
+                  isDeletingAccount={isDeletingAccount}
+                />
               </View>
             )}
 
@@ -1507,6 +1547,7 @@ function AccountScreen() {
                 </Pressable>
 
                 {/* Option 2: Upgrade to Pro Plan */}
+                {PURCHASES_ENABLED && (
                 <Pressable
                   style={({ pressed }) => [
                     styles.selectionOptionCard,
@@ -1536,6 +1577,7 @@ function AccountScreen() {
                   </View>
                   <Feather name="chevron-right" size={20} color="#2563EB" />
                 </Pressable>
+                )}
               </View>
 
               {/* Cancel Button */}
@@ -1708,7 +1750,8 @@ function ProfileCard({
             {isTrialing ? (
               <>
                 <Pressable
-                  onPress={onUpgrade}
+                  onPress={PURCHASES_ENABLED ? onUpgrade : undefined}
+                  disabled={!PURCHASES_ENABLED}
                   hitSlop={6}
                   style={({ pressed }) => [
                     styles.proPlanPill,
@@ -2317,6 +2360,7 @@ function CurrentPlanCard({
       {!isPhone && <View style={styles.planCardDivider} />}
 
       {/* Action Buttons */}
+      {PURCHASES_ENABLED && (
       <View style={[styles.planBottomBtnContainer, isPhone && styles.planBottomBtnContainerPhone]}>
         {isPastDue ? (
           <View style={{ gap: 10 }}>
@@ -2409,6 +2453,7 @@ function CurrentPlanCard({
           </>
         )}
       </View>
+      )}
     </View>
   );
 }
@@ -2444,7 +2489,15 @@ function CustomerSupportCard({ onEmailPress }: { onEmailPress: () => void }) {
 /**
  * 6. About TalkWithMaya Card
  */
-function AboutCard() {
+function AboutCard({
+  onPrivacyPress,
+  onDeleteAccount,
+  isDeletingAccount = false,
+}: {
+  onPrivacyPress: () => void;
+  onDeleteAccount: () => void;
+  isDeletingAccount?: boolean;
+}) {
   return (
     <View style={styles.cardContainer}>
       <View style={styles.aboutRow}>
@@ -2463,6 +2516,39 @@ function AboutCard() {
             <Text style={styles.partnerText}>Your English Partner</Text>
           </View>
         </View>
+      </View>
+
+      <View style={styles.aboutFooterActions}>
+        <Pressable
+          onPress={onPrivacyPress}
+          style={({ pressed }) => [styles.aboutLinkBtn, pressed && styles.cardPressed]}
+          accessibilityRole="link"
+          accessibilityLabel="Privacy Policy"
+        >
+          <Feather name="shield" size={14} color="#2563EB" />
+          <Text style={styles.aboutLinkText}>Privacy Policy</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={onDeleteAccount}
+          disabled={isDeletingAccount}
+          style={({ pressed }) => [
+            styles.deleteAccountBtn,
+            pressed && styles.cardPressed,
+            isDeletingAccount && { opacity: 0.6 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Delete Account"
+        >
+          {isDeletingAccount ? (
+            <ActivityIndicator size="small" color="#DC2626" />
+          ) : (
+            <Feather name="trash-2" size={14} color="#DC2626" />
+          )}
+          <Text style={styles.deleteAccountText}>
+            {isDeletingAccount ? 'Deleting...' : 'Delete Account'}
+          </Text>
+        </Pressable>
       </View>
     </View>
   );
@@ -3085,6 +3171,46 @@ const styles = StyleSheet.create({
     lineHeight: 12,
     letterSpacing: 0,
     color: '#737E94',
+  },
+  aboutFooterActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 12,
+  },
+  aboutLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: '#EFF6FF',
+  },
+  aboutLinkText: {
+    fontSize: 12,
+    color: '#2563EB',
+    ...fontStyle('inter', 'semiBold'),
+  },
+  deleteAccountBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  deleteAccountText: {
+    fontSize: 12,
+    color: '#DC2626',
+    ...fontStyle('inter', 'semiBold'),
   },
 
   /* Edit Profile Modal */
