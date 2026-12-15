@@ -341,6 +341,8 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const lastModelVolUpdateRef = useRef<number>(0);
   const lastModelVolValueRef = useRef<number>(0);
   const userChunksSentRef = useRef<number>(0);
+  const userTurnSpeechMsRef = useRef<number>(0);
+  const micGatedSinceRef = useRef<number>(0);
   const rateMultiplierRef = useRef<number>(Number((0.37 + Math.random() * 0.03).toFixed(4)));
   const endCallRef = useRef<((shouldNavigate?: boolean) => Promise<void>) | null>(null);
   const lastModelAudioChunkTimeRef = useRef<number>(Date.now());
@@ -654,6 +656,25 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
     }
   }, [status, modelVolume, reportCallEvent]);
 
+  // Always-on safety net: clear isModelSpeakingRef if it gets stuck true after playback ended
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (!isModelSpeakingRef.current) return;
+      if (statusRef.current === 'speaking') return;
+      if (playerRef.current.isPlaying()) return;
+      const pending = playerRef.current.getPendingSec?.();
+      if (typeof pending === 'number' && pending > 0.05) return;
+      const msSinceAudio = Date.now() - lastModelAudioChunkTimeRef.current;
+      if (msSinceAudio <= 1500) return;
+
+      const detail = `status=${statusRef.current}, pending=${typeof pending === 'number' ? pending.toFixed(2) : 'n/a'}, msSinceAudio=${msSinceAudio}`;
+      console.warn(`[useLiveCall] ⚠️ speaking_flag_stuck detected (${detail}) -> clearing isModelSpeakingRef`);
+      reportCallEvent('speaking_flag_stuck', detail);
+      isModelSpeakingRef.current = false;
+    }, 500);
+    return () => clearInterval(interval);
+  }, [reportCallEvent]);
+
   const scheduleReconnect = useCallback(() => {
     if (statusRef.current === 'ended' || isConcludingRef.current) return;
 
@@ -765,8 +786,9 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       );
 
       mark('state reset');
-      // 1. Initialize Audio Player
+      // 1. Initialize Audio Player (configure audio mode only once per call, skip on reconnect)
       await playerRef.current.init({
+        skipAudioModeSetup: isReconnect,
         onPlaybackStateChange: (pState: 'idle' | 'speaking') => {
           if (isInitialGreetingHeldRef.current && pState === 'idle') {
             return;
@@ -835,7 +857,8 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           }
         },
         isOutputPlaying: () => {
-          return (
+          const now = Date.now();
+          const blocked =
             isMutedRef.current ||
             isModelSpeakingRef.current ||
             isConcludingRef.current ||
@@ -843,9 +866,35 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             (!USE_SERVER_LIVE && statusRef.current === 'reconnecting') ||
             statusRef.current === 'ended' ||
             isFirstGreetingPendingRef.current ||
-            Date.now() < echoHangoverUntilRef.current ||
-            Date.now() < replyCooldownUntilRef.current
-          );
+            now < echoHangoverUntilRef.current ||
+            now < replyCooldownUntilRef.current;
+
+          if (!blocked || statusRef.current !== 'listening') {
+            micGatedSinceRef.current = 0;
+            return blocked;
+          }
+
+          if (!micGatedSinceRef.current) {
+            micGatedSinceRef.current = now;
+          } else {
+            const gatedMs = now - micGatedSinceRef.current;
+            if (gatedMs > 4000) {
+              const gateReason = () => {
+                const reasons: string[] = [];
+                if (isMutedRef.current) reasons.push('muted');
+                if (isModelSpeakingRef.current) reasons.push('modelSpeaking');
+                if (isConcludingRef.current) reasons.push('concluding');
+                if (isFirstGreetingPendingRef.current) reasons.push('greetingPending');
+                if (now < echoHangoverUntilRef.current) reasons.push('echoHangover');
+                if (now < replyCooldownUntilRef.current) reasons.push('replyCooldown');
+                if (!USE_SERVER_LIVE && statusRef.current === 'reconnecting') reasons.push('reconnecting');
+                if (statusRef.current === 'ended') reasons.push('ended');
+                return reasons.join(',') || 'unknown';
+              };
+              reportCallEvent('mic_gated_stuck', `${gateReason()} for ${gatedMs}ms`, 5000);
+            }
+          }
+          return true;
         },
         onAudioData: (pcm16: ArrayBuffer) => {
           // Half-duplex acoustic echo gate: clamp mic while model is actively outputting audio, cooldown/hangover active, farewell concluding, or awaiting greeting
@@ -863,7 +912,8 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           // Server transport buffers speech while offline and replays it after reconnect
           if (!isBlocked && (USE_SERVER_LIVE || transportRef.current.isConnected())) {
             userChunksSentRef.current++;
-            // 16kHz PCM 16-bit mono = 32,000 bytes per second
+            // 16kHz PCM 16-bit mono = 32 bytes per millisecond (32,000 bytes/sec)
+            userTurnSpeechMsRef.current += pcm16.byteLength / 32;
             userSpeakingSecondsRef.current += (pcm16.byteLength / 32000);
             transportRef.current.sendAudioChunk(pcm16);
             currentUserTurnPcmChunksRef.current.push(pcm16.slice(0));
@@ -873,6 +923,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
           // Never leave an open activityStart turn stranded if chunks were already sent before mute/cooldown/playback-edge
           const now = Date.now();
           const sentChunks = userChunksSentRef.current;
+          const sentMs = userTurnSpeechMsRef.current;
           const isBlocked =
             isMutedRef.current ||
             isConcludingRef.current ||
@@ -885,12 +936,12 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             now < replyCooldownUntilRef.current;
 
           const transportReady = USE_SERVER_LIVE || transportRef.current.isConnected();
+          // Require >= 320ms of speech (~4x80ms web or ~3-4x100ms native) independent of iOS/Android chunk size
           const shouldCompleteTurn =
-            sentChunks >= 4 &&
+            sentMs >= 320 &&
             transportReady &&
             (!isBlocked || (!isModelSpeakingRef.current && statusRef.current !== 'ended'));
 
-          // Require >= 4 chunks (~320-400ms of genuine speech) so small noise spikes don't trigger turn completion
           if (shouldCompleteTurn) {
             if (currentUserTurnPcmChunksRef.current.length > 0) {
               const wavUrl = createWavBlobUrlFromPcm(currentUserTurnPcmChunksRef.current, 16000);
@@ -899,6 +950,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             currentUserTurnPcmChunksRef.current = [];
             transportRef.current.sendEndOfTurn();
             userChunksSentRef.current = 0;
+            userTurnSpeechMsRef.current = 0;
 
             // Direct Gemini mode only: shield the post-activityEnd window (900ms) from noise-floor barge-ins.
             // With the server transport the server holds the turn open for a learner who pauses mid-sentence,
@@ -919,6 +971,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
             // Discard transient mic click or throat clear without signaling turn complete
             currentUserTurnPcmChunksRef.current = [];
             userChunksSentRef.current = 0;
+            userTurnSpeechMsRef.current = 0;
           }
         },
         onVolumeChange: (vol: number) => {
@@ -1195,7 +1248,10 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
               return;
             }
 
-            isModelSpeakingRef.current = true;
+            // Only mark model as speaking if playback is actually active; prevents stuck flag if transcript arrives post-idle
+            if (playerRef.current.isPlaying()) {
+              isModelSpeakingRef.current = true;
+            }
             clearThinkingIndicators('output_transcript');
             let startedNewModelTurn = false;
             if (activeRoleRef.current !== 'model') {

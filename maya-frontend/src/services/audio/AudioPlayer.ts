@@ -8,6 +8,8 @@ export interface AudioPlayerCallbacks {
   onError?: (error: Error) => void;
   /** Diagnostic events (stuck playlist, player errors) for the session timeline. */
   onDiagnostic?: (event: string, detail?: string) => void;
+  /** Skip re-applying setAudioModeAsync (used on reconnect so audio session is configured once per call). */
+  skipAudioModeSetup?: boolean;
 }
 
 export interface IAudioPlayer {

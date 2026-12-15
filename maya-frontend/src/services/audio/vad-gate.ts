@@ -72,6 +72,7 @@ export function createVadGate(options: VadGateOptions): VadGate {
   let candidateMaxRms = 0;
   const preRoll: ArrayBuffer[] = [];
   let preRollTotalMs = 0;
+  let lastThrottledLogAt = 0;
 
   const clearPreRoll = () => {
     preRoll.length = 0;
@@ -93,6 +94,11 @@ export function createVadGate(options: VadGateOptions): VadGate {
     // Maya speaking, cooldown or room echo decaying: never treat that as the learner,
     // and never let speaker echo raise the adaptive noise floor.
     if (callbacks.isOutputPlaying?.()) {
+      const now = Date.now();
+      if (log && now - lastThrottledLogAt >= 1000) {
+        lastThrottledLogAt = now;
+        log('dropped: isOutputPlaying=true');
+      }
       const wasSpeaking = isSpeaking;
       if (isSpeaking) {
         isSpeaking = false;
@@ -123,6 +129,15 @@ export function createVadGate(options: VadGateOptions): VadGate {
     const multiplier = networkQuality === 'poor' ? 2.6 : goodMultiplier;
     const minThreshold = networkQuality === 'poor' ? 0.032 : 0.024;
     const speechThreshold = Math.max(minThreshold, noiseFloor * multiplier);
+
+    // Throttled telemetry (max once per second) to diagnose iOS gate / RMS / threshold issues
+    const now = Date.now();
+    if (log && now - lastThrottledLogAt >= 1000) {
+      lastThrottledLogAt = now;
+      log(
+        `rms=${rms.toFixed(4)} noiseFloor=${noiseFloor.toFixed(4)} speechThreshold=${speechThreshold.toFixed(4)} isSpeaking=${isSpeaking}`,
+      );
+    }
 
     if (rms >= speechThreshold) {
       if (!isSpeaking) {

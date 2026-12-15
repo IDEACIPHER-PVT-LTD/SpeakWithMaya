@@ -170,15 +170,17 @@ export class NativeAudioPlayer implements IAudioPlayer {
         }
       }, 100);
     }
-    try {
-      await setAudioModeAsync({
-        playsInSilentMode: true,
-        allowsRecording: true,
-        interruptionMode: 'duckOthers',
-      });
-      console.log('[NativeAudioPlayer] AudioMode configured for native playback with expo-audio');
-    } catch (e) {
-      console.warn('[NativeAudioPlayer] Error initializing audio mode:', e);
+    if (!callbacks?.skipAudioModeSetup) {
+      try {
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          allowsRecording: true,
+          interruptionMode: 'duckOthers',
+        });
+        console.log('[NativeAudioPlayer] AudioMode configured for native playback with expo-audio');
+      } catch (e) {
+        console.warn('[NativeAudioPlayer] Error initializing audio mode:', e);
+      }
     }
 
     this.setupPlaylist();
