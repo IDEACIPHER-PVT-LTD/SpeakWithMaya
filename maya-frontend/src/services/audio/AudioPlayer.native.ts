@@ -142,6 +142,8 @@ export class NativeAudioPlayer implements IAudioPlayer {
   private lastStatus: { playing: boolean; isBuffering: boolean; currentIndex: number; trackCount: number } | null = null;
   /** True once the current playlist has actually played; before that, not-playing just means loading. */
   private hasStartedPlaying: boolean = false;
+  /** True once AVQueuePlayer/ExoPlayer emits didJustFinish for the final track; cleared when new tracks are added. */
+  private lastTrackDidFinish: boolean = false;
   /** Duration (sec) of each track in the current playlist, by index: lets captions follow real playback. */
   private trackDurSec: number[] = [];
   /** Position inside the current track from the last status update, and when it was received. */
@@ -204,6 +206,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
     }
     this.lastStatus = null;
     this.hasStartedPlaying = false;
+    this.lastTrackDidFinish = false;
     this.trackDurSec = [];
     this.statusPosSec = 0;
     this.statusAtMs = 0;
@@ -233,6 +236,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
           }
           if (isPlaying) {
             this.hasStartedPlaying = true;
+            this.lastTrackDidFinish = false;
             this.clearRestartCheck();
           }
           const errMsg = status.error ? String(status.error?.message ?? status.error) : '';
@@ -250,7 +254,19 @@ export class NativeAudioPlayer implements IAudioPlayer {
           // A trackCount-only update says nothing about playback state
           if (typeof status.playing !== 'boolean') return;
 
-          if (isPlaying || isBuffering) {
+          // Check if playlist still has upcoming tracks or queued chunks to process
+          const hasMoreTracks = status.trackCount > 0 && status.currentIndex < status.trackCount - 1;
+          const hasQueued = this.queue.length > 0;
+          if (status.didJustFinish === true && !hasMoreTracks && !hasQueued) {
+            this.lastTrackDidFinish = true;
+          }
+          // On iOS AVQueuePlayer, once the last track finishes and currentItem becomes nil,
+          // AudioUtils.isBuffering() returns true even though playback has ended. Do not let
+          // that cancel the idle debounce timer.
+          const effectivelyBuffering =
+            isBuffering && !(this.lastTrackDidFinish && !isPlaying && !hasMoreTracks && !hasQueued);
+
+          if (isPlaying || effectivelyBuffering) {
             if (this.idleDebounceTimer) {
               clearTimeout(this.idleDebounceTimer);
               this.idleDebounceTimer = null;
@@ -265,10 +281,6 @@ export class NativeAudioPlayer implements IAudioPlayer {
               this.callbacks?.onPlaybackStateChange?.('speaking');
             }
           } else {
-            // Check if playlist still has upcoming tracks or queued chunks to process
-            const hasMoreTracks = status.trackCount > 0 && status.currentIndex < status.trackCount - 1;
-            const hasQueued = this.queue.length > 0;
-
             if (hasMoreTracks || hasQueued) {
               if (this.idleDebounceTimer) {
                 clearTimeout(this.idleDebounceTimer);
@@ -292,6 +304,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
                     return;
                   }
                   this.isPlayingAudio = false;
+    this.lastTrackDidFinish = false;
                   if (AUDIO_DEBUG) {
                     console.log('[NativeAudioPlayer] 🔁 state -> idle', this.lastStatus);
                   }
@@ -464,6 +477,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
     }
 
     try {
+      this.lastTrackDidFinish = false;
       if (!this.isPlayingAudio) {
         this.setupPlaylist();
         this.playlist!.add({ uri: dataUri });
@@ -550,6 +564,7 @@ export class NativeAudioPlayer implements IAudioPlayer {
     this.queue = [];
     this.queueBytes = 0;
     this.isPlayingAudio = false;
+    this.lastTrackDidFinish = false;
     this.clearTailFlushTimer();
     this.clearRestartCheck();
     this.trackDurSec = [];

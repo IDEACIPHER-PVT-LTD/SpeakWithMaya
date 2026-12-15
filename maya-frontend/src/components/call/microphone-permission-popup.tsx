@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import { View, Text, StyleSheet, Platform, Linking, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CommonPopup } from '@/components/ui/common-popup';
 import { fontStyle } from '@/theme/fonts';
@@ -7,6 +7,8 @@ import { fontStyle } from '@/theme/fonts';
 export type MicPermissionErrorType = 'denied' | 'insecure' | 'unsupported' | 'error' | null;
 
 export type PlatformEnv =
+  | 'ios-native'
+  | 'android-native'
   | 'ios-chrome'
   | 'ios-safari'
   | 'ios-other'
@@ -14,8 +16,8 @@ export type PlatformEnv =
   | 'desktop';
 
 export function detectPlatformEnvironment(): PlatformEnv {
-  if (Platform.OS === 'ios') return 'ios-chrome';
-  if (Platform.OS === 'android') return 'android';
+  if (Platform.OS === 'ios') return 'ios-native';
+  if (Platform.OS === 'android') return 'android-native';
 
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
     return 'desktop';
@@ -70,6 +72,8 @@ export function MicrophonePermissionPopup({
   let subtitle = 'Maya needs microphone access to listen and speak with you in real time.';
   let primaryBtnText = 'Allow Microphone';
 
+  const isNative = env === 'ios-native' || env === 'android-native';
+
   if (isInsecure) {
     title = 'Secure Connection Required';
     titleHighlight = 'Required';
@@ -78,7 +82,9 @@ export function MicrophonePermissionPopup({
   } else if (isDenied) {
     title = 'Microphone Access is Blocked';
     titleHighlight = 'Blocked';
-    subtitle = 'Your browser or device has blocked microphone access for this website.';
+    subtitle = isNative
+      ? 'Microphone access is turned off for SpeakWithMaya in your device settings.'
+      : 'Your browser or device has blocked microphone access for this website.';
     primaryBtnText = 'Try Again';
   } else if (isUnsupported) {
     title = 'Microphone Not Supported';
@@ -102,6 +108,98 @@ export function MicrophonePermissionPopup({
 
   // Dynamically render troubleshooting steps using Ionicons vector icons
   const renderTroubleshootingSteps = () => {
+    if (env === 'ios-native') {
+      return (
+        <View style={styles.troubleshootCard}>
+          <View style={styles.cardHeaderRow}>
+            <Ionicons name="settings-outline" size={15} color="#2563EB" />
+            <Text style={styles.cardHeader}>How to enable on iPhone / iPad:</Text>
+          </View>
+
+          <View style={styles.stepRow}>
+            <View style={styles.stepNumCircle}>
+              <Text style={styles.stepNumText}>1</Text>
+            </View>
+            <Text style={styles.stepText}>
+              Open <Text style={styles.stepBold}>iPhone Settings → SpeakWithMaya</Text> (or tap Open Settings below).
+            </Text>
+          </View>
+
+          <View style={styles.stepRow}>
+            <View style={styles.stepNumCircle}>
+              <Text style={styles.stepNumText}>2</Text>
+            </View>
+            <Text style={styles.stepText}>
+              Toggle <Text style={styles.stepBold}>Microphone ON</Text>.
+            </Text>
+          </View>
+
+          <View style={styles.stepRow}>
+            <View style={styles.stepNumCircle}>
+              <Text style={styles.stepNumText}>3</Text>
+            </View>
+            <Text style={styles.stepText}>
+              Return to the app and tap <Text style={styles.stepBold}>Try Again</Text>.
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={() => Linking.openSettings().catch(() => {})}
+            style={styles.openSettingsBtn}
+          >
+            <Ionicons name="open-outline" size={14} color="#FFFFFF" />
+            <Text style={styles.openSettingsBtnText}>Open App Settings</Text>
+          </Pressable>
+        </View>
+      );
+    }
+
+    if (env === 'android-native') {
+      return (
+        <View style={styles.troubleshootCard}>
+          <View style={styles.cardHeaderRow}>
+            <Ionicons name="settings-outline" size={15} color="#2563EB" />
+            <Text style={styles.cardHeader}>How to enable on Android:</Text>
+          </View>
+
+          <View style={styles.stepRow}>
+            <View style={styles.stepNumCircle}>
+              <Text style={styles.stepNumText}>1</Text>
+            </View>
+            <Text style={styles.stepText}>
+              Open <Text style={styles.stepBold}>Settings → Apps → SpeakWithMaya → Permissions</Text>.
+            </Text>
+          </View>
+
+          <View style={styles.stepRow}>
+            <View style={styles.stepNumCircle}>
+              <Text style={styles.stepNumText}>2</Text>
+            </View>
+            <Text style={styles.stepText}>
+              Select <Text style={styles.stepBold}>Microphone → Allow only while using the app</Text>.
+            </Text>
+          </View>
+
+          <View style={styles.stepRow}>
+            <View style={styles.stepNumCircle}>
+              <Text style={styles.stepNumText}>3</Text>
+            </View>
+            <Text style={styles.stepText}>
+              Return to the app and tap <Text style={styles.stepBold}>Try Again</Text>.
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={() => Linking.openSettings().catch(() => {})}
+            style={styles.openSettingsBtn}
+          >
+            <Ionicons name="open-outline" size={14} color="#FFFFFF" />
+            <Text style={styles.openSettingsBtnText}>Open App Settings</Text>
+          </Pressable>
+        </View>
+      );
+    }
+
     if (env === 'android') {
       return (
         <View style={styles.troubleshootCard}>
@@ -427,5 +525,21 @@ const styles = StyleSheet.create({
     ...fontStyle('inter', 'medium'),
     fontSize: 11,
     color: '#1D4ED8',
+  },
+  openSettingsBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#2563EB',
+    borderRadius: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+  },
+  openSettingsBtnText: {
+    ...fontStyle('inter', 'semiBold'),
+    fontSize: 12.5,
+    color: '#FFFFFF',
   },
 });
