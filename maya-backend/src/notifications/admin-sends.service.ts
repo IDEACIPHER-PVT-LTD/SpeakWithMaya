@@ -109,14 +109,14 @@ export class AdminSendsService {
   /** Records the message and queues its learners; the worker delivers within seconds. */
   async send(m: CustomMessage & { isTest?: boolean }, by: string): Promise<{ id: string; learners: number }> {
     const users = [...new Set(await this.audienceIds(m.audience))];
-    const audience = m.isTest ? ({ ...m.audience, isTest: true } as Audience) : m.audience;
+    const audience: Audience = m.isTest ? { ...m.audience, isTest: true } : m.audience;
     const id = await this.admin.insertSend({ ...m, audience, learners: users.length, createdAt: this.clock() }, by, users);
     return { id, learners: users.length };
   }
 
   async history(): Promise<SendHistoryItem[]> {
     const all = await this.admin.listSends(HISTORY * 3);
-    const rows = all.filter((r) => !(r.audience as { isTest?: boolean } | null)?.isTest).slice(0, HISTORY);
+    const rows = all.filter((r) => !r.audience?.isTest).slice(0, HISTORY);
     const stats = await this.admin.sendStats(rows.map((r) => r.id));
     const email = await Promise.all(rows.map((r) => (r.email && this.email ? this.email.outboxStats(`admin/${r.id}/`).catch(() => null) : null)));
     return rows.map((r, i) => {
