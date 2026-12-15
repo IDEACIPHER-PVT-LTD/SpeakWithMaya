@@ -112,6 +112,7 @@ export interface TestAccountItem {
   phoneNumber: string;
   plan: 'starter' | 'basic' | 'pro' | 'premium' | 'unlimited';
   minutesBalance: number;
+  hintsBalance?: number;
   createdAt: string;
 }
 
@@ -382,9 +383,10 @@ export class AuthService {
     if (testAccount) {
       this.logger.log(`[Test Account] Instant dashboard bypass for test user "${testAccount.name}" (${phone})`);
       const userProfile = await this.findOrCreateProfileByPhone(phone);
-      const planTier = (testAccount.plan === 'unlimited' ? 'pro' : testAccount.plan) as any;
-      const mins = testAccount.minutesBalance || (testAccount.plan === 'unlimited' ? 9999 : 120);
+      const planTier = (testAccount.plan === 'starter' ? 'starter' : 'premium') as any;
       const isPaidTier = planTier !== 'starter';
+      const mins = testAccount.minutesBalance || (isPaidTier ? 9999 : 15);
+      const hintsAllowance = testAccount.hintsBalance ?? (isPaidTier ? 50 : 0);
       const resetIntervalMs = isPaidTier ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
       const targetResetIso = new Date(Date.now() + resetIntervalMs).toISOString();
 
@@ -397,6 +399,8 @@ export class AuthService {
           billing_cycle: isPaidTier ? 'monthly' : 'daily',
           minutes_balance: Math.max(userProfile.minutes_balance || 0, mins),
           monthly_minutes_allowance: Math.max(userProfile.monthly_minutes_allowance || 0, mins),
+          hints_balance: isPaidTier ? Math.max((userProfile as any).hints_balance || 0, hintsAllowance) : hintsAllowance,
+          monthly_hints_allowance: hintsAllowance,
           minutes_reset_at: targetResetIso,
           onboarding_completed_at: userProfile.onboarding_completed_at || new Date().toISOString(),
           last_active_step: '/(tabs)/dashboard',
@@ -4096,18 +4100,14 @@ export class AuthService {
       );
     }
 
-    let defaultMins = 120;
-    if (dto.plan === 'starter') defaultMins = 15;
-    else if (dto.plan === 'basic') defaultMins = 45;
-    else if (dto.plan === 'pro') defaultMins = 120;
-    else if (dto.plan === 'premium') defaultMins = 300;
-    else if (dto.plan === 'unlimited') defaultMins = 9999;
+    const planTier = (dto.plan === 'starter' ? 'starter' : 'premium') as any;
+    const isPaidTier = planTier !== 'starter';
+    const defaultMins = isPaidTier ? 9999 : 15;
     const mins = dto.minutesBalance ?? defaultMins;
+    const hintsAllowance = dto.hintsBalance ?? (isPaidTier ? 50 : 0);
 
     // 2. Provision / update profile in Supabase
     const userProfile = await this.findOrCreateProfileByPhone(phone);
-    const planTier = (dto.plan === 'unlimited' ? 'pro' : dto.plan) as any;
-    const isPaidTier = planTier !== 'starter';
     const resetIntervalMs = isPaidTier ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
     const targetResetIso = new Date(Date.now() + resetIntervalMs).toISOString();
 
@@ -4120,6 +4120,8 @@ export class AuthService {
         billing_cycle: isPaidTier ? 'monthly' : 'daily',
         minutes_balance: mins,
         monthly_minutes_allowance: mins,
+        hints_balance: hintsAllowance,
+        monthly_hints_allowance: hintsAllowance,
         minutes_reset_at: targetResetIso,
         onboarding_completed_at: userProfile.onboarding_completed_at || new Date().toISOString(),
         last_active_step: '/(tabs)/dashboard',
@@ -4136,8 +4138,9 @@ export class AuthService {
       id: crypto.randomUUID(),
       name,
       phoneNumber: phone,
-      plan: dto.plan,
+      plan: planTier,
       minutesBalance: mins,
+      hintsBalance: hintsAllowance,
       createdAt: new Date().toISOString(),
     };
     filtered.unshift(testAccountItem);
