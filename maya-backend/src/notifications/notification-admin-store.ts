@@ -4,9 +4,9 @@ import type { Schedule } from './recurring-schedule.js';
 /** Who a custom message goes to. Plans: 'premium' is every paid tier. */
 export type PlanFilter = 'all' | 'starter' | 'premium';
 export type Audience =
-  | { kind: 'all'; plan: PlanFilter }
-  | { kind: 'active' | 'inactive'; days: number; plan: PlanFilter }
-  | { kind: 'user'; userId: string };
+  | { kind: 'all'; plan: PlanFilter; isTest?: boolean }
+  | { kind: 'active' | 'inactive'; days: number; plan: PlanFilter; isTest?: boolean }
+  | { kind: 'user'; userId: string; isTest?: boolean };
 
 /** 'news' follows the learner's progress switch; 'offer' only pushes to learners who allowed offers. */
 export type SendKind = 'news' | 'offer';
