@@ -308,6 +308,7 @@ export class SessionsService {
   /** Set by LiveGateway: true while a session still has an open socket or a pending auto-finalize. */
   private liveSessionChecker: ((sessionId: string) => boolean) | null = null;
   private lastOrphanReconcileAt = 0;
+  private isPurgingRecordings = false;
   private lastSavedSessionId: string | null = null;
   private isReconcilingOrphans = false;
   private readonly completedSessionFilesCache = new BoundedMap<string, Set<string>>(2000);
@@ -3474,6 +3475,118 @@ ${memoryPart}`;
     }
 
     return reconciledCount;
+  }
+
+  /**
+   * 7-day voice recording retention policy: deletes session audio files older than
+   * `RECORDING_RETENTION_DAYS` (default 7) from `session-recordings` storage while keeping
+   * session metadata, transcripts, and scores intact.
+   */
+  @Cron(CronExpression.EVERY_6_HOURS)
+  async handleCronPurgeExpiredRecordings(): Promise<void> {
+    if (this.isPurgingRecordings) return;
+    this.isPurgingRecordings = true;
+    try {
+      const res = await this.purgeExpiredRecordings();
+      if (res.filesDeleted > 0) {
+        this.logger.log(
+          `[Retention] Purged ${res.filesDeleted} expired recording file(s) across ${res.sessionsProcessed} session(s) (> ${res.retentionDays} days old).`,
+        );
+      }
+    } catch (err: any) {
+      this.logger.warn(`[Retention] Expired recording purge error: ${err?.message}`);
+    } finally {
+      this.isPurgingRecordings = false;
+    }
+  }
+
+  async purgeExpiredRecordings(nowMs: number = Date.now()): Promise<{
+    retentionDays: number;
+    sessionsProcessed: number;
+    filesDeleted: number;
+  }> {
+    const retentionDays = Math.max(1, Number(process.env.RECORDING_RETENTION_DAYS) || 7);
+    if (!this.supabase?.storage) {
+      return { retentionDays, sessionsProcessed: 0, filesDeleted: 0 };
+    }
+
+    const bucket = this.supabase.storage.from('session-recordings');
+    if (typeof bucket?.list !== 'function' || typeof bucket?.remove !== 'function') {
+      return { retentionDays, sessionsProcessed: 0, filesDeleted: 0 };
+    }
+
+    const cutoffMs = nowMs - retentionDays * 24 * 60 * 60 * 1000;
+    const { data: topEntries, error: listErr } = await bucket.list('', { limit: 1000 });
+    if (listErr || !Array.isArray(topEntries) || topEntries.length === 0) {
+      return { retentionDays, sessionsProcessed: 0, filesDeleted: 0 };
+    }
+
+    const folderNames = topEntries
+      .map((e: any) => String(e?.name || '').replace(/\/+$/, ''))
+      .filter((name: string) => name.length > 0 && name !== '.emptyFolderPlaceholder');
+
+    let sessionsProcessed = 0;
+    let filesDeleted = 0;
+
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    for (let i = 0; i < folderNames.length; i += 50) {
+      const batch = folderNames.slice(i, i + 50);
+      const uuidBatch = batch.filter((id) => UUID_RE.test(id));
+      const sessionCreatedAt = new Map<string, number>();
+
+      if (uuidBatch.length > 0) {
+        const { data: rows, error: dbErr } = await this.supabase
+          .from('sessions')
+          .select('id, start_time, created_at')
+          .in('id', uuidBatch);
+        if (dbErr) {
+          this.logger.warn(`[Retention] Could not query sessions batch: ${dbErr.message}`);
+          continue;
+        }
+        for (const r of rows || []) {
+          const ts = Date.parse(r.start_time || r.created_at || '');
+          if (Number.isFinite(ts)) sessionCreatedAt.set(String(r.id), ts);
+        }
+      }
+
+      for (const folder of batch) {
+        const createdMs = sessionCreatedAt.get(folder);
+        // Delete if session is older than retention window, or if the session row no longer exists (UUID folder).
+        const isExpired = createdMs !== undefined ? createdMs < cutoffMs : UUID_RE.test(folder);
+        if (!isExpired) continue;
+
+        const pathsToDelete: string[] = [];
+        const { data: rootFiles } = await bucket.list(folder, { limit: 1000 });
+        for (const f of rootFiles || []) {
+          const name = String(f?.name || '');
+          if (!name || name === 'turns' || name === '.emptyFolderPlaceholder') continue;
+          pathsToDelete.push(`${folder}/${name}`);
+        }
+        const { data: turnFiles } = await bucket.list(`${folder}/turns`, { limit: 1000 });
+        for (const f of turnFiles || []) {
+          const name = String(f?.name || '');
+          if (!name || name === '.emptyFolderPlaceholder') continue;
+          pathsToDelete.push(`${folder}/turns/${name}`);
+        }
+
+        if (pathsToDelete.length > 0) {
+          const { error: rmErr } = await bucket.remove(pathsToDelete);
+          if (rmErr) {
+            this.logger.warn(`[Retention] Failed removing recordings for ${folder}: ${rmErr.message}`);
+            continue;
+          }
+          filesDeleted += pathsToDelete.length;
+        }
+
+        sessionsProcessed++;
+        this.recordingFolderCache.delete(folder);
+        this.recordingFolderCache.delete(`${folder}/turns`);
+        this.completedSessionFilesCache.delete(folder);
+      }
+    }
+
+    return { retentionDays, sessionsProcessed, filesDeleted };
   }
 
   private sessionCountsRpcMissing = false;
