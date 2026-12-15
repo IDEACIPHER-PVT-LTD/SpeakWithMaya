@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React from 'react';
 import { Path } from 'react-native-svg';
 
 export interface PathSegment {
@@ -46,58 +46,36 @@ export interface RoadmapGlowParticlesProps {
 }
 
 /**
- * Stationary Ambient Glow for Completed Roadmap Path
- * Keeps the path still in the same position with a soft, elegant, breathing ambient glow
+ * Stationary Ambient Glow for Completed Roadmap Path.
+ * Rendered as pure static SVG layers (no requestAnimationFrame / setState loop) so the
+ * full-height roadmap SVG is rasterized once instead of re-rendering 60-120 times per second.
  */
-export const RoadmapGlowParticles: React.FC<RoadmapGlowParticlesProps> = ({
+export const RoadmapGlowParticles: React.FC<RoadmapGlowParticlesProps> = React.memo(({
   svgPath,
 }) => {
-  const [glowPulse, setGlowPulse] = useState(0.6);
-  const animRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const startTime = Date.now();
-    const period = 2600; // 2.6s gentle relaxing breathing wave
-
-    const animate = () => {
-      const elapsed = Date.now() - startTime;
-      const wave = (Math.sin((elapsed / period) * 2 * Math.PI) + 1) / 2;
-      setGlowPulse(0.35 + wave * 0.50);
-      animRef.current = requestAnimationFrame(animate);
-    };
-
-    animRef.current = requestAnimationFrame(animate);
-
-    return () => {
-      if (animRef.current !== null) {
-        cancelAnimationFrame(animRef.current);
-      }
-    };
-  }, []);
-
   if (!svgPath) return null;
 
   return (
     <>
-      {/* 1. Broad outer ambient glow aura breathing softly in place */}
+      {/* 1. Broad outer ambient glow aura */}
       <Path
         d={svgPath}
         stroke="rgba(96, 165, 250, 0.28)"
         strokeWidth="18"
         fill="none"
         strokeLinecap="round"
-        opacity={glowPulse * 0.8}
+        opacity={0.55}
       />
 
-      {/* 2. Mid vibrant radiant halo in place */}
+      {/* 2. Mid vibrant radiant halo */}
       <Path
         d={svgPath}
         stroke="rgba(59, 130, 246, 0.40)"
         strokeWidth="13"
         fill="none"
         strokeLinecap="round"
-        opacity={glowPulse}
+        opacity={0.7}
       />
     </>
   );
-};
+});

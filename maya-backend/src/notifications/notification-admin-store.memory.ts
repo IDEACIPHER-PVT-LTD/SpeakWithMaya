@@ -85,6 +85,17 @@ export class MemoryNotificationAdminStore implements NotificationAdminStore {
     return this.sends.slice(0, limit);
   }
 
+  async deleteSend(id: string): Promise<boolean> {
+    const i = this.sends.findIndex((s) => s.id === id);
+    if (i < 0) return false;
+    this.sends.splice(i, 1);
+    for (let j = this.targets.length - 1; j >= 0; j--) {
+      if (this.targets[j].sendId === id) this.targets.splice(j, 1);
+    }
+    this.stats.delete(id);
+    return true;
+  }
+
   async sendStats(ids: string[]): Promise<Map<string, SendStats>> {
     const count = (id: string, st: TargetStatus[]) => this.targets.filter((t) => t.sendId === id && st.includes(t.status)).length;
     return new Map(

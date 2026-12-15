@@ -97,6 +97,8 @@ export interface CommonPopupProps {
   onSelectPackage?: (pkg: { id: string; minutes: number; price: string }) => void;
   isPastDue?: boolean;
   pastDueReason?: string | null;
+  /** Render as an absolute overlay inside an existing Modal instead of opening a second Modal. */
+  inline?: boolean;
 }
 
 // Default images for presets
@@ -230,6 +232,7 @@ export function CommonPopup({
   onSelectPackage,
   isPastDue = false,
   pastDueReason = null,
+  inline = false,
 }: CommonPopupProps) {
   // Preset defaults resolution
   const resolvedPreset = preset;
@@ -548,13 +551,7 @@ export function CommonPopup({
     }
   };
 
-  return (
-    <Modal
-      transparent
-      visible={visible}
-      animationType={isBottomSheet ? 'slide' : 'fade'}
-      onRequestClose={onClose}
-    >
+  const popupContent = (
       <View style={[styles.backdrop, isBottomSheet && styles.backdropBottomSheet]}>
         {/* Click outside to close */}
         {closeOnBackdropPress && (
@@ -958,6 +955,26 @@ export function CommonPopup({
         </View>
         )}
       </View>
+  );
+
+  if (inline) {
+    if (!visible) return null;
+    return (
+      <View style={[StyleSheet.absoluteFill, { zIndex: 10000 }]}>
+        {popupContent}
+      </View>
+    );
+  }
+
+  return (
+    <Modal
+      transparent
+      statusBarTranslucent
+      visible={visible}
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      {popupContent}
     </Modal>
   );
 }

@@ -1051,6 +1051,8 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
    */
   private dispatchWrapupNotice(state: ClientSessionState, source: 'client' | 'server_timer') {
     state.isTimeWrapupTriggered = true;
+    this.clearIdleFollowUp(state);
+    this.clearResponseWatchdogTimers(state);
     if (state.wrapupTimer) {
       clearTimeout(state.wrapupTimer);
       state.wrapupTimer = null;
@@ -1108,6 +1110,8 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           state.disconnectReason = message.disconnectReason;
           if (message.disconnectReason === 'user_ended_call' || message.disconnectReason === 'user_force_ended') {
             state.isTimeWrapupTriggered = true;
+            this.clearIdleFollowUp(state);
+            this.clearResponseWatchdogTimers(state);
           }
         }
         if (message.micPermission) state.micPermission = message.micPermission;
@@ -1222,12 +1226,14 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             }
             // The ended call's minutes are deducted when it finalizes, a moment from now: count them here
             const balanceSec = (profile?.minutes_balance ?? 0) * 60 - otherCalls.billableSec;
+            // Roleplays are not gated by practice minutes balance (only hint limits apply).
             // Premium has unlimited minutes: no balance cap (the 30-minute call maximum still applies)
             const unlimited = hasUnlimitedMinutes(profile as any);
-            if (!dto.isIntroCall && !unlimited && typeof profile?.minutes_balance === 'number') {
+            const isRoleplay = Boolean(dto.roadmapLevelId);
+            if (!dto.isIntroCall && !isRoleplay && !unlimited && typeof profile?.minutes_balance === 'number') {
               state.minutesBalanceSec = Math.max(0, balanceSec);
             }
-            if (!dto.isIntroCall && !unlimited && balanceSec <= 0) {
+            if (!dto.isIntroCall && !isRoleplay && !unlimited && balanceSec <= 0) {
               this.logger.warn(`[${state.sessionId}] ⛔ Blocking live session for user ${userId}: 0 minutes remaining`);
               this.safeSendToClient(
                 state,
@@ -1282,14 +1288,20 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
         if (state.maxDurationTimer) {
           clearTimeout(state.maxDurationTimer);
         }
+        const isRoleplay = Boolean(dto.roadmapLevelId);
         const requestedSec = Number(dto.durationSeconds) || 300;
-        // Cap the call at the student's minute balance: if it runs out before the picked duration,
-        // Maya says the "minutes are over" goodbye 20 s early so the farewell fits inside paid time.
+        // Roleplay calls have no user-facing time limit (only hint limits + 30 min socket safety net).
+        // For normal calls, cap at the student's minute balance so the goodbye fits inside paid time.
         state.requestedDurationSec = requestedSec;
-        const limit = computeSessionLimit(requestedSec, dto.isIntroCall ? undefined : state.minutesBalanceSec);
-        state.wrapupReason = limit.reason;
-        state.sessionLimitSec = limit.limitSec;
-        const maxAllowedMs = Math.min(state.sessionLimitSec + 90, 1800) * 1000;
+        if (isRoleplay) {
+          state.wrapupReason = 'time_up';
+          state.sessionLimitSec = undefined;
+        } else {
+          const limit = computeSessionLimit(requestedSec, dto.isIntroCall ? undefined : state.minutesBalanceSec);
+          state.wrapupReason = limit.reason;
+          state.sessionLimitSec = limit.limitSec;
+        }
+        const maxAllowedMs = (isRoleplay ? 1800 : Math.min((state.sessionLimitSec || requestedSec) + 90, 1800)) * 1000;
         state.maxDurationTimer = setTimeout(() => {
           this.logger.warn(`[${state.sessionId}] ⏰ Server max session duration (${Math.round(maxAllowedMs / 1000)}s) reached - closing live session`);
           try {
@@ -2951,8 +2963,9 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             continue;
           }
 
-          // If this is a scenario roleplay session and user has spoken less than 8 turns, block premature conclusion!
-          if (isScenario && turnsCompleted < 8 && !isIntro) {
+          // If this is a scenario roleplay session and user has spoken less than 8 turns, block premature conclusion
+          // (unless the user explicitly requested to end the call or wrap-up was already triggered).
+          if (isScenario && turnsCompleted < 8 && !isIntro && !userRequestedEnd && !state.isTimeWrapupTriggered) {
             this.logger.warn(
               `[${state.sessionId}] ⏳ Blocked premature conclude_call in scenario mode: only ${turnsCompleted}/8 turns completed. Instructing model to continue dialogue.`,
             );
@@ -2966,6 +2979,12 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             });
             continue;
           }
+
+          // Mark wrap-up complete so no idle follow-up or watchdog nudge fires after conclusion
+          state.isTimeWrapupTriggered = true;
+          state.wrapupNoticeSent = true;
+          this.clearIdleFollowUp(state);
+          this.clearResponseWatchdogTimers(state);
 
           // Forward to client so UI displays farewell and wraps up gracefully
           this.safeSendToClient(state, JSON.stringify({

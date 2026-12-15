@@ -2,7 +2,7 @@
   "expo": {
     "name": "SpeakwithMaya",
     "description": "SpeakwithMaya is your real-time AI English speaking coach. Practice conversational English with voice feedback, improve fluency, and gain confidence.",
-    "slug": "maya-frontend",
+    "slug": "speakwithmaya",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -15,8 +15,10 @@
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Allow Maya AI to access your microphone for English speaking coaching.",
         "UIBackgroundModes": [
+          "remote-notification",
           "remote-notification"
-        ]
+        ],
+        "ITSAppUsesNonExemptEncryption": false
       },
       "googleServicesFile": "./GoogleService-Info.plist",
       "entitlements": {
@@ -27,7 +29,11 @@
       "package": "com.speakwithmaya.app",
       "permissions": [
         "RECORD_AUDIO",
-        "MODIFY_AUDIO_SETTINGS"
+        "MODIFY_AUDIO_SETTINGS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#235EEA",
@@ -87,6 +93,13 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "9d0d7dad-9eaf-40b9-89df-645ac4f72fbb"
+      }
+    },
+    "owner": "ideacipher"
   }
 }

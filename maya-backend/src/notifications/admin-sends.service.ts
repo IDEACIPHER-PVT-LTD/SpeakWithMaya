@@ -107,20 +107,26 @@ export class AdminSendsService {
   }
 
   /** Records the message and queues its learners; the worker delivers within seconds. */
-  async send(m: CustomMessage, by: string): Promise<{ id: string; learners: number }> {
+  async send(m: CustomMessage & { isTest?: boolean }, by: string): Promise<{ id: string; learners: number }> {
     const users = [...new Set(await this.audienceIds(m.audience))];
-    const id = await this.admin.insertSend({ ...m, learners: users.length, createdAt: this.clock() }, by, users);
+    const audience = m.isTest ? ({ ...m.audience, isTest: true } as Audience) : m.audience;
+    const id = await this.admin.insertSend({ ...m, audience, learners: users.length, createdAt: this.clock() }, by, users);
     return { id, learners: users.length };
   }
 
   async history(): Promise<SendHistoryItem[]> {
-    const rows = await this.admin.listSends(HISTORY);
+    const all = await this.admin.listSends(HISTORY * 3);
+    const rows = all.filter((r) => !(r.audience as { isTest?: boolean } | null)?.isTest).slice(0, HISTORY);
     const stats = await this.admin.sendStats(rows.map((r) => r.id));
     const email = await Promise.all(rows.map((r) => (r.email && this.email ? this.email.outboxStats(`admin/${r.id}/`).catch(() => null) : null)));
     return rows.map((r, i) => {
       const s = stats.get(r.id) ?? { pushed: 0, opened: 0, waiting: 0, failed: 0, expired: 0 };
       return { ...r, ...s, delivered: Math.max(0, r.learners - s.waiting - s.failed - s.expired), emails: email[i] };
     });
+  }
+
+  deleteSend(id: string): Promise<boolean> {
+    return this.admin.deleteSend(id);
   }
 
   @Cron('*/10 * * * * *')

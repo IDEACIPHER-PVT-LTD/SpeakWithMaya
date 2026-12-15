@@ -2356,6 +2356,7 @@ ${memoryPart}`;
       }
 
       const isStarterUser = (userProfile.plan_tier || 'starter').toLowerCase() === 'starter';
+      const isRoleplay = Boolean(dto.roadmapLevelId);
 
       if (dto.isIntroCall) {
         const intro = await this.checkIntroCallEligibility(resolvedUserId, userProfile.onboarding_completed_at);
@@ -2367,8 +2368,9 @@ ${memoryPart}`;
         }
       }
 
+      // Roleplay levels do not consume practice minutes (only hint limits apply).
       // Premium (any paying plan) has unlimited minutes; only Starter / trials have a balance.
-      if (!dto.isIntroCall && !hasUnlimitedMinutes(userProfile) && (userProfile.minutes_balance ?? 0) <= 0) {
+      if (!dto.isIntroCall && !isRoleplay && !hasUnlimitedMinutes(userProfile) && (userProfile.minutes_balance ?? 0) <= 0) {
         throw new HttpException(
           isStarterUser
             ? "You've reached your daily limit! Continue your practice with Premium."
@@ -3001,9 +3003,9 @@ ${memoryPart}`;
               if (hasUnlimitedMinutes(userProfile)) {
                 // Premium: unlimited minutes. Usage is still recorded in usage_ledger for cost tracking.
                 remainingMinutes = userProfile.minutes_balance;
-              } else if (dto.isIntroCall) {
+              } else if (dto.isIntroCall || Boolean(roadmapLevelId)) {
                 remainingMinutes = userProfile.minutes_balance;
-                this.logger.log(`[SessionsService] 🎁 Intro call completed for user ${resolvedUserId}. 0 minutes deducted (Free onboarding session). Remaining balance: ${remainingMinutes} min.`);
+                this.logger.log(`[SessionsService] 🎁 ${dto.isIntroCall ? 'Intro' : 'Roleplay'} call completed for user ${resolvedUserId}. 0 minutes deducted. Remaining balance: ${remainingMinutes} min.`);
               } else {
                 const minutesUsed = Math.max(1, Math.ceil(durationSeconds / 60));
                 remainingMinutes = Math.max(0, userProfile.minutes_balance - minutesUsed);

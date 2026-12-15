@@ -12,6 +12,7 @@ import { RecurringMessagesCard } from '@/components/admin/notifications/Recurrin
 import { AutoMessagesCard } from '@/components/admin/notifications/AutoMessagesCard';
 import { SystemMessagesCard } from '@/components/admin/notifications/SystemMessagesCard';
 import { CardHeader, Segmented, TEAL, TEAL_DARK, Tag, adminStyles as s } from '@/components/admin/notifications/shared';
+import { mayaAlert } from '@/components/ui/alert-modal';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
 import { LANG_NAME, SYSTEM_MESSAGES, audienceSummary, emailLine, progressLine, textCounts, type AdminTextItem, type LanguageMode, type RecurringMessage, type SendHistoryItem } from '@/services/admin/notifications-admin';
 
@@ -139,7 +140,7 @@ export default function AdminNotificationsScreen() {
                   </>
                 )}
                 {tab === 'system' && <SystemMessagesCard />}
-                {tab === 'sent' && <SentCard history={data.history} recurring={data.recurring} />}
+                {tab === 'sent' && <SentCard history={data.history} recurring={data.recurring} onChanged={reload} />}
                 <SendMessageModal
                   visible={sending}
                   stacked={stacked}
@@ -173,8 +174,32 @@ function Stat({ label, value, icon, muted }: { label: string; value: number | st
   );
 }
 
-function SentCard({ history, recurring }: { history: SendHistoryItem[]; recurring: RecurringMessage[] }) {
+function SentCard({ history, recurring, onChanged }: { history: SendHistoryItem[]; recurring: RecurringMessage[]; onChanged: () => void }) {
   const names = new Map(recurring.map((r) => [r.id, r.name]));
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleDelete = async (h: SendHistoryItem) => {
+    const title = (h.si ?? h.en)?.title || 'this message';
+    const ok = await mayaAlert.confirm({
+      title: 'Delete sent message?',
+      message: `Remove “${title}” from Sent messages?`,
+      confirmText: 'Delete',
+      cancelText: 'Cancel',
+      type: 'warning',
+      isDestructive: true,
+    });
+    if (!ok) return;
+    setDeletingId(h.id);
+    try {
+      await notificationsAdminApi.deleteSent(h.id);
+      onChanged();
+    } catch (e: any) {
+      await mayaAlert.error(e?.message || 'Could not delete sent message.', 'Delete Failed');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <View style={s.card}>
       <CardHeader
@@ -186,6 +211,7 @@ function SentCard({ history, recurring }: { history: SendHistoryItem[]; recurrin
       ) : (
         history.map((h) => {
           const text = h.si ?? h.en;
+          const isDeleting = deletingId === h.id;
           return (
             <View key={h.id} style={styles.sent}>
               <View style={styles.sentHead}>
@@ -194,6 +220,20 @@ function SentCard({ history, recurring }: { history: SendHistoryItem[]; recurrin
                 {h.recurringId !== undefined && h.recurringId !== null && <Tag label={`Automatic: ${names.get(h.recurringId) ?? 'deleted'}`} tone="teal" />}
                 {h.en && <Tag label="Sinhala and English" />}
                 {h.email && <Tag label="Email too" />}
+                <Pressable
+                  onPress={() => handleDelete(h)}
+                  disabled={isDeleting}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete ${text?.title || 'sent message'}`}
+                  style={({ pressed }) => [styles.deleteSentBtn, pressed && { opacity: 0.7 }, isDeleting && { opacity: 0.5 }]}
+                >
+                  {isDeleting ? (
+                    <ActivityIndicator size="small" color="#dc2626" />
+                  ) : (
+                    <Feather name="trash-2" size={14} color="#dc2626" />
+                  )}
+                </Pressable>
               </View>
               <Text style={[s.rowMeta, { color: '#334155' }]}>{text?.body}</Text>
               <Text style={s.rowMeta}>
@@ -232,4 +272,5 @@ const styles = StyleSheet.create({
   statLabel: { ...fontStyle('inter', 'regular'), fontSize: 12, color: '#64748b' },
   sent: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 12, padding: 14, gap: 4 },
   sentHead: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 2 },
+  deleteSentBtn: { marginLeft: 'auto', width: 30, height: 30, borderRadius: 8, backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', alignItems: 'center', justifyContent: 'center' },
 });

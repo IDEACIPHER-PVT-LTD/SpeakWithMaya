@@ -13,12 +13,14 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons, Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { fontStyle } from '@/theme/fonts';
 import { useOnboardingStore } from '@/services/store/onboarding-store';
 import { TourHost, useFirstVisitTour, useTourTarget } from '@/components/tour/tour-provider';
 import { resolveTourLanguage } from '@/components/tour/tour-language';
 import { CREATE_SESSION_TOUR } from '@/tours/create-session';
+import { CommonPopup } from '@/components/ui/common-popup';
 
 export type SessionDurationMinutes = 3 | 5 | 10 | 15 | 30;
 export type LanguageHelpMode = 'sinhala' | 'english';
@@ -54,16 +56,9 @@ export interface CreateSessionModalProps {
 
 interface DurationOption {
   minutes: SessionDurationMinutes;
-  tierLabel: 'Starter' | 'Basic' | 'Pro' | 'Premium';
-  requiredTier: 'starter' | 'basic' | 'pro' | 'premium';
+  tierLabel: string;
+  requiresPremium: boolean;
 }
-
-const TIER_RANK: Record<'starter' | 'basic' | 'pro' | 'premium', number> = {
-  starter: 0,
-  basic: 1,
-  pro: 2,
-  premium: 3,
-};
 
 interface LanguageOptionConfig {
   id: LanguageHelpOption;
@@ -149,22 +144,30 @@ export function CreateSessionModal({
   onUpgradePrompt,
 }: CreateSessionModalProps) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isDesktop = windowWidth >= 768;
   const store = useOnboardingStore();
 
   const effectivePlanTier: 'starter' | 'basic' | 'pro' | 'premium' =
     propPlanTier ||
-    ((store.user?.planTier?.toLowerCase() as any) || (isPro ? 'pro' : 'starter'));
-  const userTierRank = TIER_RANK[effectivePlanTier] ?? 0;
-  const isStarterUser = userTierRank === 0;
-  const starterMinutes: SessionDurationMinutes = isStarterUser ? 3 : 5;
+    ((store.user?.planTier?.toLowerCase() as any) || (isPro ? 'premium' : 'starter'));
+  // Basic and Pro were folded into Premium; any paid tier unlocks all Premium durations & features.
+  const isPaidUser = effectivePlanTier !== 'starter';
+  const starterMinutes: SessionDurationMinutes = isPaidUser ? 5 : 3;
 
-  const durationOptions: DurationOption[] = [
-    { minutes: starterMinutes, tierLabel: 'Starter', requiredTier: 'starter' },
-    { minutes: 10, tierLabel: 'Basic', requiredTier: 'basic' },
-    { minutes: 15, tierLabel: 'Pro', requiredTier: 'pro' },
-    { minutes: 30, tierLabel: 'Premium', requiredTier: 'premium' },
-  ];
+  const durationOptions: DurationOption[] = isPaidUser
+    ? [
+      { minutes: 5, tierLabel: 'Quick', requiresPremium: false },
+      { minutes: 10, tierLabel: 'Standard', requiresPremium: true },
+      { minutes: 15, tierLabel: 'Focused', requiresPremium: true },
+      { minutes: 30, tierLabel: 'Deep', requiresPremium: true },
+    ]
+    : [
+      { minutes: 3, tierLabel: 'Free', requiresPremium: false },
+      { minutes: 10, tierLabel: 'Premium', requiresPremium: true },
+      { minutes: 15, tierLabel: 'Premium', requiresPremium: true },
+      { minutes: 30, tierLabel: 'Premium', requiresPremium: true },
+    ];
 
   const userDefaultCorrection: AICorrectionOption =
     (store.aiCorrectionMode as AICorrectionOption) ||
@@ -181,6 +184,7 @@ export function CreateSessionModal({
   const [languageHelp, setLanguageHelp] = useState<LanguageHelpOption>(userDefaultLanguageHelp);
   const [aiCorrections, setAiCorrections] = useState<AICorrectionOption>(userDefaultCorrection);
   const [pickerModal, setPickerModal] = useState<'language' | 'corrections' | null>(null);
+  const [showUnlockPopup, setShowUnlockPopup] = useState(false);
 
   // First-open guided tour explaining each setting (drawn by the <TourHost> inside this Modal)
   const timeTourRef = useTourTarget('session.time');
@@ -203,6 +207,7 @@ export function CreateSessionModal({
       setLanguageHelp(userDefaultLanguageHelp);
       setAiCorrections(userDefaultCorrection);
       setPickerModal(null);
+      setShowUnlockPopup(false);
       modalAnim.setValue(0);
       Animated.spring(modalAnim, {
         toValue: 1,
@@ -214,6 +219,10 @@ export function CreateSessionModal({
   }, [visible, starterMinutes]);
 
   const handleClose = () => {
+    if (showUnlockPopup) {
+      setShowUnlockPopup(false);
+      return;
+    }
     if (pickerModal) {
       closePicker();
       return;
@@ -247,27 +256,26 @@ export function CreateSessionModal({
       useNativeDriver: Platform.OS !== 'web',
     }).start(() => {
       setPickerModal(null);
+      setShowUnlockPopup(false);
       if (callback) callback();
     });
   };
 
   const isDurationLocked = (opt: DurationOption): boolean => {
-    return userTierRank < (TIER_RANK[opt.requiredTier] ?? 0);
+    return opt.requiresPremium && !isPaidUser;
   };
 
   const isLanguageOptionLocked = (optId: LanguageHelpOption): boolean => {
-    // Deep Guidance unlocks for any Pro/Paid plan (Basic, Pro, Premium)
+    // Deep Guidance unlocks for Premium (including legacy Basic/Pro rows)
     if (optId === 'deep_guidance') {
-      return userTierRank < TIER_RANK.basic;
+      return !isPaidUser;
     }
     return false;
   };
 
   const handleSelectDuration = (opt: DurationOption) => {
     if (isDurationLocked(opt)) {
-      if (onUpgradePrompt) {
-        onUpgradePrompt();
-      }
+      setShowUnlockPopup(true);
       return;
     }
     setSelectedMinutes(opt.minutes);
@@ -275,9 +283,7 @@ export function CreateSessionModal({
 
   const handleSelectLanguageHelp = (optId: LanguageHelpOption) => {
     if (isLanguageOptionLocked(optId)) {
-      if (onUpgradePrompt) {
-        onUpgradePrompt();
-      }
+      setShowUnlockPopup(true);
       return;
     }
     setLanguageHelp(optId);
@@ -305,8 +311,8 @@ export function CreateSessionModal({
       aiCorrections === 'let_me_speak'
         ? 'end_review'
         : aiCorrections === 'correct_instantly'
-        ? 'instant'
-        : 'balanced';
+          ? 'instant'
+          : 'balanced';
 
     const finalTopic = initialTopic?.trim() || (scenarioTitle ? `${scenarioTitle} practice` : 'General Spoken English Practice');
 
@@ -335,6 +341,7 @@ export function CreateSessionModal({
   return (
     <Modal
       transparent
+      statusBarTranslucent
       visible={visible}
       animationType="none"
       onRequestClose={handleClose}
@@ -348,6 +355,7 @@ export function CreateSessionModal({
               opacity: modalAnim.interpolate({
                 inputRange: [0, 1],
                 outputRange: [0, 1],
+                extrapolate: 'clamp',
               }),
             },
           ]}
@@ -360,12 +368,17 @@ export function CreateSessionModal({
           />
         </Animated.View>
 
-        <View style={[styles.modalContainer, !isDesktop && styles.modalContainerMobile]}>
+        <View
+          pointerEvents="box-none"
+          style={[styles.modalContainer, !isDesktop && styles.modalContainerMobile]}
+        >
           <Animated.View
             style={[
               styles.card,
               isDesktop ? styles.cardDesktop : styles.cardMobile,
               !isDesktop && {
+                maxHeight: windowHeight * 0.9,
+                paddingBottom: Math.max(insets.bottom, 16) + 8,
                 transform: [
                   {
                     translateY: modalAnim.interpolate({
@@ -388,48 +401,62 @@ export function CreateSessionModal({
               },
             ]}
           >
+            {/* Mobile Drag Handle */}
+            {!isDesktop && <View style={styles.sheetHandle} />}
+
             {/* Header */}
-            <View style={styles.headerRow}>
+            <View style={[styles.headerRow, !isDesktop && styles.headerRowMobile]}>
               <View style={styles.headerLeft}>
-                {/* Blue Plus Icon Circle */}
-                <View style={styles.avatarCircle}>
-                  <Ionicons name="add" size={24} color="#FFFFFF" />
+                {/* Speaking Session Mic Badge */}
+                <View style={[styles.avatarCircle, !isDesktop && styles.avatarCircleMobile]}>
+                  <Ionicons name="mic-outline" size={isDesktop ? 19 : 21} color="#0D4EFD" />
                 </View>
                 <View style={styles.headerTextGroup}>
-                  <Text style={styles.headerTitle}>
+                  <Text style={[styles.headerTitle, !isDesktop && styles.headerTitleMobile]}>
                     Create New <Text style={styles.headerHighlight}>Session</Text>
                   </Text>
-                  <Text style={styles.headerSubtitle}>
-                    Choose your settings and let's start talking!
-                  </Text>
+                  {isDesktop && (
+                    <Text style={styles.headerSubtitle}>
+                      Choose your settings and let's start talking!
+                    </Text>
+                  )}
                 </View>
               </View>
 
               {/* Close Button */}
               <Pressable
-                style={({ pressed }) => [styles.closeBtn, pressed && styles.btnPressed]}
+                style={({ pressed }) => [styles.closeBtn, !isDesktop && styles.closeBtnMobile, pressed && styles.btnPressed]}
                 onPress={handleClose}
                 accessibilityRole="button"
                 accessibilityLabel="Close"
                 hitSlop={8}
               >
-                <Ionicons name="close" size={20} color="#64748B" />
+                <Ionicons name="close" size={isDesktop ? 20 : 22} color="#64748B" />
               </Pressable>
             </View>
 
-            {/* Content Container (No Scrollbar) */}
-            <View style={[styles.scrollContent, !isDesktop && styles.scrollContentMobile]}>
+            {/* Content Area (Scrollable on Mobile so it never clips) */}
+            <ScrollView
+              style={[styles.scrollArea, !isDesktop && styles.scrollAreaMobile]}
+              contentContainerStyle={[styles.scrollContent, !isDesktop && styles.scrollContentMobile]}
+              showsVerticalScrollIndicator={false}
+              bounces={false}
+            >
               {/* SECTION 1: Practice Time */}
               <View ref={timeTourRef} collapsable={false} style={[styles.sectionContainer, !isDesktop && styles.sectionContainerMobile]}>
-                <View style={styles.sectionHeader}>
-                  <View style={[styles.sectionIconBadge, { backgroundColor: '#E0EDFF' }]}>
-                    <Ionicons name="time-outline" size={20} color="#2B5BFF" />
+                {isDesktop ? (
+                  <View style={styles.sectionHeader}>
+                    <View style={[styles.sectionIconBadge, { backgroundColor: '#E0EDFF' }]}>
+                      <Ionicons name="time-outline" size={20} color="#2B5BFF" />
+                    </View>
+                    <View style={styles.sectionTextGroup}>
+                      <Text style={styles.sectionTitle}>Practice time</Text>
+                      <Text style={styles.sectionSubtitle}>How long do you want to practice?</Text>
+                    </View>
                   </View>
-                  <View style={styles.sectionTextGroup}>
-                    <Text style={styles.sectionTitle}>Practice time</Text>
-                    <Text style={styles.sectionSubtitle}>How long do you want to practice?</Text>
-                  </View>
-                </View>
+                ) : (
+                  <Text style={styles.mobileSectionLabel}>Practice time</Text>
+                )}
 
                 {/* 4 Duration Cards Grid (Figma Spec) */}
                 <View style={[styles.durationRow, !isDesktop && styles.durationRowMobile]}>
@@ -440,7 +467,7 @@ export function CreateSessionModal({
                     if (locked) {
                       return (
                         <Pressable
-                          key={opt.tierLabel}
+                          key={opt.minutes}
                           style={({ pressed }) => [
                             styles.durationCard,
                             !isDesktop && styles.durationCardMobile,
@@ -457,17 +484,17 @@ export function CreateSessionModal({
                           </View>
 
                           {/* Middle Row: Gray Clock Circle + Minutes & Crown Tier */}
-                          <View style={styles.durationCardMainRow}>
-                            <View style={styles.durationClockCircleLocked}>
-                              <Ionicons name="time-outline" size={18} color="#475569" />
+                          <View style={[styles.durationCardMainRow, !isDesktop && styles.durationCardMainRowMobile]}>
+                            <View style={[styles.durationClockCircleLocked, !isDesktop && styles.durationClockCircleMobile]}>
+                              <Ionicons name="time-outline" size={isDesktop ? 18 : 19} color="#475569" />
                             </View>
                             <View style={styles.durationTextCol}>
-                              <Text style={styles.durationMinutesTextLocked}>
+                              <Text style={[styles.durationMinutesTextLocked, !isDesktop && styles.durationMinutesTextMobile]}>
                                 {opt.minutes} min
                               </Text>
                               <View style={styles.durationTierCrownRow}>
                                 <SmallCrownSvg color="#D97706" size={12} />
-                                <Text style={styles.durationTierTextLocked}>
+                                <Text style={[styles.durationTierTextLocked, !isDesktop && styles.durationTierTextMobile]}>
                                   {opt.tierLabel}
                                 </Text>
                               </View>
@@ -475,8 +502,8 @@ export function CreateSessionModal({
                           </View>
 
                           {/* Bottom Upgrade Pill Button */}
-                          <View style={styles.cardUpgradePill}>
-                            <Text style={styles.cardUpgradePillText}>Upgrade</Text>
+                          <View style={[styles.cardUpgradePill, !isDesktop && styles.cardUpgradePillMobile]}>
+                            <Text style={[styles.cardUpgradePillText, !isDesktop && styles.cardUpgradePillTextMobile]}>Upgrade</Text>
                           </View>
                         </Pressable>
                       );
@@ -484,7 +511,7 @@ export function CreateSessionModal({
 
                     return (
                       <Pressable
-                        key={opt.tierLabel}
+                        key={opt.minutes}
                         style={({ pressed }) => [
                           styles.durationCard,
                           !isDesktop && styles.durationCardMobile,
@@ -502,16 +529,17 @@ export function CreateSessionModal({
                         </View>
 
                         {/* Middle Row: Blue Clock Circle + Minutes & Tier */}
-                        <View style={styles.durationCardMainRow}>
+                        <View style={[styles.durationCardMainRow, !isDesktop && styles.durationCardMainRowMobile]}>
                           <View
                             style={[
                               styles.durationClockCircleUnlocked,
+                              !isDesktop && styles.durationClockCircleMobile,
                               isSelected && styles.durationClockCircleSelected,
                             ]}
                           >
                             <Ionicons
                               name="time-outline"
-                              size={19}
+                              size={isDesktop ? 19 : 20}
                               color={isSelected ? '#0D4EFD' : '#64748B'}
                             />
                           </View>
@@ -519,6 +547,7 @@ export function CreateSessionModal({
                             <Text
                               style={[
                                 styles.durationMinutesText,
+                                !isDesktop && styles.durationMinutesTextMobile,
                                 isSelected && styles.durationMinutesTextSelected,
                               ]}
                             >
@@ -527,6 +556,7 @@ export function CreateSessionModal({
                             <Text
                               style={[
                                 styles.durationTierText,
+                                !isDesktop && styles.durationTierTextMobile,
                                 isSelected && styles.durationTierSelected,
                               ]}
                             >
@@ -542,17 +572,19 @@ export function CreateSessionModal({
 
               {/* SECTION 2: Language Help */}
               <View ref={languageTourRef} collapsable={false} style={[styles.sectionContainer, !isDesktop && styles.sectionContainerMobile]}>
-                <View style={styles.sectionHeader}>
-                  <View style={[styles.sectionIconBadge, { backgroundColor: '#E6F9F0' }]}>
-                    <Ionicons name="language-outline" size={20} color="#059669" />
+                {isDesktop && (
+                  <View style={styles.sectionHeader}>
+                    <View style={[styles.sectionIconBadge, { backgroundColor: '#E6F9F0' }]}>
+                      <Ionicons name="language-outline" size={20} color="#059669" />
+                    </View>
+                    <View style={styles.sectionTextGroup}>
+                      <Text style={styles.sectionTitle}>Language help</Text>
+                      <Text style={styles.sectionSubtitle}>
+                        Practise with friendly Sinhala coaching whenever you need help.
+                      </Text>
+                    </View>
                   </View>
-                  <View style={styles.sectionTextGroup}>
-                    <Text style={styles.sectionTitle}>Language help</Text>
-                    <Text style={styles.sectionSubtitle}>
-                      Practise with friendly Sinhala coaching whenever you need help.
-                    </Text>
-                  </View>
-                </View>
+                )}
 
                 {isDesktop ? (
                   <View style={styles.threeColRow}>
@@ -608,20 +640,20 @@ export function CreateSessionModal({
                     })}
                   </View>
                 ) : (
-                  /* Mobile Collapsed Single Card with Change > */
+                  /* Mobile Compact Setting Row */
                   <Pressable
                     style={({ pressed }) => [styles.summaryCard, pressed && styles.btnPressed]}
                     onPress={() => openPicker('language')}
                     accessibilityRole="button"
                     accessibilityLabel={`Language help: ${currentLangOpt.title}. Tap to change.`}
                   >
-                    <View style={[styles.choiceIconCircle, { backgroundColor: currentLangOpt.iconBg }]}>
-                      <Ionicons name={currentLangOpt.iconName} size={18} color={currentLangOpt.iconColor} />
+                    <View style={[styles.summaryIconCircle, { backgroundColor: currentLangOpt.iconBg }]}>
+                      <Ionicons name={currentLangOpt.iconName} size={20} color={currentLangOpt.iconColor} />
                     </View>
                     <View style={styles.summaryTextCol}>
-                      <Text style={styles.summaryTitle}>{currentLangOpt.title}</Text>
-                      <Text style={styles.summarySubtitle} numberOfLines={1}>
-                        {currentLangOpt.subtitle}
+                      <Text style={styles.summaryLabel}>Language help</Text>
+                      <Text style={styles.summaryTitle} numberOfLines={1}>
+                        {currentLangOpt.title}
                       </Text>
                     </View>
                     <View style={styles.changeActionRow}>
@@ -634,17 +666,19 @@ export function CreateSessionModal({
 
               {/* SECTION 3: AI corrections */}
               <View ref={correctionsTourRef} collapsable={false} style={[styles.sectionContainer, !isDesktop && styles.sectionContainerMobile]}>
-                <View style={styles.sectionHeader}>
-                  <View style={[styles.sectionIconBadge, { backgroundColor: '#FDE8EE' }]}>
-                    <Ionicons name="chatbubbles-outline" size={20} color="#E11D48" />
+                {isDesktop && (
+                  <View style={styles.sectionHeader}>
+                    <View style={[styles.sectionIconBadge, { backgroundColor: '#FDE8EE' }]}>
+                      <Ionicons name="chatbubbles-outline" size={20} color="#E11D48" />
+                    </View>
+                    <View style={styles.sectionTextGroup}>
+                      <Text style={styles.sectionTitle}>AI corrections</Text>
+                      <Text style={styles.sectionSubtitle}>
+                        Choose when Maya should correct your mistakes.
+                      </Text>
+                    </View>
                   </View>
-                  <View style={styles.sectionTextGroup}>
-                    <Text style={styles.sectionTitle}>AI corrections</Text>
-                    <Text style={styles.sectionSubtitle}>
-                      Choose when Maya should correct your mistakes.
-                    </Text>
-                  </View>
-                </View>
+                )}
 
                 {isDesktop ? (
                   <View style={styles.threeColRow}>
@@ -693,36 +727,36 @@ export function CreateSessionModal({
                     })}
                   </View>
                 ) : (
-                  /* Mobile Collapsed Single Card with Change > */
+                  /* Mobile Compact Setting Row */
                   <Pressable
                     style={({ pressed }) => [styles.summaryCard, pressed && styles.btnPressed]}
                     onPress={() => openPicker('corrections')}
                     accessibilityRole="button"
                     accessibilityLabel={`AI corrections: ${currentCorrectionOpt.title}. Tap to change.`}
                   >
-                    <View style={[styles.choiceIconCircle, { backgroundColor: currentCorrectionOpt.iconBg }]}>
+                    <View style={[styles.summaryIconCircle, { backgroundColor: currentCorrectionOpt.iconBg }]}>
                       {currentCorrectionOpt.iconType === 'scale-balance' ? (
-                        <Ionicons name="options-outline" size={19} color={currentCorrectionOpt.iconColor} />
+                        <Ionicons name="options-outline" size={20} color={currentCorrectionOpt.iconColor} />
                       ) : currentCorrectionOpt.iconType === 'sprout' ? (
-                        <Ionicons name="leaf-outline" size={19} color={currentCorrectionOpt.iconColor} />
+                        <Ionicons name="leaf-outline" size={20} color={currentCorrectionOpt.iconColor} />
                       ) : (
-                        <Ionicons name="flash-outline" size={18} color={currentCorrectionOpt.iconColor} />
+                        <Ionicons name="flash-outline" size={20} color={currentCorrectionOpt.iconColor} />
                       )}
                     </View>
                     <View style={styles.summaryTextCol}>
-                      <Text style={styles.summaryTitle}>{currentCorrectionOpt.title}</Text>
-                      <Text style={styles.summarySubtitle} numberOfLines={1}>
-                        {currentCorrectionOpt.subtitle}
+                      <Text style={styles.summaryLabel}>AI corrections</Text>
+                      <Text style={styles.summaryTitle} numberOfLines={1}>
+                        {currentCorrectionOpt.title}
                       </Text>
                     </View>
                     <View style={styles.changeActionRow}>
                       <Text style={styles.changeText}>Change</Text>
-                      <Ionicons name="chevron-forward" size={16} color="#2B5BFF" />
+                      <Ionicons name="chevron-forward" size={16} color="#0D4EFD" />
                     </View>
                   </Pressable>
                 )}
               </View>
-            </View>
+            </ScrollView>
 
             {/* Bottom Actions Bar */}
             <View style={[styles.footerRow, !isDesktop && styles.footerRowMobile]}>
@@ -781,6 +815,7 @@ export function CreateSessionModal({
                   style={[
                     styles.pickerSheet,
                     {
+                      paddingBottom: Math.max(insets.bottom, 20) + 12,
                       transform: [
                         {
                           translateY: pickerAnim.interpolate({
@@ -837,101 +872,101 @@ export function CreateSessionModal({
                   <View style={styles.pickerOptionsList}>
                     {pickerModal === 'language'
                       ? LANGUAGE_OPTIONS.map((opt) => {
-                          const locked = isLanguageOptionLocked(opt.id);
-                          const isSelected = !locked && languageHelp === opt.id;
-                          return (
-                            <Pressable
-                              key={opt.id}
-                              style={({ pressed }) => [
-                                styles.pickerItemCard,
-                                locked && styles.choiceCardLocked,
-                                isSelected && styles.pickerItemCardSelected,
-                                pressed && styles.btnPressed,
-                              ]}
-                              onPress={() => {
-                                if (locked) {
-                                  closePicker(() => {
-                                    if (onUpgradePrompt) onUpgradePrompt();
-                                  });
-                                  return;
-                                }
-                                setLanguageHelp(opt.id);
-                                closePicker();
-                              }}
-                              accessibilityRole="button"
-                            >
-                              <View style={[styles.choiceIconCircle, { backgroundColor: opt.iconBg }]}>
-                                <Ionicons name={opt.iconName} size={18} color={opt.iconColor} />
-                              </View>
-                              <View style={styles.choiceTextCol}>
-                                <Text
-                                  style={[
-                                    styles.choiceTitle,
-                                    locked && styles.choiceTitleLocked,
-                                    isSelected && styles.choiceTitleSelected,
-                                  ]}
-                                >
-                                  {opt.title}
-                                </Text>
-                                <Text style={styles.choiceSubtitle}>{opt.subtitle}</Text>
-                              </View>
-                              {locked ? (
-                                <View style={{ alignItems: 'flex-end', gap: 5 }}>
-                                  <Ionicons name="lock-closed" size={14} color="#475569" />
-                                  <View style={[styles.cardUpgradePill, { paddingHorizontal: 10, height: 24 }]}>
-                                    <Text style={styles.cardUpgradePillText}>Upgrade</Text>
-                                  </View>
+                        const locked = isLanguageOptionLocked(opt.id);
+                        const isSelected = !locked && languageHelp === opt.id;
+                        return (
+                          <Pressable
+                            key={opt.id}
+                            style={({ pressed }) => [
+                              styles.pickerItemCard,
+                              locked && styles.choiceCardLocked,
+                              isSelected && styles.pickerItemCardSelected,
+                              pressed && styles.btnPressed,
+                            ]}
+                            onPress={() => {
+                              if (locked) {
+                                closePicker(() => {
+                                  setShowUnlockPopup(true);
+                                });
+                                return;
+                              }
+                              setLanguageHelp(opt.id);
+                              closePicker();
+                            }}
+                            accessibilityRole="button"
+                          >
+                            <View style={[styles.summaryIconCircle, { backgroundColor: opt.iconBg }]}>
+                              <Ionicons name={opt.iconName} size={20} color={opt.iconColor} />
+                            </View>
+                            <View style={styles.choiceTextCol}>
+                              <Text
+                                style={[
+                                  styles.pickerItemTitle,
+                                  locked && styles.choiceTitleLocked,
+                                  isSelected && styles.choiceTitleSelected,
+                                ]}
+                              >
+                                {opt.title}
+                              </Text>
+                              <Text style={styles.pickerItemSubtitle}>{opt.subtitle}</Text>
+                            </View>
+                            {locked ? (
+                              <View style={{ alignItems: 'flex-end', gap: 5 }}>
+                                <Ionicons name="lock-closed" size={14} color="#475569" />
+                                <View style={[styles.cardUpgradePill, { paddingHorizontal: 10, height: 24 }]}>
+                                  <Text style={styles.cardUpgradePillText}>Upgrade</Text>
                                 </View>
-                              ) : (
-                                <RadioIndicator selected={isSelected} />
-                              )}
-                            </Pressable>
-                          );
-                        })
+                              </View>
+                            ) : (
+                              <RadioIndicator selected={isSelected} />
+                            )}
+                          </Pressable>
+                        );
+                      })
                       : CORRECTION_OPTIONS.map((opt) => {
-                          const isSelected = aiCorrections === opt.id;
-                          return (
-                            <Pressable
-                              key={opt.id}
-                              style={({ pressed }) => [
-                                styles.pickerItemCard,
-                                isSelected && styles.pickerItemCardSelected,
-                                pressed && styles.btnPressed,
-                              ]}
-                              onPress={() => {
-                                setAiCorrections(opt.id);
-                                closePicker();
-                              }}
-                              accessibilityRole="button"
-                            >
-                              <View style={[styles.choiceIconCircle, { backgroundColor: opt.iconBg }]}>
-                                {opt.iconType === 'scale-balance' ? (
-                                  <Ionicons name="options-outline" size={19} color={opt.iconColor} />
-                                ) : opt.iconType === 'sprout' ? (
-                                  <Ionicons name="leaf-outline" size={19} color={opt.iconColor} />
-                                ) : (
-                                  <Ionicons name="flash-outline" size={18} color={opt.iconColor} />
-                                )}
-                              </View>
-                              <View style={styles.choiceTextCol}>
-                                <Text
-                                  style={[
-                                    styles.choiceTitle,
-                                    isSelected && styles.choiceTitleSelected,
-                                  ]}
-                                >
-                                  {opt.title}
-                                </Text>
-                                <Text style={styles.choiceSubtitle}>{opt.subtitle}</Text>
-                              </View>
-                              {isSelected ? (
-                                <Ionicons name="checkmark-circle" size={22} color="#2B5BFF" />
+                        const isSelected = aiCorrections === opt.id;
+                        return (
+                          <Pressable
+                            key={opt.id}
+                            style={({ pressed }) => [
+                              styles.pickerItemCard,
+                              isSelected && styles.pickerItemCardSelected,
+                              pressed && styles.btnPressed,
+                            ]}
+                            onPress={() => {
+                              setAiCorrections(opt.id);
+                              closePicker();
+                            }}
+                            accessibilityRole="button"
+                          >
+                            <View style={[styles.summaryIconCircle, { backgroundColor: opt.iconBg }]}>
+                              {opt.iconType === 'scale-balance' ? (
+                                <Ionicons name="options-outline" size={20} color={opt.iconColor} />
+                              ) : opt.iconType === 'sprout' ? (
+                                <Ionicons name="leaf-outline" size={20} color={opt.iconColor} />
                               ) : (
-                                <View style={styles.radioUnchecked} />
+                                <Ionicons name="flash-outline" size={20} color={opt.iconColor} />
                               )}
-                            </Pressable>
-                          );
-                        })}
+                            </View>
+                            <View style={styles.choiceTextCol}>
+                              <Text
+                                style={[
+                                  styles.pickerItemTitle,
+                                  isSelected && styles.choiceTitleSelected,
+                                ]}
+                              >
+                                {opt.title}
+                              </Text>
+                              <Text style={styles.pickerItemSubtitle}>{opt.subtitle}</Text>
+                            </View>
+                            {isSelected ? (
+                              <Ionicons name="checkmark-circle" size={22} color="#2B5BFF" />
+                            ) : (
+                              <View style={styles.radioUnchecked} />
+                            )}
+                          </Pressable>
+                        );
+                      })}
                   </View>
                 </Animated.View>
               </View>
@@ -941,6 +976,19 @@ export function CreateSessionModal({
 
         {/* Guided tour overlay for this modal (a Modal draws above the app-level tour layer) */}
         <TourHost name="create-session" />
+
+        {/* In-Modal Unlock with Premium popup so Create Session drawer stays open behind it */}
+        <CommonPopup
+          inline
+          visible={showUnlockPopup}
+          preset="unlock-premium"
+          showCloseButton
+          onClose={() => setShowUnlockPopup(false)}
+          onPrimaryPress={() => {
+            setShowUnlockPopup(false);
+            onUpgradePrompt?.();
+          }}
+        />
       </View>
     </Modal>
   );
@@ -981,7 +1029,7 @@ const styles = StyleSheet.create({
   },
   backdropTouchArea: {
     ...(StyleSheet.absoluteFill as any),
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    backgroundColor: 'rgba(15, 23, 42, 0.35)',
   },
   modalContainer: {
     width: '100%',
@@ -1004,15 +1052,15 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     ...(Platform.OS === 'web'
       ? ({
-          boxShadow: '0 22px 55px -12px rgba(15, 23, 42, 0.26), 0 0 1px rgba(15, 23, 42, 0.1)',
-        } as any)
+        boxShadow: '0 22px 55px -12px rgba(15, 23, 42, 0.26), 0 0 1px rgba(15, 23, 42, 0.1)',
+      } as any)
       : {
-          shadowColor: '#0F172A',
-          shadowOffset: { width: 0, height: 14 },
-          shadowOpacity: 0.2,
-          shadowRadius: 24,
-          elevation: 14,
-        }),
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 14 },
+        shadowOpacity: 0.2,
+        shadowRadius: 24,
+        elevation: 14,
+      }),
   },
   cardDesktop: {
     maxWidth: 600,
@@ -1020,13 +1068,20 @@ const styles = StyleSheet.create({
   cardMobile: {
     maxWidth: '100%',
     width: '100%',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
-    paddingHorizontal: 15,
-    paddingTop: 14,
+    paddingHorizontal: 20,
+    paddingTop: 10,
     paddingBottom: Platform.OS === 'ios' ? 26 : 16,
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: 'none' } as any)
+      : {
+          shadowOpacity: 0,
+          shadowRadius: 0,
+          elevation: 0,
+        }),
   },
 
   /* Header */
@@ -1035,6 +1090,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 8,
+  },
+  headerRowMobile: {
+    marginBottom: 16,
+    paddingTop: 4,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -1046,20 +1105,14 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#0D4EFD',
+    backgroundColor: '#E0EDFF',
     justifyContent: 'center',
     alignItems: 'center',
-    ...(Platform.OS === 'web'
-      ? ({
-          boxShadow: '0 5px 14px rgba(13, 78, 253, 0.28)',
-        } as any)
-      : {
-          shadowColor: '#0D4EFD',
-          shadowOffset: { width: 0, height: 3 },
-          shadowOpacity: 0.25,
-          shadowRadius: 6,
-          elevation: 4,
-        }),
+  },
+  avatarCircleMobile: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
   },
   headerTextGroup: {
     flex: 1,
@@ -1070,6 +1123,10 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     letterSpacing: -0.3,
   },
+  headerTitleMobile: {
+    fontSize: 20,
+    lineHeight: 26,
+  },
   headerHighlight: {
     color: '#0D4EFD',
   },
@@ -1079,6 +1136,11 @@ const styles = StyleSheet.create({
     color: '#64748B',
     marginTop: 0.5,
   },
+  headerSubtitleMobile: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 2,
+  },
   closeBtn: {
     width: 28,
     height: 28,
@@ -1087,6 +1149,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginLeft: 10,
+  },
+  closeBtnMobile: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
   },
 
   /* Content Area */
@@ -1102,8 +1169,8 @@ const styles = StyleSheet.create({
     paddingBottom: 0,
   },
   scrollContentMobile: {
-    gap: 7,
-    paddingBottom: 0,
+    gap: 12,
+    paddingBottom: 4,
   },
 
   /* Section Containers */
@@ -1118,21 +1185,30 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     ...(Platform.OS === 'web'
       ? ({
-          boxShadow:
-            '0px 1px 2px rgba(15, 23, 42, 0.05)',
-        } as any)
+        boxShadow:
+          '0px 1px 2px rgba(15, 23, 42, 0.05)',
+      } as any)
       : {
-          shadowColor: '#000000',
-          shadowOffset: { width: 0, height: 1 },
-          shadowOpacity: 0.05,
-          shadowRadius: 2,
-          elevation: 1,
-        }),
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.05,
+        shadowRadius: 2,
+        elevation: 1,
+      }),
   },
   sectionContainerMobile: {
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 12,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    borderWidth: 0,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: 'none' } as any)
+      : {
+        shadowOpacity: 0,
+        shadowRadius: 0,
+        elevation: 0,
+      }),
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -1140,12 +1216,21 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 6,
   },
+  sectionHeaderMobile: {
+    gap: 10,
+    marginBottom: 10,
+  },
   sectionIconBadge: {
     width: 27,
     height: 27,
     borderRadius: 13.5,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  sectionIconBadgeMobile: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
   },
   sectionTextGroup: {
     flex: 1,
@@ -1155,11 +1240,26 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#0F172A',
   },
+  sectionTitleMobile: {
+    fontSize: 15,
+    lineHeight: 20,
+  },
   sectionSubtitle: {
     ...fontStyle('inter', 'regular'),
     fontSize: 10.8,
     color: '#64748B',
     marginTop: 0.5,
+  },
+  sectionSubtitleMobile: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    marginTop: 1,
+  },
+  mobileSectionLabel: {
+    ...fontStyle('inter', 'semiBold'),
+    fontSize: 13,
+    color: '#64748B',
+    marginBottom: 8,
   },
 
   /* Duration Options (Section 1 - Figma Spec, Compact) */
@@ -1170,7 +1270,7 @@ const styles = StyleSheet.create({
   durationRowMobile: {
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
   },
   durationCard: {
     flex: 1,
@@ -1191,6 +1291,11 @@ const styles = StyleSheet.create({
     flexBasis: '48%',
     minWidth: '47%',
     maxWidth: '49%',
+    minHeight: 82,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingTop: 11,
+    paddingBottom: 11,
   },
   durationCardUnlocked: {
     justifyContent: 'center',
@@ -1200,15 +1305,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#F5F9FF',
     ...(Platform.OS === 'web'
       ? ({
-          boxShadow: '0 2px 10px rgba(13, 78, 253, 0.08)',
-        } as any)
+        boxShadow: '0 2px 10px rgba(13, 78, 253, 0.08)',
+      } as any)
       : {
-          shadowColor: '#0D4EFD',
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.12,
-          shadowRadius: 4,
-          elevation: 2,
-        }),
+        shadowColor: '#0D4EFD',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.12,
+        shadowRadius: 4,
+        elevation: 2,
+      }),
   },
   durationCardLocked: {
     backgroundColor: '#F8FAFC',
@@ -1246,6 +1351,9 @@ const styles = StyleSheet.create({
     gap: 6,
     marginTop: 1,
   },
+  durationCardMainRowMobile: {
+    gap: 9,
+  },
   durationClockCircleUnlocked: {
     width: 26,
     height: 26,
@@ -1253,6 +1361,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  durationClockCircleMobile: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
   },
   durationClockCircleSelected: {
     backgroundColor: '#DCEBFF',
@@ -1272,6 +1385,9 @@ const styles = StyleSheet.create({
     ...fontStyle('inter', 'bold'),
     fontSize: 13,
     color: '#0F172A',
+  },
+  durationMinutesTextMobile: {
+    fontSize: 14.5,
   },
   durationMinutesTextSelected: {
     color: '#0D4EFD',
@@ -1293,6 +1409,10 @@ const styles = StyleSheet.create({
     color: '#64748B',
     marginTop: 0.5,
   },
+  durationTierTextMobile: {
+    fontSize: 11.5,
+    marginTop: 1,
+  },
   durationTierSelected: {
     color: '#0D4EFD',
   },
@@ -1310,10 +1430,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 10,
   },
+  cardUpgradePillMobile: {
+    marginTop: 8,
+    height: 24,
+  },
   cardUpgradePillText: {
     ...fontStyle('inter', 'bold'),
     fontSize: 10,
     color: '#B45309',
+  },
+  cardUpgradePillTextMobile: {
+    fontSize: 11,
   },
 
   /* 3-Column Choice Row (Sections 2 & 3, Compact) */
@@ -1349,15 +1476,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#F5F9FF',
     ...(Platform.OS === 'web'
       ? ({
-          boxShadow: '0 2px 10px rgba(13, 78, 253, 0.08)',
-        } as any)
+        boxShadow: '0 2px 10px rgba(13, 78, 253, 0.08)',
+      } as any)
       : {
-          shadowColor: '#0D4EFD',
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.12,
-          shadowRadius: 4,
-          elevation: 2,
-        }),
+        shadowColor: '#0D4EFD',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.12,
+        shadowRadius: 4,
+        elevation: 2,
+      }),
   },
   choiceTopRow: {
     flexDirection: 'row',
@@ -1405,9 +1532,9 @@ const styles = StyleSheet.create({
     borderTopColor: '#F1F5F9',
   },
   footerRowMobile: {
-    marginTop: 14,
-    paddingTop: 12,
-    paddingBottom: 6,
+    marginTop: 16,
+    paddingTop: 14,
+    paddingBottom: 0,
     gap: 12,
   },
   cancelBtn: {
@@ -1437,16 +1564,16 @@ const styles = StyleSheet.create({
     gap: 8,
     ...(Platform.OS === 'web'
       ? ({
-          cursor: 'pointer',
-          boxShadow: '0 6px 16px rgba(13, 78, 253, 0.28)',
-        } as any)
+        cursor: 'pointer',
+        boxShadow: '0 6px 16px rgba(13, 78, 253, 0.28)',
+      } as any)
       : {
-          shadowColor: '#0D4EFD',
-          shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: 0.28,
-          shadowRadius: 8,
-          elevation: 5,
-        }),
+        shadowColor: '#0D4EFD',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.28,
+        shadowRadius: 8,
+        elevation: 5,
+      }),
   },
   startBtnText: {
     ...fontStyle('inter', 'bold'),
@@ -1464,32 +1591,46 @@ const styles = StyleSheet.create({
   /* Mobile Summary Card */
   summaryCard: {
     width: '100%',
-    minHeight: 56,
-    borderRadius: 14,
+    minHeight: 62,
+    borderRadius: 16,
     borderWidth: 1.2,
     borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
+  summaryIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   summaryTextCol: {
     flex: 1,
     justifyContent: 'center',
   },
+  summaryLabel: {
+    ...fontStyle('inter', 'medium'),
+    fontSize: 12,
+    color: '#64748B',
+    marginBottom: 2,
+  },
   summaryTitle: {
     ...fontStyle('inter', 'bold'),
-    fontSize: 14,
+    fontSize: 15,
     color: '#0F172A',
   },
   summarySubtitle: {
     ...fontStyle('inter', 'regular'),
-    fontSize: 11.5,
+    fontSize: 12.5,
     color: '#64748B',
-    marginTop: 1.5,
+    lineHeight: 17,
+    marginTop: 2,
   },
   changeActionRow: {
     flexDirection: 'row',
@@ -1499,7 +1640,7 @@ const styles = StyleSheet.create({
   },
   changeText: {
     ...fontStyle('inter', 'bold'),
-    fontSize: 13,
+    fontSize: 13.5,
     color: '#2B5BFF',
   },
 
@@ -1517,31 +1658,20 @@ const styles = StyleSheet.create({
   pickerSheet: {
     width: '100%',
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 18,
-    paddingTop: 12,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+    paddingTop: 10,
     paddingBottom: Platform.OS === 'ios' ? 36 : 22,
-    gap: 14,
-    ...(Platform.OS === 'web'
-      ? ({
-          boxShadow: '0 -10px 40px rgba(15, 23, 42, 0.2)',
-        } as any)
-      : {
-          shadowColor: '#000000',
-          shadowOffset: { width: 0, height: -4 },
-          shadowOpacity: 0.15,
-          shadowRadius: 12,
-          elevation: 20,
-        }),
+    gap: 16,
   },
   sheetHandle: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
+    width: 40,
+    height: 4.5,
+    borderRadius: 999,
     backgroundColor: '#CBD5E1',
     alignSelf: 'center',
-    marginBottom: 4,
+    marginBottom: 8,
   },
   pickerHeaderRow: {
     flexDirection: 'row',
@@ -1551,40 +1681,52 @@ const styles = StyleSheet.create({
   pickerHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 11,
+    gap: 12,
     flex: 1,
   },
   pickerHeaderTitle: {
     ...fontStyle('outfit', 'bold'),
-    fontSize: 17,
+    fontSize: 18,
     color: '#0F172A',
   },
   pickerHeaderSubtitle: {
     ...fontStyle('inter', 'regular'),
-    fontSize: 11.5,
+    fontSize: 12.5,
     color: '#64748B',
-    marginTop: 1,
+    marginTop: 2,
   },
   pickerOptionsList: {
-    gap: 10,
+    gap: 12,
   },
   pickerItemCard: {
     width: '100%',
-    minHeight: 64,
-    borderRadius: 14,
+    minHeight: 72,
+    borderRadius: 16,
     borderWidth: 1.4,
     borderColor: '#E2E8F0',
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 13,
-    paddingVertical: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 11,
+    gap: 12,
     ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   pickerItemCardSelected: {
     borderColor: '#2B5BFF',
     backgroundColor: '#F8FBFF',
+  },
+  pickerItemTitle: {
+    ...fontStyle('inter', 'bold'),
+    fontSize: 15,
+    color: '#0F172A',
+  },
+  pickerItemSubtitle: {
+    ...fontStyle('inter', 'regular'),
+    fontSize: 12.5,
+    color: '#64748B',
+    lineHeight: 17,
+    marginTop: 2,
   },
   radioUnchecked: {
     width: 20,
