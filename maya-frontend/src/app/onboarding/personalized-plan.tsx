@@ -211,8 +211,7 @@ const FAQS: FAQItem[] = [
  */
 async function finishOnboardingAfterPurchase(): Promise<void> {
   await openPurchaseSuccess({ kind: 'premium' });
-  OnboardingStore.setOnboardingCompleted();
-  authService.syncStep('/(tabs)/dashboard');
+  await authService.completeOnboarding();
   router.replace('/(tabs)/dashboard');
   notifyStatsChanged();
 }
@@ -668,8 +667,7 @@ export default function PersonalizedPlanScreen() {
       baselineScores: state.baselineScores || undefined,
     });
 
-    OnboardingStore.setOnboardingCompleted();
-    authService.syncStep('/(tabs)/dashboard');
+    await authService.completeOnboarding();
     router.replace('/(tabs)/dashboard');
   };
 

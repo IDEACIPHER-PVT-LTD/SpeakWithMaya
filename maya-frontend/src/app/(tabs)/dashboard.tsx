@@ -465,12 +465,6 @@ function DashboardScreen() {
     }
   }, [activeConversation]);
 
-  // When user reaches dashboard, ensure database and store record this as their last active step
-  useEffect(() => {
-    OnboardingStore.setOnboardingCompleted();
-    authService.syncStep('/(tabs)/dashboard');
-  }, []);
-
   // Until the latest-session check finishes, a user with no locally cached conversation sees a
   // skeleton in the hero instead of "Start a conversation" that flips to "Resume" a moment later.
   const [resumeChecked, setResumeChecked] = useState(false);

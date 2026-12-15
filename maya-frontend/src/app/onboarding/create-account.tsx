@@ -165,7 +165,7 @@ export default function CreateAccountScreen() {
       OnboardingStore.updateField('email', cleanEmail);
 
       // Request OTP via telco / SMS gateway
-      const res = await authService.sendOtp(fullPhone, { isLoginMode: false });
+      const res = await authService.sendOtp(fullPhone, { isLoginMode: false, email: cleanEmail });
 
       if (res.alreadyRegistered) {
         const confirmed = await mayaAlert.confirm({

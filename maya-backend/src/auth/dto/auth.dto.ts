@@ -15,6 +15,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { TOUR_ID_PATTERN } from '../tours-seen.js';
+import { REPORTABLE_STEPS } from '../onboarding-flow.js';
 
 export class SendOtpDto {
   @IsString()
@@ -28,6 +29,12 @@ export class SendOtpDto {
   @IsOptional()
   @IsBoolean()
   isLoginMode?: boolean;
+
+  /** A new sign-up's email, checked before the SMS is sent (one account per address). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(254)
+  email?: string;
 }
 
 export class VerifyOtpDto {
@@ -164,7 +171,7 @@ export class AddOnTopUpDto {
 
 export class UpdateStepDto {
   @IsString()
-  @IsNotEmpty()
+  @IsIn(REPORTABLE_STEPS as string[], { message: 'Unknown onboarding step.' })
   step!: string;
 
   @IsOptional()
@@ -202,10 +209,6 @@ export class UpdateStepDto {
   @IsOptional()
   @IsString()
   languageMode?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  markCompleted?: boolean;
 }
 
 export class MarkTourSeenDto {

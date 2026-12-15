@@ -350,6 +350,26 @@ describe('EmailService address rules', () => {
     expect((await store.recipient('u1')).confirmedAt).toBeNull();
     expect(store.outbox.map((r) => [r.kind, r.idemKey])).toEqual([['welcome', `welcome/u1/${emailHash('learner@example.com')}`]]);
   });
+
+  it('during onboarding addressChanged resets the address but holds the welcome email back', async () => {
+    const { store, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.addressChanged('u1', 'learner@example.com', { sendWelcome: false });
+    expect((await store.recipient('u1')).confirmedAt).toBeNull();
+    expect(store.outbox).toEqual([]);
+  });
+
+  it('onboardingFinished queues the welcome email once, sharing the key with addressChanged', async () => {
+    const { store, svc } = setup();
+    store.recipients.set('u1', confirmed);
+    await svc.onboardingFinished('u1', 'Learner@Example.com ');
+    await svc.onboardingFinished('u1', 'learner@example.com');
+    await svc.addressChanged('u1', 'learner@example.com');
+    await svc.onboardingFinished('u1', 'not-an-address');
+    expect(store.outbox.map((r) => [r.kind, r.idemKey])).toEqual([['welcome', `welcome/u1/${emailHash('learner@example.com')}`]]);
+    // Finishing onboarding does not undo a confirmed address
+    expect(store.recipients.get('u1')).toBe(confirmed);
+  });
 });
 
 describe('EmailService for Sri Lankan learners (+94): no confirmation', () => {
