@@ -196,6 +196,8 @@ export class NotificationScheduler {
             tier: prof?.tier ?? null,
             planStatus: prof?.planStatus ?? null,
             periodEnd: prof?.periodEnd ?? null,
+            allowanceMinutes: prof?.allowanceMinutes ?? null,
+            usedMinutes: prof?.usedMinutes ?? null,
             sub: subs.get(u) ?? null,
             remindersOn: p?.reminders ?? true,
             offersOn: p?.offers ?? false,
