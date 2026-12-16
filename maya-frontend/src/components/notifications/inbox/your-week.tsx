@@ -9,7 +9,7 @@ import { useActiveConversation } from '@/services/store/active-conversation-stor
 import { weekDots, weekRangeLabel, weekTitle } from './week-dots';
 import { practiceLabel } from './practice-label';
 
-const THUMB = require('@/assets/images/mayathumb.png');
+const THUMB = require('@/assets/images/mayathumb.webp');
 
 interface WeekPayload {
   days?: number;

@@ -146,8 +146,8 @@ export function MissionReportModal({
 
   // Avatar source: Celebrate when passed, gentle sad/encouraging when failed
   const avatarSource = isPassed
-    ? require('@/assets/images/maya-celebrate.png')
-    : require('@/assets/images/maya-sad.png');
+    ? require('@/assets/images/maya-celebrate.webp')
+    : require('@/assets/images/maya-sad.webp');
 
   // Headings
   const titleText = isGeneral

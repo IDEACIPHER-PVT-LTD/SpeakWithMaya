@@ -988,7 +988,7 @@ function DashboardScreen() {
                 {/* Maya Waving Avatar Illustration */}
                 <View style={[styles.heroRight, isDesktop && styles.heroRightDesktop]}>
                   <Image
-                    source={require('@/assets/images/maya-waving.png')}
+                    source={require('@/assets/images/maya-waving.webp')}
                     style={[
                       styles.mayaWavingImg,
                       isDesktop && [

@@ -133,7 +133,7 @@ export const OutageApologyBanner: React.FC<OutageApologyBannerProps> = ({
         perkLabel: '⭐ 100 Non-Expiring Bonus Minutes Credited',
         btnBg: '#0284C7',
         btnText: 'Start Speaking Now →',
-        avatarSource: require('@/assets/images/banner-maya-paid.png'),
+        avatarSource: require('@/assets/images/banner-maya-paid.webp'),
       }
     : {
         cardBorder: '#DDD6FE',
@@ -146,7 +146,7 @@ export const OutageApologyBanner: React.FC<OutageApologyBannerProps> = ({
         perkLabel: '👑 3 Days of Free Pro Access (120 Minutes)',
         btnBg: '#7C3AED',
         btnText: 'Start Speaking Now →',
-        avatarSource: require('@/assets/images/banner-maya-pro.png'),
+        avatarSource: require('@/assets/images/banner-maya-pro.webp'),
       };
 
   return (

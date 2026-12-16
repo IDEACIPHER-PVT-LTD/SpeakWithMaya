@@ -79,7 +79,7 @@ export interface MobileTopBarProps {
   /** Override isInactive status. Defaults to live stats.isSubscriptionLocked || stats.isTelcoUnsubscribed. */
   isInactive?: boolean;
 
-  /** Custom avatar image source. Defaults to require('@/assets/images/maya-avatar.png'). */
+  /** Custom avatar image source. Defaults to require('@/assets/images/maya-avatar.webp'). */
   avatarSource?: any;
 
   /**
