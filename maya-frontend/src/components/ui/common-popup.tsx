@@ -106,10 +106,10 @@ export interface CommonPopupProps {
 const PRESET_IMAGES = {
   'unlock-premium': require('@/assets/images/mayacrown.png'),
   'daily-limit': require('@/assets/images/mayaclock.png'),
-  'practice-complete': require('@/assets/images/mayathumb.png'),
-  'level-locked': require('@/assets/images/mayalocked.png'),
+  'practice-complete': require('@/assets/images/mayathumb.webp'),
+  'level-locked': require('@/assets/images/mayalocked.webp'),
   'hint-limit': require('@/assets/images/mayacrown.png'),
-  'reactivate-plan': require('@/assets/images/mayalocked.png'),
+  'reactivate-plan': require('@/assets/images/mayalocked.webp'),
 };
 
 /**

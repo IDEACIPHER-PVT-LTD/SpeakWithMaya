@@ -69,7 +69,7 @@ export const ProPassExpiredModal: React.FC<ProPassExpiredModalProps> = ({
           {/* Avatar / Icon Header */}
           <View style={styles.avatarBox}>
             <Image
-              source={require('@/assets/images/banner-maya-pro.png')}
+              source={require('@/assets/images/banner-maya-pro.webp')}
               style={styles.avatarImg}
               resizeMode="contain"
             />

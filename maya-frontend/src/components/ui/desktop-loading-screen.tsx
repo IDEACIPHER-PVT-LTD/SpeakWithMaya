@@ -14,7 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { fontStyle } from '@/theme/fonts';
 
-const MAYA_CUTOUT = require('@/assets/images/maya-cutout.png');
+const MAYA_CUTOUT = require('@/assets/images/maya-cutout.webp');
 
 interface DesktopLoadingScreenProps {
   message?: string;

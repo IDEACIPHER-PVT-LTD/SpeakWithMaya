@@ -267,7 +267,7 @@ export function TourOverlay({ run, step, target, measuring, onNext, onBack, onSk
             {isPhone && <View style={styles.grabber} />}
             <View style={[styles.mayaPanel, !isPhone && styles.mayaPanelDesktop]}>
               <Image
-                source={require('@/assets/images/maya-waving.png')}
+                source={require('@/assets/images/maya-waving.webp')}
                 style={isPhone ? styles.mayaImg : styles.mayaImgDesktop}
                 resizeMode="contain"
                 accessibilityIgnoresInvertColors

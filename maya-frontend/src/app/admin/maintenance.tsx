@@ -842,7 +842,7 @@ export default function AdminMaintenanceScreen() {
                       </View>
 
                       <Image
-                        source={require('@/assets/images/maya-maintenance.png')}
+                        source={require('@/assets/images/maya-maintenance.webp')}
                         style={styles.previewAvatar}
                         resizeMode="contain"
                       />

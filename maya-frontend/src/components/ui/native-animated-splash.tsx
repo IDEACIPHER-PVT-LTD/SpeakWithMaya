@@ -25,7 +25,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { fontStyle } from '@/theme/fonts';
 
-const MAYA_CUTOUT = require('@/assets/images/maya-cutout.png');
+const MAYA_CUTOUT = require('@/assets/images/maya-cutout.webp');
 
 const EASE_OUT = Easing.bezier(0.16, 1, 0.3, 1);
 const EASE_OVERSHOOT = Easing.bezier(0.34, 1.56, 0.64, 1);

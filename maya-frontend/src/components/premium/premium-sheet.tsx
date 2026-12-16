@@ -65,17 +65,17 @@ function CheckIcon({ size = 20 }: { size?: number }) {
 /** Maya illustrations for the plan popups (transparent PNGs), with their height / width ratio. */
 export const MAYA_ART = {
   /** Complaint fixed: the main Maya character (as on the dashboard) holding a wrench, job done. */
-  fixedIt: { source: require('@/assets/images/maya-fixed-it.png'), ratio: 751 / 760 },
-  thumbsUp: { source: require('@/assets/images/maya-celebrate.png'), ratio: 578 / 632 },
-  waving: { source: require('@/assets/images/maya-wave-cheer.png'), ratio: 1241 / 1267 },
+  fixedIt: { source: require('@/assets/images/maya-fixed-it.webp'), ratio: 751 / 760 },
+  thumbsUp: { source: require('@/assets/images/maya-celebrate.webp'), ratio: 578 / 632 },
+  waving: { source: require('@/assets/images/maya-wave-cheer.webp'), ratio: 1241 / 1267 },
   /** Premium is active: both fists up. */
-  celebrate: { source: require('@/assets/images/maya-premium-celebrate.png'), ratio: 757 / 785 },
+  celebrate: { source: require('@/assets/images/maya-premium-celebrate.webp'), ratio: 757 / 785 },
   /** Hints added: holding a glowing lightbulb. */
-  bulb: { source: require('@/assets/images/maya-hints-bulb.png'), ratio: 764 / 689 },
+  bulb: { source: require('@/assets/images/maya-hints-bulb.webp'), ratio: 764 / 689 },
   /** Hint packs: finger on chin, a lightbulb above. */
-  thinking: { source: require('@/assets/images/maya-hints-thinking.png'), ratio: 728 / 668 },
+  thinking: { source: require('@/assets/images/maya-hints-thinking.webp'), ratio: 728 / 668 },
   /** Payment still being confirmed: looking at her phone. */
-  confirming: { source: require('@/assets/images/maya-payment-confirming.png'), ratio: 764 / 595 },
+  confirming: { source: require('@/assets/images/maya-payment-confirming.webp'), ratio: 764 / 595 },
   /** Practice reminders: pointing at an alarm clock. */
   clock: { source: require('@/assets/images/mayaclock.png'), ratio: 229 / 214 },
 };

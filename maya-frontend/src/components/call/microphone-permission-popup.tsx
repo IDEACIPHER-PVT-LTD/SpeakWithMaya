@@ -65,8 +65,8 @@ export function MicrophonePermissionPopup({
 
   // Dynamic image: request permission vs blocked/denied
   const popupImage = isError
-    ? require('@/assets/images/maya-mic-blocked.png')
-    : require('@/assets/images/maya-request-mic.png');
+    ? require('@/assets/images/maya-mic-blocked.webp')
+    : require('@/assets/images/maya-request-mic.webp');
 
   // Determine Title, Subtitle, and Button Text
   let title = 'Enable Your Microphone';

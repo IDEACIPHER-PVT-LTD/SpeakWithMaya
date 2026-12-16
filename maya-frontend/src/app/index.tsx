@@ -316,7 +316,7 @@ export default function WelcomeScreen() {
                 ]}
               >
                 <Image
-                  source={require('@/assets/images/maya-waving.png')}
+                  source={require('@/assets/images/maya-waving.webp')}
                   style={styles.mayaAvatarImage}
                   resizeMode="contain"
                   accessibilityLabel="Maya waving"

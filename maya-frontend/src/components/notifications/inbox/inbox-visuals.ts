@@ -8,13 +8,13 @@ export interface InboxVisual {
 
 const CLOCK: InboxVisual = { image: require('@/assets/images/mayaclock.png'), tint: '#EFF6FF' };
 const FIRE: InboxVisual = { image: require('@/assets/images/fire-animated-small.webp'), tint: '#FFF4E5' };
-const THUMB: InboxVisual = { image: require('@/assets/images/mayathumb.png'), tint: '#EFF6FF' };
-const MISSED: InboxVisual = { image: require('@/assets/images/maya-sad.png'), tint: '#EFF6FF' };
-const CELEBRATE: InboxVisual = { image: require('@/assets/images/maya-celebrate.png'), tint: '#F3EEFF' };
-const BULB: InboxVisual = { image: require('@/assets/images/maya-hints-bulb.png'), tint: '#FFF7E6' };
-const MAINTENANCE: InboxVisual = { image: require('@/assets/images/maya-maintenance.png'), tint: '#FFF7ED' };
-const PAYMENT: InboxVisual = { image: require('@/assets/images/maya-payment-confirming.png'), tint: '#FEF2F2' };
-const WAVING: InboxVisual = { image: require('@/assets/images/maya-waving.png'), tint: '#EFF6FF' };
+const THUMB: InboxVisual = { image: require('@/assets/images/mayathumb.webp'), tint: '#EFF6FF' };
+const MISSED: InboxVisual = { image: require('@/assets/images/maya-sad.webp'), tint: '#EFF6FF' };
+const CELEBRATE: InboxVisual = { image: require('@/assets/images/maya-celebrate.webp'), tint: '#F3EEFF' };
+const BULB: InboxVisual = { image: require('@/assets/images/maya-hints-bulb.webp'), tint: '#FFF7E6' };
+const MAINTENANCE: InboxVisual = { image: require('@/assets/images/maya-maintenance.webp'), tint: '#FFF7ED' };
+const PAYMENT: InboxVisual = { image: require('@/assets/images/maya-payment-confirming.webp'), tint: '#FEF2F2' };
+const WAVING: InboxVisual = { image: require('@/assets/images/maya-waving.webp'), tint: '#EFF6FF' };
 
 export function visualFor(type: string): InboxVisual {
   switch (type) {
