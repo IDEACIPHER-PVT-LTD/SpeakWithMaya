@@ -57,6 +57,18 @@ describe('dueCatalogueRows: habit and coming back', () => {
     expect(types({ ...f, tier: 'premium' })).toEqual([]);
   });
 
+  it('minutes are back: waits until rolling periodEnd (minutes_reset_at) and uses profile allowanceMinutes', () => {
+    const base = {
+      sessions: [s('2026-12-12T18:50:00+05:30', 3)],
+      allowanceMinutes: 3,
+      periodEnd: at('2026-12-13T18:53:00+05:30'),
+    };
+    expect(types(facts({ ...base, now: at('2026-12-13T08:00:00+05:30') }))).toEqual([]);
+    expect(dueCatalogueRows(facts({ ...base, now: at('2026-12-13T19:00:00+05:30') }))).toEqual([
+      { type: 'minutes_back', ctx: { minutes: 3 }, key: 'minutes_back:2026-12-13' },
+    ]);
+  });
+
   it('a week away: exactly 7 days since the last practice, at the reminder hour', () => {
     expect(types(facts({ sessions: [s('2026-12-06T10:00:00+05:30')] }))).toEqual(['week_away']);
     expect(types(facts({ sessions: [s('2026-12-05T10:00:00+05:30')] }))).toEqual([]);

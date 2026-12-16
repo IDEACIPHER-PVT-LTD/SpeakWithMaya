@@ -1899,7 +1899,7 @@ function HistoryScreen() {
                                               </Pressable>
                                             )}
                                             <Image
-                                              source={require('@/assets/images/maya-avatar.png')}
+                                              source={require('@/assets/images/maya-avatar.webp')}
                                               style={styles.miniMayaAvatar}
                                             />
                                           </View>
@@ -2308,7 +2308,7 @@ function HistoryScreen() {
                                           </Pressable>
                                         )}
                                         <Image
-                                          source={require('@/assets/images/maya-avatar.png')}
+                                          source={require('@/assets/images/maya-avatar.webp')}
                                           style={styles.miniMayaAvatar}
                                         />
                                       </View>

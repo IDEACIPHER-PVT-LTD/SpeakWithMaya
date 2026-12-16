@@ -950,7 +950,7 @@ function CallScreenInner() {
       <GoalRing size={52} progress={rewards.goalProgress}>
         <View style={styles.avatarWrapperMobile}>
           <Image
-            source={require('@/assets/images/maya-avatar.png')}
+            source={require('@/assets/images/maya-avatar.webp')}
             style={styles.avatarImage}
             resizeMode="cover"
             accessibilityLabel="Maya"
@@ -966,7 +966,7 @@ function CallScreenInner() {
       <GoalRing size={88} progress={rewards.goalProgress}>
         <View style={styles.avatarWrapperDesktop}>
           <Image
-            source={require('@/assets/images/maya-avatar.png')}
+            source={require('@/assets/images/maya-avatar.webp')}
             style={styles.avatarImage}
             resizeMode="cover"
             accessibilityLabel="Maya"

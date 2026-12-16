@@ -23,8 +23,10 @@ export interface LearnerFacts {
   signupAt: Date | null;
   tier: string | null;
   planStatus: string | null;
-  /** End of the current paid period (profiles.minutes_reset_at for Premium). */
+  /** End of the current period (profiles.minutes_reset_at). */
   periodEnd: Date | null;
+  allowanceMinutes?: number | null;
+  usedMinutes?: number | null;
   sub: SubscriptionFacts | null;
   remindersOn: boolean;
   offersOn: boolean;
@@ -84,10 +86,17 @@ export function dueCatalogueRows(f: LearnerFacts, plan: { introMonths?: number }
   }
 
   // ── Habit and coming back ──
-  if (f.remindersOn) {
-    if (starter && hour === MINUTES_BACK_HOUR && minutesOn(f.sessions, addDays(today, -1)) >= STARTER_DAILY_MINUTES) {
-      out.push({ type: 'minutes_back', ctx: { minutes: STARTER_DAILY_MINUTES }, key: `minutes_back:${today}` });
+  const starterMinutes = f.allowanceMinutes && f.allowanceMinutes > 0 ? f.allowanceMinutes : STARTER_DAILY_MINUTES;
+  if (f.remindersOn && starter) {
+    const usedYesterday = minutesOn(f.sessions, addDays(today, -1)) >= starterMinutes;
+    const readyNow = f.periodEnd
+      ? f.now.getTime() >= f.periodEnd.getTime() && hour >= MINUTES_BACK_HOUR
+      : hour === MINUTES_BACK_HOUR;
+    if (readyNow && usedYesterday) {
+      out.push({ type: 'minutes_back', ctx: { minutes: starterMinutes }, key: `minutes_back:${today}` });
     }
+  }
+  if (f.remindersOn) {
     if (atReminderHour && daysSinceLastPractice(days, today) === 7) {
       out.push({ type: 'week_away', ctx: {}, key: `week_away:${addDays(today, -7)}` });
     }
@@ -114,8 +123,8 @@ export function dueCatalogueRows(f: LearnerFacts, plan: { introMonths?: number }
 
   // ── Upgrade nudges: Starter only, with offers consent; the policy caps and back-off still apply ──
   if (starter && f.offersOn && atReminderHour) {
-    const fullDays = [1, 2, 3, 4, 5].filter((n) => minutesOn(f.sessions, addDays(today, -n)) >= STARTER_DAILY_MINUTES).length;
-    if (fullDays >= 3) out.push({ type: 'upgrade_minutes', ctx: { minutes: STARTER_DAILY_MINUTES }, key: `upgrade_minutes:${weekOf(today)}` });
+    const fullDays = [1, 2, 3, 4, 5].filter((n) => minutesOn(f.sessions, addDays(today, -n)) >= starterMinutes).length;
+    if (fullDays >= 3) out.push({ type: 'upgrade_minutes', ctx: { minutes: starterMinutes }, key: `upgrade_minutes:${weekOf(today)}` });
     if (f.offerViewedAt && colomboDate(f.offerViewedAt) === addDays(today, -3)) {
       out.push({ type: 'upgrade_intro', ctx: {}, key: `upgrade_intro:${colomboDate(f.offerViewedAt)}` });
     }

@@ -511,7 +511,7 @@ export function ConnectingView({
                       ]}
                     >
                       <Image
-                        source={require('@/assets/images/maya-connecting.png')}
+                        source={require('@/assets/images/maya-connecting.webp')}
                         style={styles.avatarImage}
                         resizeMode="cover"
                         accessibilityLabel="Maya AI Tutor"

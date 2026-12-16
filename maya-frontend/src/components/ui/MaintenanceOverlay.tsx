@@ -90,7 +90,7 @@ export const MaintenanceOverlay: React.FC = () => {
           {/* Maya Maintenance Avatar */}
           <View style={styles.avatarBox}>
             <Image
-              source={require('@/assets/images/maya-maintenance.png')}
+              source={require('@/assets/images/maya-maintenance.webp')}
               style={styles.avatarImg}
               resizeMode="contain"
             />

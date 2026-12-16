@@ -408,7 +408,7 @@ export function MissionCardModal({
               ]}
             >
               <Image
-                source={require('@/assets/images/maya-avatar.png')}
+                source={require('@/assets/images/maya-avatar.webp')}
                 style={styles.coachAvatar}
                 resizeMode="cover"
               />
