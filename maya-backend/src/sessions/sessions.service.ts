@@ -28,6 +28,7 @@ export const PIPER_MODEL_PREFERENCE = ['en_US-hfc_female-medium', 'en_US-amy-med
 import { GoogleGenAI, Type, Behavior } from '@google/genai';
 import { modelFromTimeline } from '../live/live-models.js';
 import { GENAI_API_VERSION } from '../common/genai-config.js';
+import { listSessionRecordingPaths } from '../storage/session-recordings.js';
 import { isMissingFunctionError } from '../common/supabase-rpc.js';
 
 /** Runs `fn` over `items` with at most `limit` calls in flight. */
@@ -3653,20 +3654,7 @@ ${memoryPart}`;
         const isExpired = createdMs !== undefined ? createdMs < cutoffMs : UUID_RE.test(folder);
         if (!isExpired) continue;
 
-        const pathsToDelete: string[] = [];
-        const { data: rootFiles } = await bucket.list(folder, { limit: 1000 });
-        for (const f of rootFiles || []) {
-          const name = String(f?.name || '');
-          if (!name || name === 'turns' || name === '.emptyFolderPlaceholder') continue;
-          pathsToDelete.push(`${folder}/${name}`);
-        }
-        const { data: turnFiles } = await bucket.list(`${folder}/turns`, { limit: 1000 });
-        for (const f of turnFiles || []) {
-          const name = String(f?.name || '');
-          if (!name || name === '.emptyFolderPlaceholder') continue;
-          pathsToDelete.push(`${folder}/turns/${name}`);
-        }
-
+        const pathsToDelete = await listSessionRecordingPaths(bucket, folder);
         if (pathsToDelete.length > 0) {
           const { error: rmErr } = await bucket.remove(pathsToDelete);
           if (rmErr) {

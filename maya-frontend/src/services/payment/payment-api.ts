@@ -7,6 +7,7 @@ import {
   AdminSubscriptionsList,
 } from './payhere-types';
 import { getBackendBaseUrl } from '@/utils/backend-url';
+import { toUserMessage } from '@/utils/user-error';
 
 class PaymentApiService {
   private baseUrl = getBackendBaseUrl();
@@ -439,7 +440,7 @@ class PaymentApiService {
         success: false,
         verified: false,
         status: 'NETWORK_ERROR',
-        message: err.message || 'Network error verifying order',
+        message: toUserMessage(err, 'Network error verifying order'),
       };
     }
   }
