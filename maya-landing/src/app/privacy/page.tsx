@@ -159,7 +159,7 @@ export default function PrivacyPage() {
                 <li><strong>Right to Withdraw Consent:</strong> You may withdraw your consent for voice processing or account communications at any time.</li>
               </ul>
               <p>
-                To exercise any of these rights, you can delete your account anytime inside the app under <strong>Account &rarr; Delete Account</strong>, or email our Data Protection team at <a href="mailto:speakwithmaya.com@gmail.com" className="text-[#0D4EFD] underline font-medium">speakwithmaya.com@gmail.com</a>. We will process email requests within 14 business days.
+                To exercise any of these rights, you can delete your account anytime inside the app under <strong>Account &rarr; Delete Account</strong>, or email our Data Protection team at <a href="mailto:speakwithmaya.com@gmail.com" className="text-[#0D4EFD] underline font-medium">speakwithmaya.com@gmail.com</a>. We will process email requests within 14 business days. Full steps, and what is deleted, are on our <Link href="/delete-account" className="text-[#0D4EFD] underline font-medium">Delete Account</Link> page.
               </p>
             </section>
 

@@ -1942,6 +1942,14 @@ export default function LandingPage({ plans }: { plans: LandingPlans }) {
                       Refund Policy
                     </a>
                   </li>
+                  <li>
+                    <a
+                      href="/delete-account"
+                      className="hover:text-[#0D4EFD] transition-colors"
+                    >
+                      Delete Account
+                    </a>
+                  </li>
                 </ul>
               </div>
             </div>
