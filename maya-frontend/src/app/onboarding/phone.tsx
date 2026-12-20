@@ -31,6 +31,7 @@ import { mayaAlert } from '@/components/ui/alert-modal';
 import { authService } from '@/services/auth/auth-service';
 import { OnboardingStore } from '@/services/store/onboarding-store';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
+import { toUserMessage } from '@/utils/user-error';
 
 export default function PhoneScreen() {
   const params = useLocalSearchParams<{ edit?: string; mode?: string; registered?: string }>();
@@ -421,7 +422,7 @@ export default function PhoneScreen() {
       router.replace(otpUrl as any);
     } catch (err: any) {
       mayaAlert.toast(
-        err.message || 'Failed to send verification code. Please check your number.',
+        toUserMessage(err, 'Failed to send verification code. Please check your number.'),
         'error',
       );
     } finally {

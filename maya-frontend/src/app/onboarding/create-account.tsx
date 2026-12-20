@@ -27,6 +27,7 @@ import { getBackendBaseUrl } from '@/hooks/useLiveCall';
 import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 import { playUnderstoodTapSound } from '@/services/sound/sound-service';
 import { MayaPrimaryButton } from '@/components/ui';
+import { toUserMessage } from '@/utils/user-error';
 
 export default function CreateAccountScreen() {
   const { isDesktop, isTablet } = useBreakpoint();
@@ -205,7 +206,7 @@ export default function CreateAccountScreen() {
         },
       } as any);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Failed to send verification code. Please check your network.');
+      setErrorMessage(toUserMessage(err, 'Failed to send verification code. Please check your network.'));
     } finally {
       setIsLoading(false);
     }

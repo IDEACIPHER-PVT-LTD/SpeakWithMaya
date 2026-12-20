@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EmailService } from '../email/email.service.js';
+import { SESSION_RECORDINGS_BUCKET, removeSessionRecordings } from '../storage/session-recordings.js';
 import {
   EMAIL_INVALID_MESSAGE,
   EMAIL_REQUIRED_MESSAGE,
@@ -4366,6 +4367,17 @@ export class AuthService {
           this.supabase.from('grammar_corrections').delete().in('session_id', sessionIds),
           this.supabase.from('session_transcripts').delete().in('session_id', sessionIds),
         ]);
+        // Call recordings (R2). Anything left behind here is removed by the 6-hourly retention
+        // purge, which deletes recording folders whose session row no longer exists.
+        try {
+          const bucket = this.supabase.storage.from(SESSION_RECORDINGS_BUCKET);
+          const rec = await removeSessionRecordings(bucket as any, sessionIds);
+          if (rec.failedSessions.length > 0) {
+            this.logger.warn(`[AdminDelete] Could not remove recordings of ${rec.failedSessions.length} session(s) for user ${userId}; retention purge will retry`);
+          }
+        } catch (recErr: any) {
+          this.logger.warn(`[AdminDelete] Recording cleanup error for user ${userId}: ${recErr?.message}`);
+        }
       }
 
       await Promise.allSettled([

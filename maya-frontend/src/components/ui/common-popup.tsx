@@ -41,6 +41,7 @@ import Svg, {
 import { fontStyle } from '@/theme/fonts';
 import { openPremiumSheet, openHintPacksSheet } from '@/services/store/premium-store';
 import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
+import { toUserMessage } from '@/utils/user-error';
 
 export type PopupPreset =
   | 'unlock-premium'
@@ -587,7 +588,7 @@ export function CommonPopup({
         await mayaAlert.error(errorMsg, 'Payment Error');
       }
     } catch (err: any) {
-      const errorMsg = err.message || 'Failed to process payment.';
+      const errorMsg = toUserMessage(err, 'Failed to process payment.');
       await mayaAlert.error(errorMsg, 'Checkout Error');
     } finally {
       setPurchasingPkgId(null);

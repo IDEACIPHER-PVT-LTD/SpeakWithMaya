@@ -11,8 +11,10 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { usePathname } from 'expo-router';
 import { fontStyle } from '@/theme/fonts';
 import { MayaPrimaryButton } from '@/components/ui/maya-primary-button';
+import { displayMessage } from '@/utils/user-error';
 
 export type AlertType = 'success' | 'error' | 'warning' | 'info';
 
@@ -146,6 +148,7 @@ export function AlertHost() {
   const useNative = Platform.OS !== 'web';
   const { width: windowWidth } = useWindowDimensions();
   const isPhone = windowWidth < 768;
+  const isAdminRoute = (usePathname() || '').startsWith('/admin');
   const [cardScale] = useState(() => new Animated.Value(1));
   const [cardOpacity] = useState(() => new Animated.Value(1));
 
@@ -296,7 +299,7 @@ export function AlertHost() {
           />
         </View>
         <Text style={[styles.toastText, { color: toastPalette.textColor }]}>
-          {toast.message}
+          {displayMessage(toast.message, toast.type, isAdminRoute)}
         </Text>
         <Pressable
           onPress={() => {
@@ -409,7 +412,7 @@ export function AlertHost() {
             <Text style={styles.titleText}>{config.title}</Text>
           </View>
 
-          <Text style={styles.messageText}>{config.message}</Text>
+          <Text style={styles.messageText}>{displayMessage(config.message, config.type, isAdminRoute)}</Text>
 
           {/* Desktop: small buttons on the right, main action last.
               Phone: full width, stacked, main action at the bottom. */}

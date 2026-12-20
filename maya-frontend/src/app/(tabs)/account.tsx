@@ -45,6 +45,7 @@ import { openPremiumSheet, openHintPacksSheet, usePremiumState } from '@/service
 import { PURCHASES_ENABLED } from '@/utils/platform-purchases';
 import { formatLkr } from '@/services/payment/billing-api';
 import { InvoicesModal } from '@/components/billing/invoices-modal';
+import { toUserMessage } from '@/utils/user-error';
 
 const PLAN_CROWN_IMAGE = require('@/assets/images/plan-crown.png');
 
@@ -455,7 +456,7 @@ function AccountScreen() {
         'Subscription Active'
       );
     } catch (err: any) {
-      setReactivateOtpError(err.message || 'Invalid verification PIN. Please check and try again.');
+      setReactivateOtpError(toUserMessage(err, 'Invalid verification PIN. Please check and try again.'));
     } finally {
       setIsVerifyingReactivateOtp(false);
     }
@@ -471,7 +472,7 @@ function AccountScreen() {
       reactivateInputRefs.current[0]?.focus();
       await mayaAlert.alert('A new verification PIN has been sent via SMS to your mobile phone.', 'PIN Sent', 'info');
     } catch (err: any) {
-      setReactivateOtpError(err.message || 'Failed to resend PIN.');
+      setReactivateOtpError(toUserMessage(err, 'Failed to resend PIN.'));
     } finally {
       setIsResendingOtp(false);
     }
@@ -506,7 +507,7 @@ function AccountScreen() {
           'Subscription Cancelled'
         );
       } catch (err: any) {
-        const errMsg = err.message || 'Failed to cancel daily subscription.';
+        const errMsg = toUserMessage(err, 'Failed to cancel daily subscription.');
         await mayaAlert.error(errMsg, 'Cancellation Error');
       } finally {
         setIsCancellingSub(false);
@@ -541,7 +542,7 @@ function AccountScreen() {
           'Subscription Cancelled'
         );
       } catch (err: any) {
-        const errMsg = err.message || 'Failed to cancel subscription.';
+        const errMsg = toUserMessage(err, 'Failed to cancel subscription.');
         await mayaAlert.error(errMsg, 'Cancellation Error');
       } finally {
         setIsCancellingSub(false);
@@ -580,7 +581,7 @@ function AccountScreen() {
       );
     } catch (err: any) {
       await mayaAlert.error(
-        err?.message || 'Automatic card charge failed. Please check your balance or change your card.',
+        toUserMessage(err, 'Automatic card charge failed. Please check your balance or change your card.'),
         'Payment Failed'
       );
     } finally {
@@ -759,7 +760,7 @@ function AccountScreen() {
         await mayaAlert.error(errorMsg, 'Card Update Error');
       }
     } catch (err: any) {
-      const errorMsg = err.message || 'Failed to initialize payment gateway.';
+      const errorMsg = toUserMessage(err, 'Failed to initialize payment gateway.');
       await mayaAlert.error(errorMsg, 'Card Update Error');
     } finally {
       setIsUpdatingCard(false);

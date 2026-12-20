@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { SHOW_PRICING } from "../lib/site-config";
 
 interface LegalFooterProps {
-  active?: "terms" | "privacy" | "refund" | "none";
+  active?: "terms" | "privacy" | "refund" | "delete-account" | "none";
 }
 
 export function LegalFooter({ active }: LegalFooterProps) {
@@ -17,12 +17,14 @@ export function LegalFooter({ active }: LegalFooterProps) {
     if (pathname?.includes("/terms")) currentActive = "terms";
     else if (pathname?.includes("/privacy")) currentActive = "privacy";
     else if (pathname?.includes("/refund")) currentActive = "refund";
+    else if (pathname?.includes("/delete-account")) currentActive = "delete-account";
     else currentActive = "none";
   }
 
   const isTerms = currentActive === "terms";
   const isPrivacy = currentActive === "privacy";
   const isRefund = currentActive === "refund";
+  const isDeleteAccount = currentActive === "delete-account";
 
   return (
     <footer className="bg-[#EDF3FE] pt-14 pb-10 text-[#475569] border-t border-[#DCE6F7]">
@@ -156,6 +158,18 @@ export function LegalFooter({ active }: LegalFooterProps) {
                   }`}
                 >
                   Refund Policy
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/delete-account"
+                  className={`inline-block transition-colors ${
+                    isDeleteAccount
+                      ? "text-[#0D4EFD] font-bold"
+                      : "text-[#64748B] hover:text-[#0D4EFD]"
+                  }`}
+                >
+                  Delete Account
                 </Link>
               </li>
             </ul>

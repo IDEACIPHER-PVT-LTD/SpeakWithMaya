@@ -45,6 +45,7 @@ import {
 import { openPurchaseSuccess, usePremiumState } from '@/services/store/premium-store';
 import { notifyStatsChanged } from '@/services/stats-events';
 import { DEFAULT_PREMIUM, formatLkr, type PremiumPlanInfo } from '@/services/payment/billing-api';
+import { toUserMessage } from '@/utils/user-error';
 
 const CLOCK_IMAGE = require('@/assets/images/offer-expired-clock.png');
 
@@ -637,7 +638,7 @@ export default function PersonalizedPlanScreen() {
         await mayaAlert.error(errorMsg, 'Payment Error');
       }
     } catch (err: any) {
-      const errMsg = err.message || 'Failed to initialize payment gateway.';
+      const errMsg = toUserMessage(err, 'Failed to initialize payment gateway.');
       await mayaAlert.error(errMsg, 'Checkout Error');
     } finally {
       setIsUpgrading(false);
