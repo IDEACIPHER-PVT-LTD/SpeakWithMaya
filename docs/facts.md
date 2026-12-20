@@ -248,3 +248,14 @@
   - **Google Play:** a free-trial phase can last 3 days to 3 years. Offers can target "never had this subscription" or "never had any subscription"; by default a user gets one free trial across all of the app's subscriptions. Users who aren't eligible can still buy the base plan without the trial.
   - **In both stores** the store holds the payment method and charges automatically when the trial ends unless the user cancels; the app never sees the card.
   - Sources: https://developer.apple.com/help/app-store-connect/reference/pricing-and-availability/in-app-purchase-and-subscriptions-pricing-and-availability/ , https://developer.apple.com/help/app-store-connect/manage-subscriptions/set-up-introductory-offers-for-auto-renewable-subscriptions/ , https://support.google.com/googleplay/android-developer/answer/12154973 , https://support.google.com/googleplay/android-developer/answer/140504
+
+## Google Play account deletion (verified 2026-12-20)
+
+| Fact | Value | Source |
+|---|---|---|
+| **Who must offer it** | Any app that lets users create an account must let them request deletion of the account and its data. | [Account deletion requirements](https://support.google.com/googleplay/android-developer/answer/13327111) |
+| **Web link** | Required: a working web page where users can request deletion without reinstalling the app; entered in Play Console → App content → Data safety. Must show the app or developer name as on the store listing; the request path must be prominent. A link, form or support email are all accepted. | Same |
+| **In-app path** | Also required (or a link from the app to the web page). | Same |
+| **Data** | Associated user data must be deleted; data kept for security, fraud prevention or legal reasons is allowed but must be disclosed with its retention. | Same |
+| **Deadline / consequence** | Data deletion questions were due 2023-12-07 (extension to 2024-05-31). Incomplete answers block new app updates; non-compliant apps may be removed. | Same |
+| **Our implementation** | `https://speakwithmaya.com/delete-account`: phone + SMS OTP (login mode, never creates an account), then `DELETE /v1/auth/me`; email fallback. Deletion cancels PayHere and Starter billing and removes call recordings from R2 immediately (6-hourly purge retries). Database backups kept 7 days (`docs/NEXT-STEPS-SELF-HOSTED-INFRA.md`). | Code, 2026-12-20 |
