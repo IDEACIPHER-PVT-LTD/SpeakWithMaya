@@ -41,6 +41,34 @@ function StatValueSkeleton() {
   );
 }
 
+/**
+ * Why a renewal charge failed, from what the backend stored on the order:
+ * `friendlyReason` (plain words), and the bank/gateway reply (`rawError`, `msg` or `data.status_message`).
+ * Returns null when the order has no reason recorded.
+ */
+function renewalFailureInfo(payload: any): { title: string; message: string } | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const friendly: string = payload.friendlyReason || '';
+  const gatewayReply: string =
+    payload.rawError || payload.msg || payload.data?.status_message || payload.status_message || '';
+  if (!friendly && !gatewayReply) return null;
+
+  const attempt =
+    typeof payload.retryAttempt === 'number'
+      ? payload.retryAttempt === 0
+        ? 'Scheduled renewal (first try)'
+        : `Automatic retry #${payload.retryAttempt}`
+      : '';
+
+  const lines = [
+    friendly || gatewayReply,
+    friendly && gatewayReply && gatewayReply !== friendly ? `Reply from the bank / PayHere:\n${gatewayReply}` : '',
+    attempt ? `Attempt: ${attempt}` : '',
+  ].filter(Boolean);
+
+  return { title: 'Why this payment failed', message: lines.join('\n\n') };
+}
+
 /** Which backend list a tab needs (renewals and top-ups both come from orders). */
 const listForTab = (tab: AdminViewTab): AdminSubscriptionsList =>
   tab === 'subscriptions' ? 'subscriptions' : tab === 'telco' ? 'telco' : 'orders';
@@ -1459,6 +1487,7 @@ export default function AdminSubscriptionsScreen() {
                     const isFailed = ord.status === 'failed';
                     const cardNum = ord.raw_payload?.card_no || ord.raw_payload?.card_masked || '';
                     const cardMethod = ord.raw_payload?.method || 'CARD';
+                    const failureInfo = isFailed ? renewalFailureInfo(ord.raw_payload) : null;
 
                     return (
                       <View
@@ -1595,6 +1624,17 @@ export default function AdminSubscriptionsScreen() {
                               {ord.status.toUpperCase()}
                             </Text>
                           </View>
+                          {failureInfo && (
+                            <Pressable
+                              onPress={() => mayaAlert.alert(failureInfo.message, failureInfo.title, 'error')}
+                              hitSlop={8}
+                              style={{ marginLeft: 6 }}
+                              accessibilityRole="button"
+                              accessibilityLabel="Why this payment failed"
+                            >
+                              <Feather name="info" size={15} color="#ea580c" />
+                            </Pressable>
+                          )}
                         </View>
 
                         {/* Order ID & Actions */}
