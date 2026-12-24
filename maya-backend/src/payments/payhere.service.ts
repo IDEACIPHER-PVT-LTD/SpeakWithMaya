@@ -40,6 +40,7 @@ import {
   STARTER_HINTS_PER_CALL,
   type PremiumConfig,
 } from '../billing/plan-rules.js';
+import { INTRO_OFFER, hasUsedOffer, readOfferMarkerSecret } from '../billing/offer-markers.js';
 import { pickPlanAnnouncement, oldPlanLabel } from '../billing/announcement.js';
 import { EmailService } from '../email/email.service.js';
 
@@ -224,10 +225,14 @@ export class PayHereService {
   async isIntroOfferAvailable(userId: string): Promise<boolean> {
     const { data: profile } = await this.supabase
       .from('profiles')
-      .select('intro_offer_used_at, migrated_from_plan')
+      .select('phone_number, intro_offer_used_at, migrated_from_plan')
       .eq('id', userId)
       .maybeSingle();
     if (profile?.intro_offer_used_at || profile?.migrated_from_plan) return false;
+    // Used with this number on an account that was since deleted (billing/offer-markers.ts)
+    if (await hasUsedOffer(this.supabase, readOfferMarkerSecret(this.config), profile?.phone_number || '', INTRO_OFFER)) {
+      return false;
+    }
     const { data: paidSubs } = await this.supabase
       .from('subscriptions')
       .select('id')
