@@ -71,7 +71,10 @@ export interface TopUpPackageStats {
 
 export interface AdminOrderRecord {
   id: string;
-  user_id: string;
+  /** null once the learner's account is deleted (the order is kept, anonymised). */
+  user_id: string | null;
+  /** When the learner's account was deleted; null while it exists. */
+  learner_deleted_at?: string | null;
   order_type: 'subscription_new' | 'subscription_renewal' | 'add_on_topup' | 'hint_topup';
   plan_tier?: string | null;
   add_on_package_id?: string | null;

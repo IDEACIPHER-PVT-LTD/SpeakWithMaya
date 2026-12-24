@@ -113,7 +113,7 @@ export class AuthController {
   @Delete('auth/me')
   @UseGuards(AuthGuard)
   async deleteMyAccount(@GetUser('id') userId: string) {
-    return this.authService.deleteUser(userId);
+    return this.authService.deleteUser(userId, 'learner');
   }
 
   @Post('users/onboarding-preferences')
@@ -284,7 +284,7 @@ export class AuthController {
   @Delete('admin/users/:id')
   @UseGuards(AdminGuard)
   async deleteUser(@Param('id') userId: string) {
-    return this.authService.deleteUser(userId);
+    return this.authService.deleteUser(userId, 'admin');
   }
 
   /**

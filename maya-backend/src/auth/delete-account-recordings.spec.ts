@@ -10,6 +10,7 @@ const OTHER = '33333333-3333-4333-8333-333333333333';
 function setup(removeError: Error | null = null) {
   const removed: string[][] = [];
   const deletedTables: string[] = [];
+  const updates: Array<{ table: string; values: any; filters: Array<[string, any]> }> = [];
   const folders: Record<string, Array<{ name: string }>> = {
     [S1]: [{ name: 'full_conversation.webm' }, { name: 'turns' }],
     [`${S1}/turns`]: [{ name: 'user_turn_1.webm' }],
@@ -21,8 +22,9 @@ function setup(removeError: Error | null = null) {
   const db = {
     from(table: string) {
       let op = 'select';
+      let current: { table: string; values: any; filters: Array<[string, any]> } | null = null;
       const answer = () => {
-        if (op === 'delete') return Promise.resolve({ data: null, error: null });
+        if (op === 'delete' || op === 'update') return Promise.resolve({ data: null, error: null });
         if (table === 'profiles') return Promise.resolve({ data: { ...profile }, error: null });
         if (table === 'sessions') return Promise.resolve({ data: [{ id: S1 }, { id: S2 }], error: null });
         return Promise.resolve({ data: null, error: null });
@@ -30,7 +32,13 @@ function setup(removeError: Error | null = null) {
       const q: any = {
         select: () => q,
         delete: () => ((op = 'delete'), deletedTables.push(table), q),
-        eq: () => q,
+        update: (values: any) => {
+          op = 'update';
+          current = { table, values, filters: [] };
+          updates.push(current);
+          return q;
+        },
+        eq: (col: string, val: any) => (current?.filters.push([col, val]), q),
         in: () => q,
         maybeSingle: () => answer(),
         single: () => answer(),
@@ -56,7 +64,7 @@ function setup(removeError: Error | null = null) {
   // Test account → billing cancellation is skipped; this spec is about data removal only.
   vi.spyOn(svc as any, 'getAppConfig').mockResolvedValue({ testAccounts: [{ id: USER, phoneNumber: '' }] });
   vi.spyOn(svc as any, 'updateAppConfig').mockResolvedValue(undefined);
-  return { svc, removed, deletedTables };
+  return { svc, removed, deletedTables, updates };
 }
 
 describe('deleteUser removes call recordings', () => {
@@ -69,6 +77,31 @@ describe('deleteUser removes call recordings', () => {
     );
     expect(removed.flat().some((p) => p.startsWith(OTHER))).toBe(false);
     expect(deletedTables).toEqual(expect.arrayContaining(['sessions', 'session_transcripts', 'profiles']));
+  });
+
+  it('keeps money records (orders, invoices) and call costs (usage_ledger): the database anonymises them', async () => {
+    const { svc, deletedTables } = setup();
+    const res = await svc.deleteUser(USER, 'learner');
+    expect(res.success).toBe(true);
+    expect(deletedTables).toContain('profiles');
+    expect(deletedTables).not.toContain('orders');
+    expect(deletedTables).not.toContain('invoices');
+    expect(deletedTables).not.toContain('usage_ledger');
+  });
+
+  it('records who asked for the deletion on the account_deletions row', async () => {
+    const { svc, updates } = setup();
+    await svc.deleteUser(USER, 'learner');
+    const rec = updates.find((u) => u.table === 'account_deletions');
+    expect(rec).toBeDefined();
+    expect(rec!.values).toMatchObject({ requested_by: 'learner' });
+    expect(rec!.filters).toEqual(expect.arrayContaining([['user_id', USER]]));
+  });
+
+  it('marks an admin deletion as admin', async () => {
+    const { svc, updates } = setup();
+    await svc.deleteUser(USER, 'admin');
+    expect(updates.find((u) => u.table === 'account_deletions')!.values).toMatchObject({ requested_by: 'admin' });
   });
 
   it('still deletes the account when storage fails (the retention purge removes the files later)', async () => {
