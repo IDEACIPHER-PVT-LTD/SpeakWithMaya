@@ -69,6 +69,40 @@ function renewalFailureInfo(payload: any): { title: string; message: string } | 
   return { title: 'Why this payment failed', message: lines.join('\n\n') };
 }
 
+/** The order's learner deleted their account; the order is kept without their personal data. */
+const isDeletedLearner = (ord: AdminOrderRecord): boolean => !ord.user_id || !!ord.learner_deleted_at;
+
+const formatShortDate = (iso: string): string =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Learner name and sub-line for an order row (a deleted account shows as "Deleted learner"). */
+const orderLearnerLabel = (ord: AdminOrderRecord): { name: string; detail: string } =>
+  isDeletedLearner(ord)
+    ? {
+        name: 'Deleted learner',
+        detail: ord.learner_deleted_at ? `Account deleted ${formatShortDate(ord.learner_deleted_at)}` : 'Account deleted',
+      }
+    : {
+        name: ord.profile?.display_name || 'Anonymous Learner',
+        detail: ord.profile?.phone_number || 'No phone',
+      };
+
+/** One receipt line built from the order row itself (same fields the payments endpoint returns). */
+const orderToReceiptItem = (ord: AdminOrderRecord) => ({
+  payment_id: ord.payhere_payment_id || ord.gateway_payment_id,
+  order_id: ord.gateway_payment_id,
+  order_type: ord.order_type,
+  plan_tier: ord.plan_tier,
+  minutes_credited: ord.minutes_credited,
+  hints_credited: ord.hints_credited,
+  amount: ord.amount_lkr,
+  currency: 'LKR',
+  date: ord.created_at,
+  status: ord.status === 'completed' ? 'RECEIVED' : ord.status === 'failed' ? 'FAILED' : 'PENDING',
+  payment_method: ord.raw_payload?.method || (ord.payment_gateway === 'payhere_token' ? 'SAVED_CARD' : 'PAYHERE'),
+  card_no: null,
+});
+
 /** Which backend list a tab needs (renewals and top-ups both come from orders). */
 const listForTab = (tab: AdminViewTab): AdminSubscriptionsList =>
   tab === 'subscriptions' ? 'subscriptions' : tab === 'telco' ? 'telco' : 'orders';
@@ -361,6 +395,23 @@ export default function AdminSubscriptionsScreen() {
     } finally {
       setIsLoadingPayments(false);
     }
+  };
+
+  /** Receipt for an order row. A deleted learner has no account to look up: show the row itself. */
+  const handleOpenOrderReceipt = (ord: AdminOrderRecord, plan: string) => {
+    if (isDeletedLearner(ord)) {
+      setActiveSubForPayments({ id: ord.id, userId: '', name: 'Deleted learner', phone: 'account deleted', plan });
+      setPaymentsHistory([orderToReceiptItem(ord)]);
+      setIsLoadingPayments(false);
+      return;
+    }
+    handleOpenPaymentsModal({
+      id: ord.id,
+      userId: ord.user_id || '',
+      name: ord.profile?.display_name,
+      phone: ord.profile?.phone_number,
+      plan,
+    });
   };
 
   const handleRetryPayment = async (sub: SubscriptionRecord) => {
@@ -1502,15 +1553,15 @@ export default function AdminSubscriptionsScreen() {
                         <View style={[styles.tableCell, { flex: 2.2 }]}>
                           <View style={styles.learnerAvatar}>
                             <Text style={styles.learnerAvatarText}>
-                              {(ord.profile?.display_name || 'U').charAt(0).toUpperCase()}
+                              {isDeletedLearner(ord) ? '–' : (ord.profile?.display_name || 'U').charAt(0).toUpperCase()}
                             </Text>
                           </View>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.learnerName} numberOfLines={1}>
-                              {ord.profile?.display_name || 'Anonymous Learner'}
+                              {orderLearnerLabel(ord).name}
                             </Text>
                             <Text style={styles.learnerPhone} numberOfLines={1}>
-                              {ord.profile?.phone_number || 'No phone'}
+                              {orderLearnerLabel(ord).detail}
                             </Text>
                           </View>
                         </View>
@@ -1658,15 +1709,7 @@ export default function AdminSubscriptionsScreen() {
                           )}
                           <Pressable
                             style={styles.actionBtnSecondary}
-                            onPress={() =>
-                              handleOpenPaymentsModal({
-                                id: ord.id,
-                                userId: ord.user_id,
-                                name: ord.profile?.display_name,
-                                phone: ord.profile?.phone_number,
-                                plan: ord.plan_tier || 'Renewal',
-                              })
-                            }
+                            onPress={() => handleOpenOrderReceipt(ord, ord.plan_tier || 'Renewal')}
                             hitSlop={4}
                           >
                             <Feather name="file-text" size={13} color="#0284c7" />
@@ -1748,15 +1791,15 @@ export default function AdminSubscriptionsScreen() {
                         <View style={[styles.tableCell, { flex: 2.2 }]}>
                           <View style={styles.learnerAvatar}>
                             <Text style={styles.learnerAvatarText}>
-                              {(ord.profile?.display_name || 'U').charAt(0).toUpperCase()}
+                              {isDeletedLearner(ord) ? '–' : (ord.profile?.display_name || 'U').charAt(0).toUpperCase()}
                             </Text>
                           </View>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.learnerName} numberOfLines={1}>
-                              {ord.profile?.display_name || 'Anonymous Learner'}
+                              {orderLearnerLabel(ord).name}
                             </Text>
                             <Text style={styles.learnerPhone} numberOfLines={1}>
-                              {ord.profile?.phone_number || 'No phone'}
+                              {orderLearnerLabel(ord).detail}
                             </Text>
                           </View>
                         </View>
@@ -1860,13 +1903,10 @@ export default function AdminSubscriptionsScreen() {
                           <Pressable
                             style={styles.actionBtnSecondary}
                             onPress={() =>
-                              handleOpenPaymentsModal({
-                                id: ord.id,
-                                userId: ord.user_id,
-                                name: ord.profile?.display_name,
-                                phone: ord.profile?.phone_number,
-                                plan: isHintOrder ? `Hints +${ord.hints_credited || 0}` : `Top-up +${ord.minutes_credited}m`,
-                              })
+                              handleOpenOrderReceipt(
+                                ord,
+                                isHintOrder ? `Hints +${ord.hints_credited || 0}` : `Top-up +${ord.minutes_credited}m`,
+                              )
                             }
                             hitSlop={4}
                           >
