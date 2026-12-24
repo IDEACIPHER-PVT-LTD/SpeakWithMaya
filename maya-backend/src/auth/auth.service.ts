@@ -63,6 +63,7 @@ import { EventsService } from '../realtime/events.service.js';
 import { addTourSeen, normalizeToursSeen } from './tours-seen.js';
 import { PlanCatalogService } from '../billing/plan-catalog.service.js';
 import { STARTER_HINTS_PER_CALL } from '../billing/plan-rules.js';
+import { INTRO_OFFER, hasUsedOffer, promoOffer, readOfferMarkerSecret, recordUsedOffers } from '../billing/offer-markers.js';
 
 export interface UserProfileData {
   id: string;
@@ -4237,7 +4238,7 @@ export class AuthService {
     const { data: profile, error: pErr } = await this.supabase
       .from('profiles')
       .select(
-        'id, phone_number, display_name, plan_tier, plan_status, billing_cycle, monthly_minutes_allowance, minutes_balance, telco_subscriber_id, telco_provider',
+        'id, phone_number, display_name, plan_tier, plan_status, billing_cycle, monthly_minutes_allowance, minutes_balance, telco_subscriber_id, telco_provider, intro_offer_used_at, migrated_from_plan',
       )
       .eq('id', userId)
       .maybeSingle();
@@ -4356,6 +4357,13 @@ export class AuthService {
       }
     }
 
+    // 2c. One-time offers stay one-time: before the subscriptions, claims and profile go, keep a
+    //     hashed marker of the offers this number used (see billing/offer-markers.ts). Never fails
+    //     the deletion. Admin test accounts are skipped so the team can test offers again.
+    if (!isTestAccount) {
+      await this.recordOfferMarkersBeforeDelete(userId, profile);
+    }
+
     // 3. Clean up child records across all dependent tables
     try {
       const { data: userSessions } = await this.supabase
@@ -4455,6 +4463,42 @@ export class AuthService {
       unsubscribedTelco,
       unsubscribedPayhere,
     };
+  }
+
+  /** The offers a learner used, written as hashed markers before their account is deleted. */
+  private async recordOfferMarkersBeforeDelete(
+    userId: string,
+    profile: { phone_number?: string | null; intro_offer_used_at?: string | null; migrated_from_plan?: string | null },
+  ): Promise<void> {
+    const secret = readOfferMarkerSecret(this.configService);
+    if (!secret) {
+      this.logger.warn('[AccountDelete] OFFER_MARKER_SECRET is not set: one-time offers are not remembered after deletion.');
+      return;
+    }
+    try {
+      const offers: string[] = [];
+      let usedIntro = Boolean(profile.intro_offer_used_at || profile.migrated_from_plan);
+      if (!usedIntro) {
+        const { data: paidSubs } = await this.supabase
+          .from('subscriptions')
+          .select('id')
+          .eq('user_id', userId)
+          .gt('installments_paid', 0)
+          .limit(1);
+        usedIntro = Array.isArray(paidSubs) && paidSubs.length > 0;
+      }
+      if (usedIntro) offers.push(INTRO_OFFER);
+
+      const { data: claims } = await this.supabase.from('promotion_claims').select('promo_code').eq('user_id', userId);
+      for (const c of (claims || []) as Array<{ promo_code?: string | null }>) {
+        if (c.promo_code) offers.push(promoOffer(c.promo_code));
+      }
+
+      const n = await recordUsedOffers(this.supabase, secret, profile.phone_number || '', offers);
+      if (n > 0) this.logger.log(`[AccountDelete] Kept ${n} one-time offer marker(s) for ${userId}`);
+    } catch (err: any) {
+      this.logger.warn(`[AccountDelete] Could not keep one-time offer markers for ${userId}: ${err?.message}`);
+    }
   }
 
   /**
@@ -5322,6 +5366,10 @@ export class AuthService {
     if (claims && claims.length > 0) {
       return { available: false, alreadyClaimed: true, reason: 'already_claimed' };
     }
+    // Claimed with this number on an account that was since deleted
+    if (await hasUsedOffer(this.supabase, readOfferMarkerSecret(this.configService), profile.phone_number || '', promoOffer(normalizedPromo))) {
+      return { available: false, alreadyClaimed: true, reason: 'already_claimed' };
+    }
 
     // Check campaign validity window from DB or local seed
     let campaign: any = null;
@@ -5388,6 +5436,13 @@ export class AuthService {
       .eq('promo_code', normalizedPromo);
 
     if (!claimsErr && existingClaims && existingClaims.length > 0) {
+      alreadyClaimed = true;
+    }
+    // Claimed with this number on an account that was since deleted
+    if (
+      !alreadyClaimed &&
+      (await hasUsedOffer(this.supabase, readOfferMarkerSecret(this.configService), profile.phone_number || '', promoOffer(normalizedPromo)))
+    ) {
       alreadyClaimed = true;
     }
 

@@ -193,6 +193,15 @@ describe('SupabaseEmailStore address state', () => {
     expect(await new SupabaseEmailStore(paidBefore.db).welcomeFacts('u1')).toEqual({ paid: false, introOfferAvailable: false });
   });
 
+  it('welcomeFacts: a number that used the intro offer on a deleted account gets no offer', async () => {
+    const starter = { data: { plan_tier: 'starter', phone_number: '+94770000123', intro_offer_used_at: null, migrated_from_plan: null }, error: null };
+    const usedBefore = fakeDb(starter, { data: [], error: null }, { data: [{ offer: 'intro_offer' }], error: null });
+    expect(await new SupabaseEmailStore(usedBefore.db, 'test-secret-not-real').welcomeFacts('u1')).toEqual({ paid: false, introOfferAvailable: false });
+    expect(usedBefore.calls).toContainEqual(['from', ['offer_usage_markers']]);
+    const fresh = fakeDb(starter, { data: [], error: null }, { data: [], error: null });
+    expect(await new SupabaseEmailStore(fresh.db, 'test-secret-not-real').welcomeFacts('u1')).toEqual({ paid: false, introOfferAvailable: true });
+  });
+
   it('welcomeFacts: when the profile cannot be read, no offer is shown', async () => {
     const { db } = fakeDb({ data: null, error: { code: 'XX000', message: 'boom' } });
     expect(await new SupabaseEmailStore(db).welcomeFacts('u1')).toEqual({ paid: false, introOfferAvailable: false });
