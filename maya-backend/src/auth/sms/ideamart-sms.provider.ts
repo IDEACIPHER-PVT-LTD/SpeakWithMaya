@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ISmsGatewayProvider, SmsDeliveryResult } from './sms-gateway.interface.js';
+import { maskPhone } from './sms-log.js';
 
 @Injectable()
 export class IdeamartSmsProvider implements ISmsGatewayProvider {
@@ -53,16 +54,8 @@ export class IdeamartSmsProvider implements ISmsGatewayProvider {
       message = `${message} (Code: ${code})`;
     }
 
-    this.logger.log(
-      `\n===============================================\n` +
-      `[IDEAMART SMS GATEWAY DISPATCH]\n` +
-      `Destination : ${formattedTel} (raw: ${phoneNumber})\n` +
-      `Source Addr : ${this.sourceAddress}\n` +
-      `App ID      : ${this.applicationId}\n` +
-      `Message     : ${message}\n` +
-      `Code        : ${code}\n` +
-      `===============================================`,
-    );
+    // Never log the code, the message (it contains the code) or the full number (see sms-log.ts).
+    this.logger.log(`[IDEAMART] Sending login code to ${maskPhone(formattedTel)} from ${this.sourceAddress}`);
 
     try {
       const payload = {
@@ -88,7 +81,7 @@ export class IdeamartSmsProvider implements ISmsGatewayProvider {
 
       if (response.ok && (data?.statusCode === 'S1000' || data?.status === 'SUCCESS' || data?.success)) {
         const msgId = data?.messageId || data?.requestId || `IDEAMART-${Date.now()}`;
-        this.logger.log(`[IDEAMART] ✅ SMS delivered successfully to ${formattedTel}. ID: ${msgId}`);
+        this.logger.log(`[IDEAMART] ✅ SMS delivered successfully to ${maskPhone(formattedTel)}. ID: ${msgId}`);
         return {
           success: true,
           messageId: msgId,
