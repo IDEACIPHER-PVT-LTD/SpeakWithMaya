@@ -4220,8 +4220,10 @@ export class AuthService {
    * Admin: Permanently delete a user profile and all associated data.
    * For non-test accounts, automatically unsubscribes active Starter Telco
    * and/or Pro/Paid PayHere subscriptions before deleting records.
+   * Orders, invoices and call costs are kept and anonymised by the database (migration 049), which
+   * also writes an account_deletions row; `requestedBy` is recorded on it.
    */
-  async deleteUser(userId: string): Promise<{
+  async deleteUser(userId: string, requestedBy: 'learner' | 'admin' = 'admin'): Promise<{
     success: boolean;
     message: string;
     unsubscribedTelco?: boolean;
@@ -4380,12 +4382,14 @@ export class AuthService {
         }
       }
 
+      // Orders, invoices and usage_ledger (call costs) are kept on purpose. When the profile row is
+      // deleted below, the database (migration 049) strips personal data from them and sets user_id
+      // to null, so the admin dashboard still shows every charge as a "Deleted learner" and past cost
+      // reports do not change.
       await Promise.allSettled([
         this.supabase.from('sessions').delete().eq('user_id', userId),
         this.supabase.from('subscriptions').delete().eq('user_id', userId),
-        this.supabase.from('orders').delete().eq('user_id', userId),
         this.supabase.from('user_roadmap_progress').delete().eq('user_id', userId),
-        this.supabase.from('usage_ledger').delete().eq('user_id', userId),
         this.supabase.from('phone_verifications').delete().eq('phone_number', profile.phone_number),
       ]);
     } catch (err: any) {
@@ -4401,6 +4405,25 @@ export class AuthService {
     if (delError) {
       this.logger.error(`Failed to delete profile ${userId}: ${delError.message}`);
       throw new InternalServerErrorException(`Failed to delete user profile: ${delError.message}`);
+    }
+
+    // 4b. The database wrote the account_deletions row; add who asked and what was stopped.
+    //     Never fails the deletion (e.g. before migration 049 is applied the table does not exist).
+    try {
+      const { error: recErr } = await this.supabase
+        .from('account_deletions')
+        .update({
+          requested_by: requestedBy,
+          paid_subscription_cancelled: unsubscribedPayhere,
+          telco_subscription_cancelled: unsubscribedTelco,
+        })
+        .eq('user_id', userId)
+        .eq('requested_by', 'unknown');
+      if (recErr) {
+        this.logger.warn(`[AdminDelete] Could not complete the deletion record for ${userId}: ${recErr.message}`);
+      }
+    } catch (recErr: any) {
+      this.logger.warn(`[AdminDelete] Could not complete the deletion record for ${userId}: ${recErr?.message}`);
     }
 
     // 5. Delete corresponding auth.users record so re-registration creates a clean account
@@ -4425,7 +4448,7 @@ export class AuthService {
       }
     }
 
-    this.logger.log(`[Admin] ${message} (ID: ${userId})`);
+    this.logger.log(`[AccountDelete] requested by ${requestedBy}: ${message} (ID: ${userId})`);
     return {
       success: true,
       message,
