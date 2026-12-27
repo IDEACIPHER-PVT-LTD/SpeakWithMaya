@@ -1,5 +1,5 @@
-import { SessionsService } from './sessions.service';
-import { CreateSessionTokenDto } from './dto/session.dto';
+import { SessionsService } from './sessions.service.js';
+import { CreateSessionTokenDto } from './dto/session.dto.js';
 
 describe('SessionsService Voice & Language Mode Configuration', () => {
   let service: SessionsService;
@@ -199,9 +199,13 @@ describe('SessionsService wrap-up notice (buildWrapupNotice)', () => {
       });
 
       it('user_ended does not claim time or minutes ran out', () => {
-        const notice = service.buildWrapupNotice({ reason: 'user_ended', dto: lang.dto(), planTier: 'starter', sessionMinutes: 5 });
-        expect(notice).toContain('chose to end the call');
-        expect(notice).not.toMatch(/5-minute|upgrade|extra minutes/);
+        const ended = { reason: 'user_ended' as const, dto: lang.dto(), planTier: 'starter', sessionMinutes: 5 };
+        const spoke = service.buildWrapupNotice({ ...ended, hasUserSpoken: true, userTurnCount: 5 });
+        expect(spoke).toContain('chose to end the call');
+        const silent = service.buildWrapupNotice(ended);
+        expect(silent).toContain('before speaking any turns');
+        expect(silent).toContain('Do NOT say "you did great"');
+        for (const notice of [spoke, silent]) expect(notice).not.toMatch(/5-minute|upgrade|extra minutes/);
       });
 
       it(lang.sinhala ? 'uses natural spoken Sinhala, never formal' : 'speaks plain English', () => {

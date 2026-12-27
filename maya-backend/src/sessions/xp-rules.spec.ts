@@ -1,4 +1,4 @@
-import { acceptClientStreakBonus, computeStreakBonus, STREAK_RULES } from './xp-rules';
+import { acceptClientStreakBonus, computeStreakBonus, STREAK_RULES } from './xp-rules.js';
 
 const T0 = Date.parse('2026-11-19T10:00:00Z');
 const at = (s: number) => new Date(T0 + s * 1000).toISOString();
