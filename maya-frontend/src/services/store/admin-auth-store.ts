@@ -32,7 +32,8 @@ class AdminAuthStoreClass {
           ? input.toString()
           : (input as Request)?.url || '';
 
-      if (urlStr.includes('/v1/admin') && !urlStr.includes('/v1/admin/login')) {
+      // Only our own API ever gets the admin token
+      if (urlStr.startsWith(`${getBackendBaseUrl()}/v1/admin`) && !urlStr.includes('/v1/admin/login')) {
         const token = this.getToken();
         if (token) {
           const headers = new Headers(init?.headers || {});

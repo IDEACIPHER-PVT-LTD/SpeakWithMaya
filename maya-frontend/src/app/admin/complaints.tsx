@@ -15,7 +15,6 @@ import Svg, { Rect, Line, Text as SvgText, G } from 'react-native-svg';
 import { fontStyle } from '@/theme/fonts';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
-import { supabase } from '@/services/supabase';
 import { AdminPagination } from '@/components/admin/AdminPagination';
 import { useServerPaging } from '@/hooks/useServerPaging';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
@@ -599,13 +598,6 @@ export default function AdminComplaintsScreen() {
         setReviews((prev) => prev.filter((r) => r.id !== item.id));
         fetchReviews();
         return;
-      }
-    } catch {}
-
-    try {
-      if (supabase) {
-        await supabase.from('sessions').update({ user_rating: null, user_feedback: null }).eq('id', item.sessionId);
-        setReviews((prev) => prev.filter((r) => r.id !== item.id));
       }
     } catch {}
   };

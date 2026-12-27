@@ -26,7 +26,6 @@ export interface LearnerFacts {
   /** End of the current period (profiles.minutes_reset_at). */
   periodEnd: Date | null;
   allowanceMinutes?: number | null;
-  usedMinutes?: number | null;
   sub: SubscriptionFacts | null;
   remindersOn: boolean;
   offersOn: boolean;

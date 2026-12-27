@@ -143,21 +143,7 @@ export class PayHereController {
       throw new UnauthorizedException('Missing Authorization header');
     }
     const userId = this.authService.validateAuthToken(authHeader);
-    let subId = dto.subscriptionId;
-
-    if (!subId) {
-      const activeSub = await this.payHereService.getUserActiveSubscription(userId);
-      if (!activeSub || !activeSub.payhere_subscription_id) {
-        throw new BadRequestException('No active subscription found to cancel.');
-      }
-      subId = activeSub.payhere_subscription_id;
-    }
-
-    if (!subId) {
-      throw new BadRequestException('Subscription ID could not be identified.');
-    }
-
-    return this.payHereService.cancelSubscription(subId, userId);
+    return this.payHereService.cancelOwnSubscription(userId, dto.subscriptionId);
   }
 
   /**

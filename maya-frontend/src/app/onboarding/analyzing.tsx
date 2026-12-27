@@ -32,6 +32,7 @@ import {
   playAnalysisCompleteSound,
 } from '@/services/sound/sound-service';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
+import { getAuthHeaders } from '@/services/supabase';
 import { getLatestSessionReport, setLatestFeedbackItems, getLatestFeedbackItems, FeedbackItem } from '@/utils/session-report-store';
 import { ActiveConversationStore, isRoadmapOrIntroTopic } from '@/services/store/active-conversation-store';
 import { warmUpSpeechVoices, prefetchMayaVoice } from '@/utils/maya-voice-fallback';
@@ -384,7 +385,7 @@ export default function AnalyzingScreen() {
         console.log(`[AnalyzingScreen] 📡 Requesting session analysis from backend for session ${activeSessionId}...`);
         const res = await fetch(`${backendBaseUrl}/v1/sessions/analyze`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await getAuthHeaders(),
           body: JSON.stringify({
             sessionId: activeSessionId,
             turns: report?.sessionTurns || [],

@@ -7,6 +7,7 @@ import {
   BadRequestException,
   InternalServerErrorException,
   Optional,
+  NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import crypto from 'node:crypto';
@@ -662,14 +663,10 @@ export class PayHereService {
     this.logger.log(`[PayHereWebhook] • Status Message:     ${payload.status_message || 'N/A'}`);
     this.logger.log(`[PayHereWebhook] • Message Type:       ${payload.message_type || 'N/A (Standard Single Payment)'}`);
     this.logger.log(`[PayHereWebhook] • Payment Method:     ${payload.method || 'N/A'}`);
-    this.logger.log(`[PayHereWebhook] • Card Masked:        ${payload.card_no || 'N/A'}`);
-    this.logger.log(`[PayHereWebhook] • Card Holder:        ${payload.card_holder_name || 'N/A'}`);
-    this.logger.log(`[PayHereWebhook] • Card Expiry:        ${payload.card_expiry || 'N/A'}`);
     this.logger.log(`[PayHereWebhook] • Recurrence:         ${payload.item_recurrence || 'N/A'}`);
     this.logger.log(`[PayHereWebhook] • Next Billing Date:  ${payload.item_rec_date_next || 'N/A'}`);
     this.logger.log(`[PayHereWebhook] • Custom 1 (User ID): ${payload.custom_1 || 'N/A'}`);
     this.logger.log(`[PayHereWebhook] • Custom 2 (Tier):    ${payload.custom_2 || 'N/A'}`);
-    this.logger.log(`[PayHereWebhook] • MD5 Signature:      ${payload.md5sig}`);
     this.logger.log(`----------------------------------------------------------------`);
 
     // 1. Verify md5sig
@@ -688,8 +685,6 @@ export class PayHereService {
 
     const isMatch = localMd5sig === (payload.md5sig || '').toUpperCase();
     this.logger.log(`[PayHereWebhook] 🔐 Signature verification:`);
-    this.logger.log(`[PayHereWebhook]    Calculated Signature: ${localMd5sig}`);
-    this.logger.log(`[PayHereWebhook]    Received Signature:   ${payload.md5sig?.toUpperCase()}`);
     this.logger.log(`[PayHereWebhook]    Verification Status:  ${isMatch ? '✅ MATCH - Authenticity Verified' : '❌ MISMATCH - Verification FAILED'}`);
 
     if (!isMatch) {
@@ -704,19 +699,21 @@ export class PayHereService {
 
     // Resolve user ID
     this.logger.log(`[PayHereWebhook] 👤 Resolving user account for order ${payload.order_id}...`);
-    let userId = payload.custom_1;
-    if (!userId) {
-      this.logger.log(`[PayHereWebhook] custom_1 missing; querying orders table by gateway_payment_id=${payload.order_id}...`);
-      const { data: order, error: orderLookupErr } = await this.supabase
-        .from('orders')
-        .select('user_id')
-        .eq('gateway_payment_id', payload.order_id)
-        .maybeSingle();
-      if (orderLookupErr) {
-        this.logger.warn(`[PayHereWebhook] Orders lookup error: ${orderLookupErr.message}`);
-      }
-      userId = order?.user_id;
+    // The signature covers the order id but not custom_1, so the stored order decides whose payment
+    // this is. custom_1 is only used for payments with no stored order (subscription renewals).
+    const { data: order, error: orderLookupErr } = await this.supabase
+      .from('orders')
+      .select('user_id')
+      .eq('gateway_payment_id', payload.order_id)
+      .limit(1)
+      .maybeSingle();
+    if (orderLookupErr) {
+      this.logger.warn(`[PayHereWebhook] Orders lookup error: ${orderLookupErr.message}`);
     }
+    if (order?.user_id && payload.custom_1 && order.user_id !== payload.custom_1) {
+      this.logger.error(`[PayHereWebhook] custom_1 does not match the stored order ${payload.order_id}; using the order`);
+    }
+    const userId: string | undefined = order?.user_id || payload.custom_1;
 
     if (!userId) {
       this.logger.warn(`[PayHereWebhook] ⚠️ Could not resolve user_id for order ${payload.order_id}. Acknowledging webhook to avoid PayHere retries.`);
@@ -1813,8 +1810,29 @@ export class PayHereService {
     throw new BadRequestException('No pre-approved card token or PayHere subscription ID found on file.');
   }
 
+  /** A learner cancelling their own subscription. Ids that are not theirs are refused. */
+  async cancelOwnSubscription(userId: string, subscriptionId?: string): Promise<{ success: boolean; msg: string }> {
+    if (subscriptionId?.startsWith('telco-')) {
+      if (subscriptionId !== `telco-${userId}`) throw new NotFoundException('Subscription not found.');
+      return this.cancelSubscription(subscriptionId);
+    }
+    const { data, error } = await this.supabase
+      .from('subscriptions')
+      .select('id, payhere_subscription_id')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+    if (error) throw new BadRequestException('Could not load your subscription. Please try again.');
+    const own = (data || []) as Array<{ id: string; payhere_subscription_id: string | null }>;
+    const sub = subscriptionId
+      ? own.find((s) => s.id === subscriptionId || s.payhere_subscription_id === subscriptionId)
+      : own[0];
+    if (!sub) throw new NotFoundException('No active subscription found to cancel.');
+    return this.cancelSubscription(sub.id, userId);
+  }
+
   /**
    * Cancels a subscription in local database and PayHere API (if applicable).
+   * Does not check who owns it: admin use, or through cancelOwnSubscription.
    */
   async cancelSubscription(
     subscriptionId: string,
@@ -1869,6 +1887,7 @@ export class PayHereService {
       return { success: true, msg: 'Telco carrier subscription stopped and marked cancelled.' };
     }
 
+    if (!/^[\w-]+$/.test(subscriptionId)) throw new BadRequestException('Invalid subscription id.');
     const { data: sub } = await this.supabase
       .from('subscriptions')
       .select('*')

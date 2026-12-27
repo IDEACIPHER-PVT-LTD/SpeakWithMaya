@@ -154,9 +154,11 @@ export class AuthGuard implements CanActivate {
 }
 
 /** POSTs whose handlers only need the user id (fire-and-forget tracking writes). */
-const TRACKING_WRITE_RE = /\/v1\/(users\/event|users\/step|promotions\/comeback-ping)\/?$/;
+const TRACKING_WRITE_RE =
+  /\/v1\/(users\/event|users\/step|promotions\/comeback-ping|sessions\/(translate|hint|tts|analyze|review))\/?$/;
 /** Writes that never change profile data, so they do not invalidate the cache. */
-const ANALYTICS_ONLY_RE = /\/v1\/(users\/event|promotions\/comeback-ping)\/?$/;
+const ANALYTICS_ONLY_RE =
+  /\/v1\/(users\/event|promotions\/comeback-ping|sessions\/(translate|hint|tts|analyze|review))\/?$/;
 const PROFILE_CACHE_TTL_MS = 5_000;
 const PROFILE_CACHE_MAX = 5_000;
 const profileCache = new Map<

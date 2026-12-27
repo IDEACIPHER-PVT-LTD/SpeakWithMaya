@@ -12,6 +12,7 @@
  */
 
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
+import { getAuthHeaders } from '@/services/supabase';
 import { splitSpeechSentences, pauseAfterSentenceMs } from '@/utils/speech-sentences';
 import { writeCacheAudioFileBase64 } from '@/utils/cache-audio-file';
 import { playVoiceClip, preferredVoiceFormat, type VoiceClipHandle } from '@/utils/maya-voice-clip';
@@ -54,7 +55,7 @@ function fetchMayaVoiceUrl(text: string): Promise<string> {
   const task = (async () => {
     const res = await fetch(`${getBackendBaseUrl()}/v1/sessions/tts`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await getAuthHeaders(),
       body: JSON.stringify({ text, voice: 'Amy', format: preferredVoiceFormat() }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

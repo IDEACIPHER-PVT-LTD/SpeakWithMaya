@@ -246,9 +246,12 @@ function AccountScreen() {
           : `+94${cleanDigits}`
         : undefined;
 
+      // The number is the login: the server refuses a different one, so send it only when edited
+      const phoneEdited = cleanDigits !== formatLocalPhoneDigits(phoneNumber).replace(/\D/g, '');
+
       await authService.savePreferences({
         displayName: editName.trim(),
-        phoneNumber: normalizedPhone,
+        phoneNumber: phoneEdited ? normalizedPhone : undefined,
         email: editEmail.trim(),
         avatarUrl: editAvatarUrl,
         level: editLevel,

@@ -5,6 +5,8 @@ import express from 'express';
 import dns from 'node:dns';
 import { Agent, setGlobalDispatcher } from 'undici';
 import { AppModule, ObserveInstrument } from './app.module.js';
+import { isAllowedOrigin } from './common/allowed-origins.js';
+import { securityHeaders } from './common/security-headers.js';
 import {
   instrumentFetch,
   requestDiagnosticsMiddleware,
@@ -62,6 +64,7 @@ async function bootstrap() {
   // First middleware: per-request diagnostics context + [SlowRequest] logging
   app.use(requestDiagnosticsMiddleware);
   startEventLoopMonitor();
+  app.use(securityHeaders);
 
   // PayHere notify_url sends application/x-www-form-urlencoded POST requests
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -89,26 +92,7 @@ async function bootstrap() {
   // Enable CORS for web clients (Expo web, admin.speakwithmaya.com, speakwithmaya.com)
   app.enableCors({
     origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-      // Allow requests with no origin (mobile apps, server-to-server)
-      if (!origin) return callback(null, true);
-      const allowedOrigins = [
-        'https://admin.speakwithmaya.com',
-        'https://speakwithmaya.com',
-        'https://www.speakwithmaya.com',
-        'http://localhost:8081',
-        'http://localhost:3000',
-        'http://localhost:19006',
-      ];
-      const isAllowed =
-        allowedOrigins.includes(origin) ||
-        origin.endsWith('.speakwithmaya.com') ||
-        origin.includes('azurecontainerapps.io') ||
-        origin.includes('azurewebsites.net') ||
-        origin.includes('localhost') ||
-        origin.includes('127.0.0.1') ||
-        /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(origin);
-
-      if (isAllowed) {
+      if (isAllowedOrigin(origin)) {
         return callback(null, true);
       }
       return callback(new Error('Origin not allowed by CORS'), false);
