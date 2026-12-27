@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ISmsGatewayProvider, SmsDeliveryResult } from './sms-gateway.interface.js';
+import { maskPhone } from './sms-log.js';
 
 const DEMO_SENDER_ID = 'SMSAPI Demo';
 const NOT_CONFIGURED: SmsDeliveryResult = { success: false, error: 'SMS not configured' };
@@ -48,15 +49,8 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
       message = `${message} (Code: ${code})`;
     }
 
-    // Always log in terminal for instant dev inspection
-    this.logger.log(
-      `\n===============================================\n` +
-      `[SMSAPI.LK DISPATCH]\n` +
-      `Recipient : ${recipient} (raw: ${phoneNumber})\n` +
-      `Sender ID : ${this.senderId}\n` +
-      `Code      : ${code}\n` +
-      `===============================================`,
-    );
+    // Never log the code or the full number (see sms-log.ts).
+    this.logger.log(`[SMSAPI.LK] Sending login code to ${maskPhone(recipient)} as '${this.senderId}'`);
 
     try {
       const headers = {
@@ -82,7 +76,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
 
       if (response.ok && data?.status === 'success') {
         const msgId = typeof data.data === 'object' ? data.data?.uid || data.data?.id : String(data.data || '');
-        this.logger.log(`[SMSAPI.LK] ✅ SMS delivered successfully to ${recipient} using '${this.senderId}'. MsgId: ${msgId}`);
+        this.logger.log(`[SMSAPI.LK] ✅ SMS delivered successfully to ${maskPhone(recipient)} using '${this.senderId}'. MsgId: ${msgId}`);
         return {
           success: true,
           messageId: msgId,
@@ -109,7 +103,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
         const fallbackData = await fallbackRes.json().catch(() => null);
         if (fallbackRes.ok && fallbackData?.status === 'success') {
           const msgId = typeof fallbackData.data === 'object' ? fallbackData.data?.uid || fallbackData.data?.id : String(fallbackData.data || '');
-          this.logger.log(`[SMSAPI.LK] ✅ SMS delivered successfully to ${recipient} via fallback sender ID 'SMSAPI Demo'. MsgId: ${msgId}`);
+          this.logger.log(`[SMSAPI.LK] ✅ SMS delivered successfully to ${maskPhone(recipient)} via fallback sender ID 'SMSAPI Demo'. MsgId: ${msgId}`);
           return {
             success: true,
             messageId: msgId,
@@ -164,7 +158,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
 
       if (response.ok && data?.status === 'success') {
         const msgId = typeof data.data === 'object' ? data.data?.uid || data.data?.id : String(data.data || '');
-        this.logger.log(`[SMSAPI.LK BROADCAST] ✅ Delivered to ${recipient}. MsgId: ${msgId}`);
+        this.logger.log(`[SMSAPI.LK BROADCAST] ✅ Delivered to ${maskPhone(recipient)}. MsgId: ${msgId}`);
         return { success: true, messageId: msgId };
       }
 
@@ -184,7 +178,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
         const fallbackData = await fallbackRes.json().catch(() => null);
         if (fallbackRes.ok && fallbackData?.status === 'success') {
           const msgId = typeof fallbackData.data === 'object' ? fallbackData.data?.uid || fallbackData.data?.id : String(fallbackData.data || '');
-          this.logger.log(`[SMSAPI.LK BROADCAST] ✅ Delivered to ${recipient} via fallback. MsgId: ${msgId}`);
+          this.logger.log(`[SMSAPI.LK BROADCAST] ✅ Delivered to ${maskPhone(recipient)} via fallback. MsgId: ${msgId}`);
           return { success: true, messageId: msgId };
         }
       }
@@ -194,7 +188,7 @@ export class SmsApiLkProvider implements ISmsGatewayProvider {
         error: data?.message || `HTTP ${response.status}`,
       };
     } catch (err: any) {
-      this.logger.error(`[SMSAPI.LK BROADCAST] ❌ Error delivering to ${recipient}: ${err.message}`);
+      this.logger.error(`[SMSAPI.LK BROADCAST] ❌ Error delivering to ${maskPhone(recipient)}: ${err.message}`);
       return { success: false, error: err.message };
     }
   }
