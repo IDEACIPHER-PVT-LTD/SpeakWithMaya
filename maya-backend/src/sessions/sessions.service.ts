@@ -1,5 +1,5 @@
 import { paginateArray, pageWindow, readPage, type PageRequest } from '../common/pagination.js';
-import { Injectable, Logger, UnauthorizedException, HttpException, HttpStatus, Optional, ForbiddenException } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException, HttpException, HttpStatus, Optional, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { attachAzureStorageIfConfigured } from '../storage/azure-blob-storage.js';
@@ -571,30 +571,12 @@ export class SessionsService {
     try {
       const { data: buckets } = await this.supabase.storage.listBuckets();
       if (!buckets?.some((b) => b.name === 'session-recordings')) {
-        await this.supabase.storage.createBucket('session-recordings', { public: true });
+        await this.supabase.storage.createBucket('session-recordings', { public: false });
         this.logger.log('Created Supabase storage bucket "session-recordings"');
       }
     } catch (err: any) {
       this.logger.warn(`Could not verify/create storage bucket: ${err?.message}`);
       throw err; // reset the memo so a later call retries
-    }
-  }
-
-  /**
-   * Resolves the authentic active logged-in user profile ID from Supabase profiles table.
-   */
-  async getActiveProfileId(): Promise<string | null> {
-    if (!this.supabase) return null;
-    try {
-      const { data } = await this.supabase
-        .from('profiles')
-        .select('id')
-        .order('updated_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      return data?.id || null;
-    } catch {
-      return null;
     }
   }
 
@@ -623,8 +605,6 @@ export class SessionsService {
       void userPcm;
       void modelPcm;
       const bucket = this.supabase.storage.from('session-recordings');
-      const publicUrlOf = (path: string) =>
-        (bucket.getPublicUrl(path)?.data?.publicUrl || '').replace(/cl+fjfhdsjwkzgxwoolgp/g, 'clfjfhdsjwkzgxwoolgp');
       const put = async (path: string, body: Buffer, mime: string) => {
         const { error } = await bucket.upload(path, body, { contentType: mime, upsert: true });
         return error;
@@ -646,7 +626,9 @@ export class SessionsService {
       await Promise.all([
         ...turnFiles.userTurns.map(async ([turnIdx, body]) => {
           const path = `${validSessionId}/turns/user_turn_${turnIdx}.${turnFiles.ext}`;
-          if (!(await put(path, body, turnFiles.mime))) turnUrls.set(turnIdx, publicUrlOf(path));
+          if (!(await put(path, body, turnFiles.mime))) {
+            turnUrls.set(turnIdx, this.recordingEndpointUrl(validSessionId, 'turn', 'user', turnIdx));
+          }
         }),
         ...turnFiles.modelTurns.map(async ([turnIdx, body]) => {
           await put(`${validSessionId}/turns/model_turn_${turnIdx}.${turnFiles.ext}`, body, turnFiles.mime);
@@ -665,8 +647,8 @@ export class SessionsService {
         const path = `${validSessionId}/full_conversation.${fullFiles.ext}`;
         const err = await put(path, fullFiles.full, fullFiles.mime);
         if (!err) {
-          fullConversationAudioUrl = publicUrlOf(path);
-          this.logger.log(`[SessionsService] 🎧 Saved chronological full conversation to ${this.storageProviderLabel}: ${fullConversationAudioUrl} (${(fullFiles.full.length / 1024).toFixed(1)} KB)`);
+          fullConversationAudioUrl = this.recordingEndpointUrl(validSessionId, 'full');
+          this.logger.log(`[SessionsService] 🎧 Saved chronological full conversation to ${this.storageProviderLabel}: ${path} (${(fullFiles.full.length / 1024).toFixed(1)} KB)`);
         } else {
           this.logger.warn(`Could not upload full conversation: ${err.message}`);
         }
@@ -796,8 +778,8 @@ export class SessionsService {
   }
 
   /**
-   * URL for a recording that is resolved when it is requested (302 to the real file), for
-   * places that build URLs without knowing which format a session was stored in.
+   * The only URL ever given out for a recording. The endpoint checks a signature and sends the file
+   * itself, so the storage address stays on the server and the bucket needs no public access.
    */
   recordingEndpointUrl(
     sessionId: string,
@@ -808,38 +790,6 @@ export class SessionsService {
     const base = (process.env.PUBLIC_API_URL || 'https://api.speakwithmaya.com').replace(/\/+$/, '');
     const q = type === 'turn' ? `type=turn&speaker=${speaker}&index=${index}` : `type=${type}`;
     return `${base}/v1/sessions/${toValidUuid(sessionId)}/recording-audio?${q}`;
-  }
-
-  async getRecordingAudioUrl(
-    sessionId: string,
-    type: 'full' | 'user' | 'model' | 'turn' = 'full',
-    speaker: 'user' | 'model' = 'user',
-    index: number = 0,
-  ): Promise<string | null> {
-    if (!this.supabase) return null;
-    const validSessionId = toValidUuid(sessionId);
-
-    // 1. In-memory URLs from this process's recent saves
-    const rec = this.sessionRecordingsMap.get(validSessionId) || this.sessionRecordingsMap.get(sessionId);
-    if (type === 'full' && rec?.fullConversationAudioUrl?.startsWith('http')) {
-      return rec.fullConversationAudioUrl;
-    }
-    if (type === 'turn' && speaker === 'user') {
-      const turnMap = this.sessionTurnAudioMap.get(validSessionId) || this.sessionTurnAudioMap.get(sessionId);
-      const url = turnMap?.get(index);
-      if (url && url.startsWith('http')) return url;
-    }
-
-    // 2. Whatever is actually stored (.webm or legacy .wav)
-    const path = await this.resolveRecordingPath(sessionId, type, speaker, index);
-    if (!path) return null;
-    try {
-      const { data: pubData } = this.supabase.storage.from('session-recordings').getPublicUrl(path);
-      if (pubData?.publicUrl && pubData.publicUrl.startsWith('http')) return pubData.publicUrl;
-    } catch (e: any) {
-      this.logger.debug(`Could not resolve recording URL for ${path}: ${e?.message}`);
-    }
-    return null;
   }
 
   async downloadRecordingBuffer(
@@ -925,10 +875,7 @@ export class SessionsService {
           this.uploadedTurnClips.set(validSessionId, uploaded);
         }
         uploaded.add(`${speaker}:${turnIdx}`);
-        const { data: turnPub } = this.supabase.storage
-          .from('session-recordings')
-          .getPublicUrl(turnFilePath);
-        const turnUrl = (turnPub?.publicUrl || '').replace(/cl+fjfhdsjwkzgxwoolgp/g, 'clfjfhdsjwkzgxwoolgp');
+        const turnUrl = this.recordingEndpointUrl(validSessionId, 'turn', speaker, turnIdx);
         if (speaker === 'user') {
           let map = this.sessionTurnAudioMap.get(validSessionId);
           if (!map) {
@@ -2179,71 +2126,30 @@ ${memoryPart}`;
     return [{ functionDeclarations: functions }];
   }
 
-  async validateUser(token: string): Promise<string> {
-    if (!token) {
-      throw new UnauthorizedException('Authentication token is required');
+  /**
+   * Refuses a session that belongs to another learner. A session nobody owns yet is allowed: a call's
+   * row can be written a moment after the app reports on it.
+   */
+  async assertSessionOwner(sessionId: string, userId: string): Promise<void> {
+    const id = toValidUuid(sessionId);
+    let owner = (this.activeSessions.get(id) || this.activeSessions.get(sessionId))?.userId;
+    if (!owner && this.supabase) {
+      const { data, error } = await this.supabase.from('sessions').select('user_id').eq('id', id).maybeSingle();
+      if (error) throw new ServiceUnavailableException('Could not check this session. Please try again.');
+      owner = data?.user_id || undefined;
     }
+    if (owner && owner !== userId) throw new NotFoundException('Session not found');
+  }
 
-    const clean = token.replace(/^Bearer\s+/i, '').trim();
-
-    // 1. Check signed HMAC-SHA256 JWT issued by Maya Auth
-    const parts = clean.split('.');
-    if (parts.length === 3) {
-      const [header, payload, signature] = parts;
-      if (hasValidTokenSignature(header, payload, signature)) {
-        try {
-          const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
-          if (decoded.sub && (!decoded.exp || Math.floor(Date.now() / 1000) <= decoded.exp)) {
-            return decoded.sub;
-          }
-        } catch {
-          this.logger.debug('Malformed signed JWT payload');
-        }
-      }
-    }
-
-    // 2. If Supabase client is available, verify Supabase Auth JWT
-    if (this.supabase) {
-      try {
-        const { data, error } = await this.supabase.auth.getUser(clean);
-        if (data?.user?.id) {
-          return data.user.id;
-        }
-      } catch (err) {
-        this.logger.debug(`Supabase token verification check failed: ${err}`);
-      }
-    }
-
-    // 3. Fallback for base64 JSON payload
+  /** Whether an id from the app is a real published roadmap level (roleplay calls are not billed). */
+  async isRoadmapLevel(levelId: unknown): Promise<boolean> {
+    if (typeof levelId !== 'string' || !levelId || !this.roadmapService) return false;
     try {
-      const decoded = JSON.parse(Buffer.from(clean, 'base64').toString('utf-8'));
-      if (decoded && decoded.sub) {
-        return decoded.sub;
-      }
-    } catch {}
-
-    // 4. If standard UUID passed directly
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)) {
-      return clean;
+      const level = await this.roadmapService.getLevelById(levelId);
+      return level.isPublished !== false && !level.id.startsWith('sys_');
+    } catch {
+      return false;
     }
-
-    // 5. Parse standard JWT token payload if parts length was 3
-    if (parts.length === 3) {
-      try {
-        const decoded = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8'));
-        if (decoded?.sub && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(decoded.sub)) {
-          return decoded.sub;
-        }
-      } catch {}
-    }
-
-    // 6. If anon key, dev token, or test environment, resolve active profile from profiles table
-    const activeUserId = await this.getActiveProfileId();
-    if (activeUserId) {
-      return activeUserId;
-    }
-
-    throw new UnauthorizedException('Invalid or expired authentication token. Please sign in to your Maya account.');
   }
 
   async enrichRoadmapDto(dto: CreateSessionTokenDto, userId?: string): Promise<void> {
@@ -2292,13 +2198,13 @@ ${memoryPart}`;
           if ((!dto.practicePoints || dto.practicePoints.length === 0) && level.practicePoints?.length) {
             dto.practicePoints = level.practicePoints;
           }
-          if (!dto.canonicalContent && level.canonicalContent) {
+          if (level.canonicalContent) {
             dto.canonicalContent = level.canonicalContent;
           }
           if (!dto.passingScorePercent && level.passingScorePercent) {
             dto.passingScorePercent = level.passingScorePercent;
           }
-          if (!dto.scenarioPrompt && level.scenarioPrompt) {
+          if (level.scenarioPrompt) {
             dto.scenarioPrompt = level.scenarioPrompt;
           }
           if (!dto.openingMode && level.openingMode) {

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { LiveGateway, computeSessionLimit } from './live.gateway';
-import { SessionsService } from '../sessions/sessions.service';
-import { CreateSessionTokenDto } from '../sessions/dto/session.dto';
+import { LiveGateway, computeSessionLimit } from './live.gateway.js';
+import { SessionsService } from '../sessions/sessions.service.js';
+import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
 
 describe('computeSessionLimit', () => {
   it('uses the picked duration when the balance covers it', () => {
@@ -58,7 +58,7 @@ describe('LiveGateway wrap-up notice dispatch', () => {
   });
 
   it('uses a plain goodbye when the student tapped end call', () => {
-    const state = makeState({ wrapupReason: 'minutes_exhausted', disconnectReason: 'user_ended_call' });
+    const state = makeState({ wrapupReason: 'minutes_exhausted', disconnectReason: 'user_ended_call', hasUserSpoken: true, userTurnCount: 5 });
     gateway.dispatchWrapupNotice(state, 'client');
     expect(sentText(state)).toContain('chose to end the call');
     expect(sentText(state)).not.toContain('MINUTES NOTICE');

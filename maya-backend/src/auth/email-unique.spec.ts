@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import {
@@ -10,6 +10,9 @@ import {
   isValidEmail,
   normalizeEmail,
 } from './email-address-change.js';
+
+beforeAll(() => vi.stubEnv('JWT_SECRET', 'test-secret-not-real'));
+afterAll(() => vi.unstubAllEnvs());
 
 describe('email helpers', () => {
   it('one inbox is one address: case and spaces ignored', () => {

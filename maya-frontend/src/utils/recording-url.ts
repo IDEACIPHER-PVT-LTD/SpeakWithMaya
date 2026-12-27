@@ -40,6 +40,8 @@ export function playableRecordingUrl(url: string | null | undefined): string {
   const m = STORED_WEBM.exec(url);
   if (!m) return url; // legacy .wav or something else: already playable
   const [, sessionId, full, speaker, index] = m;
+  // Keeps the server's signature: the endpoint refuses unsigned links
+  const signed = (url.split('?')[1] || '').split('&').filter((p) => /^(exp|sig)=/.test(p));
   const q = full ? 'type=full' : `type=turn&speaker=${speaker}&index=${index}`;
-  return `${getBackendBaseUrl()}/v1/sessions/${sessionId}/recording-audio?${q}&format=wav`;
+  return `${getBackendBaseUrl()}/v1/sessions/${sessionId}/recording-audio?${[q, 'format=wav', ...signed].join('&')}`;
 }

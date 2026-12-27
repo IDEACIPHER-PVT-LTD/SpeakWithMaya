@@ -23,7 +23,7 @@ import {
   pcmBytesToInt16,
   type ImaAdpcmState,
 } from './ima-adpcm.js';
-import { isAllowedOrigin } from '../realtime/events.gateway.js';
+import { isAllowedOrigin } from '../common/allowed-origins.js';
 import type { IncomingMessage } from 'http';
 import { hasUnlimitedMinutes } from '../billing/plan-rules.js';
 import { MAX_IDLE_FOLLOW_UPS, resolveTurnProfile, serverTurnGraceMs, type TurnTakingProfile } from './turn-taking.js';
@@ -1170,8 +1170,6 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
           clearTimeout(state.startDeadlineTimer);
           state.startDeadlineTimer = null;
         }
-        this.bindAndRestorePersistentSessionState(client, state);
-
         // Every live call needs a signed-in account (product decision 2026-12-05). Without a token
         // the call used to start anyway and was billed to whichever profile was updated last.
         if (!message.accessToken) {
@@ -1203,8 +1201,29 @@ export class LiveGateway implements OnGatewayConnection, OnGatewayDisconnect {
             client.close(1008, 'Invalid session token');
             return;
           }
+          // Before any state for this id is touched: joining a session closes its other socket
+          try {
+            await this.sessionsService.assertSessionOwner(state.sessionId, userId);
+          } catch (ownerErr: any) {
+            this.logger.warn(`[${state.sessionId}] ⛔ Rejecting live session for ${userId}: ${ownerErr?.message}`);
+            state.disconnectReason = 'not_session_owner';
+            this.safeSendToClient(
+              state,
+              JSON.stringify({ type: 'error', message: 'This call could not be continued. Please start a new one.' }),
+            );
+            client.close(1008, 'Session not available');
+            return;
+          }
+          if (this.isSocketGone(client)) return;
           resolvedUserId = userId;
           state.userId = userId;
+          this.bindAndRestorePersistentSessionState(client, state);
+          // Roleplay calls are not billed, so the level must exist; anything else is a normal call
+          if (dto.roadmapLevelId && !(await this.sessionsService.isRoadmapLevel(dto.roadmapLevelId))) {
+            this.logger.warn(`[${state.sessionId}] Unknown roadmap level; treating as a normal call`);
+            this.addSessionLog(state, 'unknown_roadmap_level');
+            dto.roadmapLevelId = undefined;
+          }
           // One live call per account: two calls at once could together use more than the balance
           const otherCalls = this.endOtherActiveCallsForUser(client, state, userId);
           try {

@@ -19,6 +19,7 @@ import { fontStyle } from '@/theme/fonts';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { playOtherButtonSound } from '@/services/sound/sound-service';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
+import { getAuthHeaders } from '@/services/supabase';
 import { getLatestSessionReport } from '@/utils/session-report-store';
 
 const RATING_LABELS = ['Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
@@ -148,16 +149,16 @@ export default function SessionReviewScreen() {
 
       if (targetSessionId) {
         // Fire-and-forget review logging to backend
-        fetch(`${backendBaseUrl}/v1/sessions/review`, {
+        void getAuthHeaders().then((headers) => fetch(`${backendBaseUrl}/v1/sessions/review`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             sessionId: targetSessionId,
             rating,
             feedback: feedbackText.trim(),
             roadmapLevelId: params.roadmapLevelId,
           }),
-        }).catch(() => {});
+        })).catch(() => {});
       }
     } catch {
       // Graceful fallback

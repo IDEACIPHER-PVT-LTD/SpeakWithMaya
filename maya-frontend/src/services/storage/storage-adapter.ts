@@ -164,7 +164,7 @@ export const SecureTokenStorage = {
         if (typeof document !== 'undefined') {
           const expires = new Date();
           expires.setDate(expires.getDate() + 30);
-          document.cookie = `${key}=${encodeURIComponent(token)}; expires=${expires.toUTCString()}; path=/; SameSite=Lax`;
+          document.cookie = `${key}=${encodeURIComponent(token)}; expires=${expires.toUTCString()}; path=/; SameSite=Lax${window.location.protocol === 'https:' ? '; Secure' : ''}`;
         }
         await AppStorage.setItem(key, token);
         return;

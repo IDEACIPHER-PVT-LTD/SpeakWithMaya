@@ -353,10 +353,5 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
     console.warn('[getAuthHeaders] Error retrieving session:', err);
   }
 
-  // 3. Fallback to publishable/anon key
-  if (supabaseAnonKey) {
-    headers['Authorization'] = `Bearer ${supabaseAnonKey}`;
-  }
-
   return headers;
 }

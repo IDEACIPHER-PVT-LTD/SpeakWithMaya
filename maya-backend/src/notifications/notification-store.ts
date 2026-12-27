@@ -21,7 +21,6 @@ export interface LearnerProfileFacts {
   /** profiles.minutes_reset_at: end of the current period (rolling 24h for Starter, 30d for Premium). */
   periodEnd: Date | null;
   allowanceMinutes?: number | null;
-  usedMinutes?: number | null;
 }
 
 export interface SubscriptionFactsRow {

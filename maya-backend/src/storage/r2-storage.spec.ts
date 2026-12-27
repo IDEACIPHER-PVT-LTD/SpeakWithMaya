@@ -56,3 +56,18 @@ describe('CloudflareR2StorageAdapter shared-bucket mode', () => {
     expect((await a.createBucket('session-recordings')).error).toBeNull();
   });
 });
+
+describe('lesson audio stays in Supabase storage', () => {
+  it('gives lesson audio a public API address and keeps recordings in R2', () => {
+    const lessonStorage = {
+      from: (name: string) => ({
+        getPublicUrl: (p: string) => ({ data: { publicUrl: `http://127.0.0.1:8000/storage/v1/object/public/${name}/${p}` } }),
+      }),
+    };
+    const a = new CloudflareR2StorageAdapter({ accountId: 'a', accessKeyId: 'k', secretAccessKey: 's', bucketName: 'b', lessonStorage });
+    expect(a.from('roadmap-audio').getPublicUrl('l1_en.wav').data.publicUrl).toBe(
+      'https://api.speakwithmaya.com/storage/v1/object/public/roadmap-audio/l1_en.wav',
+    );
+    expect(a.from('session-recordings')).toBeInstanceOf(R2BucketClient);
+  });
+});

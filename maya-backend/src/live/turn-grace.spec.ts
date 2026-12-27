@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WebSocket } from 'ws';
-import { LiveGateway } from './live.gateway';
-import { SessionsService } from '../sessions/sessions.service';
-import { CreateSessionTokenDto } from '../sessions/dto/session.dto';
+import { LiveGateway } from './live.gateway.js';
+import { SessionsService } from '../sessions/sessions.service.js';
+import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
 import { resolveTurnProfile, serverTurnGraceMs } from './turn-taking.js';
 
 function makeMockSocket() {

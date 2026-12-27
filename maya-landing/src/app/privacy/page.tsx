@@ -174,6 +174,9 @@ export default function PrivacyPage() {
               <p>
                 We retain your account data for as long as your account remains active. If an account is inactive for more than twelve (12) months without an active subscription, or upon explicit deletion request, personal identifiers and conversation transcripts are permanently purged.
               </p>
+              <p>
+                When an account is deleted, we keep a record of each payment (amount, date, plan, status, and the PayHere order and payment numbers) with the learner&apos;s name, phone number and card details removed, for our accounts and tax and to handle payment disputes and refunds. We also keep a note that the account was deleted and when, without a name or phone number, and a one-way code made from the phone number that only records which one-time offers (such as an introductory price or a free pass) have already been used, so they cannot be claimed again with a new account. The code cannot be turned back into the phone number.
+              </p>
             </section>
 
             {/* Section 9 */}

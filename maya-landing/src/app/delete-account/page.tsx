@@ -97,8 +97,8 @@ export default function DeleteAccountPage() {
               <ul className="list-disc pl-6 space-y-1.5 text-[#475569]">
                 <li>Your profile: mobile number, name, language and level settings.</li>
                 <li>Your practice history: calls, recordings, transcripts, grammar corrections and feedback.</li>
-                <li>Your progress: roadmap levels, minutes used and usage records.</li>
-                <li>Your subscription and order records held by SpeakwithMaya.</li>
+                <li>Your progress: roadmap levels and minutes used.</li>
+                <li>Your subscription, and everything in your payment records that identifies you (see below).</li>
                 <li>Your sign-in and phone verification records.</li>
               </ul>
               <p>Deletion is permanent. A deleted account cannot be restored.</p>
@@ -113,7 +113,19 @@ export default function DeleteAccountPage() {
                   Encrypted daily backups of our database may still hold a copy for up to 7 days, until those backups expire. They are not used for anything else.
                 </li>
                 <li>
-                  Payment records held by PayHere and by your mobile operator, under their own rules and the law. We never store your card details.
+                  A record of each payment you made: amount, date, plan, whether it went through, and the PayHere order and payment numbers. Your name, phone number and card details are removed from it. We keep these for our accounts and tax, and to handle payment disputes and refunds.
+                </li>
+                <li>
+                  A note that your account was deleted, and when. It does not include your name or phone number.
+                </li>
+                <li>
+                  A one-way code made from your phone number, which cannot be turned back into the number. It only records which one-time offers (such as the introductory price or a free pass) that number has already used, so they cannot be claimed again with a new account.
+                </li>
+                <li>
+                  Call-cost figures we use for our own accounts, with nothing linking them to you.
+                </li>
+                <li>
+                  Payment records held by PayHere and by your mobile operator, under their own rules and the law.
                 </li>
                 <li>
                   Information we must keep for fraud prevention, security or a legal requirement, only for as long as that requirement lasts.

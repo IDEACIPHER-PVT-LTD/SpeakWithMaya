@@ -3,6 +3,7 @@ import { OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway } from '@nes
 import type { IncomingMessage } from 'http';
 import type { WebSocket } from 'ws';
 import { AuthService } from '../auth/auth.service.js';
+import { isAllowedOrigin } from '../common/allowed-origins.js';
 import { EventsService } from './events.service.js';
 
 /** Unauthenticated sockets are closed after this long. */
@@ -25,24 +26,6 @@ const CLOSE = {
   restarting: 1012, // "Service Restart": clients reconnect with jitter
   badMessage: 1009,
 };
-
-/** Same origins as the HTTP CORS allowlist (main.ts). Native apps send no Origin header. */
-export function isAllowedOrigin(origin: string | undefined): boolean {
-  if (!origin) return true;
-  return (
-    [
-      'https://admin.speakwithmaya.com',
-      'https://speakwithmaya.com',
-      'https://www.speakwithmaya.com',
-    ].includes(origin) ||
-    origin.endsWith('.speakwithmaya.com') ||
-    origin.includes('azurecontainerapps.io') ||
-    origin.includes('azurewebsites.net') ||
-    origin.includes('localhost') ||
-    origin.includes('127.0.0.1') ||
-    /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(origin)
-  );
-}
 
 interface ClientState {
   userId?: string;

@@ -311,9 +311,11 @@ describe('SupabaseNotificationStore Phase 3 reads', () => {
 
 describe('SupabaseNotificationStore Part B facts', () => {
   it('learnerFacts maps profiles', async () => {
-    const { db } = fakeDb({ data: [{ id: 'u1', created_at: '2026-12-01T00:00:00Z', plan_tier: 'premium', plan_status: 'canceled', minutes_reset_at: '2026-12-15T00:00:00Z' }], error: null });
+    const { db, calls } = fakeDb({ data: [{ id: 'u1', created_at: '2026-12-01T00:00:00Z', plan_tier: 'premium', plan_status: 'canceled', minutes_reset_at: '2026-12-15T00:00:00Z' }], error: null });
     const m = await new SupabaseNotificationStore(db).learnerFacts(['u1']);
-    expect(m.get('u1')).toEqual({ signupAt: new Date('2026-12-01T00:00:00Z'), tier: 'premium', planStatus: 'canceled', periodEnd: new Date('2026-12-15T00:00:00Z') });
+    // Only columns that exist: one unknown name fails the whole scheduler run
+    expect(calls).toContainEqual(['select', ['id, created_at, plan_tier, plan_status, minutes_reset_at, monthly_minutes_allowance']]);
+    expect(m.get('u1')).toEqual({ signupAt: new Date('2026-12-01T00:00:00Z'), tier: 'premium', planStatus: 'canceled', periodEnd: new Date('2026-12-15T00:00:00Z'), allowanceMinutes: null });
   });
 
   it('subscriptionFacts keeps the newest subscription per learner', async () => {

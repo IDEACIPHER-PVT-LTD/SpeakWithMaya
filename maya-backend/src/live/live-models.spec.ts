@@ -73,7 +73,7 @@ describe('LiveGateway canary fallback', () => {
 
   function setup() {
     vi.useFakeTimers();
-    const gateway: any = new LiveGateway(new SessionsService(), {} as any);
+    const gateway: any = new LiveGateway(new SessionsService(), { getAppConfig: async () => null } as any);
     const client: any = { readyState: WebSocket.OPEN, bufferedAmount: 0, send: vi.fn(), close: vi.fn() };
     const dto = new CreateSessionTokenDto();
     dto.languageMode = 'english';
