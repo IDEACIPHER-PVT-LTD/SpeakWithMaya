@@ -55,7 +55,7 @@ import { IdeamartSmsProvider } from './sms/ideamart-sms.provider.js';
 import { TelcoSubscriptionService } from './sms/telco-subscription.service.js';
 import type { UpdateAppConfigDto } from './dto/auth.dto.js';
 import { isMissingFunctionError } from '../common/supabase-rpc.js';
-import { hasValidTokenSignature, signTokenParts } from '../common/token-signature.js';
+import { hasValidTokenSignature, signTokenParts, tokenSecret } from '../common/token-signature.js';
 import { checkAdminCredentials, isValidAdminToken } from './admin-credentials.js';
 import { paginateArray, pageWindow, readPage, type PageRequest } from '../common/pagination.js';
 import { computeXpByUser, levelForXp, practiceXp, XP_RULES } from '../common/xp-calculator.js';
@@ -63,6 +63,7 @@ import { EventsService } from '../realtime/events.service.js';
 import { addTourSeen, normalizeToursSeen } from './tours-seen.js';
 import { PlanCatalogService } from '../billing/plan-catalog.service.js';
 import { STARTER_HINTS_PER_CALL } from '../billing/plan-rules.js';
+import { INTRO_OFFER, hasUsedOffer, promoOffer, readOfferMarkerSecret, recordUsedOffers } from '../billing/offer-markers.js';
 
 export interface UserProfileData {
   id: string;
@@ -106,7 +107,8 @@ export interface UserProfileData {
   last_payment_failure_reason?: string | null;
 }
 
-const OTP_SECRET_SALT = process.env.OTP_SALT || 'maya_ai_secure_otp_salt_2026';
+/** Mixed into OTP hashes. No built-in value: the old one was readable in the source. */
+const otpSalt = () => process.env.OTP_SALT || tokenSecret();
 
 export interface TestAccountItem {
   id: string;
@@ -362,7 +364,7 @@ export class AuthService {
   private hashOtp(code: string, phone: string): string {
     return crypto
       .createHash('sha256')
-      .update(`${phone}:${code}:${OTP_SECRET_SALT}`)
+      .update(`${phone}:${code}:${otpSalt()}`)
       .digest('hex');
   }
 
@@ -745,6 +747,22 @@ export class AuthService {
       );
     }
 
+    // Use up one attempt before checking the code. The update only matches if nobody else used this
+    // attempt first, so guesses sent at the same time cannot share one.
+    const { data: attemptRows, error: attemptError } = await this.supabase
+      .from('phone_verifications')
+      .update({ attempts: attempts + 1, updated_at: new Date().toISOString() })
+      .eq('id', record.id)
+      .eq('attempts', attempts)
+      .select('id');
+    if (attemptError) {
+      this.logger.error(`Could not record the OTP attempt: ${attemptError.message}`);
+      throw new InternalServerErrorException('Database verification lookup failed.');
+    }
+    if (!attemptRows || attemptRows.length === 0) {
+      throw new HttpException('Please wait a moment and try the code again.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+
     // 4. Verify code via Telco Gateway or local hash
     let rawSubscriberId: string | null = null;
     let telcoProvider: 'ideamart' | 'mspace' | null = null;
@@ -773,14 +791,7 @@ export class AuthService {
       // Verify code hash match for SMSAPI
       const computedHash = this.hashOtp(code, phone);
       if (computedHash !== record.otp_hash) {
-        const newAttempts = attempts + 1;
-        const remaining = maxAttempts - newAttempts;
-
-        // Update attempt count in database
-        await this.supabase
-          .from('phone_verifications')
-          .update({ attempts: newAttempts, updated_at: new Date().toISOString() })
-          .eq('id', record.id);
+        const remaining = maxAttempts - (attempts + 1);
 
         if (remaining <= 0) {
           throw new HttpException(
@@ -1229,6 +1240,7 @@ export class AuthService {
     const tokenHash = crypto.createHash('sha256').update(clean).digest('hex');
     const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
     this.revokedTokens.set(tokenHash, Date.now() + thirtyDaysMs);
+    this.storeRevokedToken(tokenHash, Date.now() + thirtyDaysMs);
 
     // Prune expired blacklist entries if map grows
     if (this.revokedTokens.size > 5000) {
@@ -1241,6 +1253,39 @@ export class AuthService {
     }
 
     return { success: true };
+  }
+
+  /** Keeps a logout across restarts. Best effort: this process already refuses the token. */
+  private storeRevokedToken(tokenHash: string, expiresAtMs: number): void {
+    void (async () => {
+      const { error } = await this.supabase
+        .from('revoked_tokens')
+        .upsert({ token_hash: tokenHash, expires_at: new Date(expiresAtMs).toISOString() });
+      if (error) this.logger.warn(`Could not store the logout: ${error.message}`);
+    })().catch((e: any) => this.logger.warn(`Could not store the logout: ${e?.message}`));
+  }
+
+  /** Loads logouts made before this process started. */
+  async loadRevokedTokens(): Promise<void> {
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await this.supabase
+        .from('revoked_tokens')
+        .select('token_hash, expires_at')
+        .gt('expires_at', new Date().toISOString())
+        .order('token_hash')
+        .range(from, from + pageSize - 1);
+      if (error) {
+        this.logger.warn(`Could not load earlier logouts: ${error.message}`);
+        return;
+      }
+      for (const row of data || []) this.revokedTokens.set(row.token_hash, new Date(row.expires_at).getTime());
+      if (!data || data.length < pageSize) return;
+    }
+  }
+
+  async onApplicationBootstrap(): Promise<void> {
+    await this.loadRevokedTokens().catch((e: any) => this.logger.warn(`Could not load earlier logouts: ${e?.message}`));
   }
 
   /**
@@ -1358,21 +1403,14 @@ export class AuthService {
   }
 
   /**
-   * Returns the most recently active or updated user profile from Supabase.
+   * The phone number is the login, so it only changes through an SMS code. Saving an unverified one
+   * let an account claim a number before its real owner signed up.
    */
-  async getActiveProfile(): Promise<UserProfileData | null> {
-    if (!this.supabase) return null;
-    try {
-      const { data } = await this.supabase
-        .from('profiles')
-        .select('*')
-        .order('updated_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      return (data as UserProfileData) || null;
-    } catch {
-      return null;
-    }
+  private async assertPhoneUnchanged(userId: string, phoneInput: string): Promise<void> {
+    const { data } = await this.supabase.from('profiles').select('phone_number').eq('id', userId).maybeSingle();
+    const current = (data as { phone_number?: string | null } | null)?.phone_number || '';
+    if (this.normalizePhoneNumber(phoneInput.trim()) === this.normalizePhoneNumber(current)) return;
+    throw new BadRequestException('Your phone number is your login and cannot be changed here. Please contact support.');
   }
 
   /**
@@ -1386,7 +1424,7 @@ export class AuthService {
 
     if (dto.displayName !== undefined) updates.display_name = dto.displayName.trim();
     if (dto.phoneNumber !== undefined && dto.phoneNumber.trim()) {
-      updates.phone_number = this.normalizePhoneNumber(dto.phoneNumber.trim());
+      await this.assertPhoneUnchanged(userId, dto.phoneNumber);
     }
     if (dto.nativeLanguage !== undefined) updates.native_language = dto.nativeLanguage;
     if (dto.level !== undefined) updates.level = dto.level;
@@ -4031,49 +4069,11 @@ export class AuthService {
   }
 
   /**
-   * Admin: Retrieve all registered test accounts with auto-heal from profiles
+   * Admin: the registered test accounts. These sign in without an SMS code, so only an admin adds them.
    */
   async getTestAccounts(): Promise<TestAccountItem[]> {
     const config = await this.getAppConfig();
     const testAccounts: TestAccountItem[] = [...(config.testAccounts || [])];
-
-    // Auto-heal: If profiles have accounts with unlimited allowance (>= 9000 mins) not yet in testAccounts, sync them
-    if (this.supabase) {
-      try {
-        const { data: unlimitedProfiles } = await this.supabase
-          .from('profiles')
-          .select('id, phone_number, display_name, plan_tier, minutes_balance, created_at')
-          .or('monthly_minutes_allowance.gte.9000,minutes_balance.gte.9000');
-
-        if (unlimitedProfiles && unlimitedProfiles.length > 0) {
-          let hasNew = false;
-          for (const p of unlimitedProfiles) {
-            const cleanDigits = (p.phone_number || '').replace(/\D/g, '');
-            const exists = testAccounts.some(
-              (t) => (t.phoneNumber || '').replace(/\D/g, '') === cleanDigits,
-            );
-            if (!exists && cleanDigits.length >= 9) {
-              testAccounts.push({
-                id: p.id,
-                name: p.display_name || 'Test Student',
-                phoneNumber: p.phone_number,
-                plan: 'unlimited',
-                minutesBalance: p.minutes_balance || 9999,
-                createdAt: p.created_at || new Date().toISOString(),
-              });
-              hasNew = true;
-            }
-          }
-
-          if (hasNew) {
-            await this.updateAppConfig({ testAccounts });
-            this.logger.log(`[Test Accounts] Auto-healed and synced ${testAccounts.length} test accounts from profiles.`);
-          }
-        }
-      } catch (err: any) {
-        this.logger.warn(`Could not auto-heal test accounts from profiles: ${err?.message}`);
-      }
-    }
 
     return testAccounts;
   }
@@ -4237,7 +4237,7 @@ export class AuthService {
     const { data: profile, error: pErr } = await this.supabase
       .from('profiles')
       .select(
-        'id, phone_number, display_name, plan_tier, plan_status, billing_cycle, monthly_minutes_allowance, minutes_balance, telco_subscriber_id, telco_provider',
+        'id, phone_number, display_name, plan_tier, plan_status, billing_cycle, monthly_minutes_allowance, minutes_balance, telco_subscriber_id, telco_provider, intro_offer_used_at, migrated_from_plan',
       )
       .eq('id', userId)
       .maybeSingle();
@@ -4356,6 +4356,13 @@ export class AuthService {
       }
     }
 
+    // 2c. One-time offers stay one-time: before the subscriptions, claims and profile go, keep a
+    //     hashed marker of the offers this number used (see billing/offer-markers.ts). Never fails
+    //     the deletion. Admin test accounts are skipped so the team can test offers again.
+    if (!isTestAccount) {
+      await this.recordOfferMarkersBeforeDelete(userId, profile);
+    }
+
     // 3. Clean up child records across all dependent tables
     try {
       const { data: userSessions } = await this.supabase
@@ -4455,6 +4462,42 @@ export class AuthService {
       unsubscribedTelco,
       unsubscribedPayhere,
     };
+  }
+
+  /** The offers a learner used, written as hashed markers before their account is deleted. */
+  private async recordOfferMarkersBeforeDelete(
+    userId: string,
+    profile: { phone_number?: string | null; intro_offer_used_at?: string | null; migrated_from_plan?: string | null },
+  ): Promise<void> {
+    const secret = readOfferMarkerSecret(this.configService);
+    if (!secret) {
+      this.logger.warn('[AccountDelete] OFFER_MARKER_SECRET is not set: one-time offers are not remembered after deletion.');
+      return;
+    }
+    try {
+      const offers: string[] = [];
+      let usedIntro = Boolean(profile.intro_offer_used_at || profile.migrated_from_plan);
+      if (!usedIntro) {
+        const { data: paidSubs } = await this.supabase
+          .from('subscriptions')
+          .select('id')
+          .eq('user_id', userId)
+          .gt('installments_paid', 0)
+          .limit(1);
+        usedIntro = Array.isArray(paidSubs) && paidSubs.length > 0;
+      }
+      if (usedIntro) offers.push(INTRO_OFFER);
+
+      const { data: claims } = await this.supabase.from('promotion_claims').select('promo_code').eq('user_id', userId);
+      for (const c of (claims || []) as Array<{ promo_code?: string | null }>) {
+        if (c.promo_code) offers.push(promoOffer(c.promo_code));
+      }
+
+      const n = await recordUsedOffers(this.supabase, secret, profile.phone_number || '', offers);
+      if (n > 0) this.logger.log(`[AccountDelete] Kept ${n} one-time offer marker(s) for ${userId}`);
+    } catch (err: any) {
+      this.logger.warn(`[AccountDelete] Could not keep one-time offer markers for ${userId}: ${err?.message}`);
+    }
   }
 
   /**
@@ -5322,6 +5365,10 @@ export class AuthService {
     if (claims && claims.length > 0) {
       return { available: false, alreadyClaimed: true, reason: 'already_claimed' };
     }
+    // Claimed with this number on an account that was since deleted
+    if (await hasUsedOffer(this.supabase, readOfferMarkerSecret(this.configService), profile.phone_number || '', promoOffer(normalizedPromo))) {
+      return { available: false, alreadyClaimed: true, reason: 'already_claimed' };
+    }
 
     // Check campaign validity window from DB or local seed
     let campaign: any = null;
@@ -5338,23 +5385,36 @@ export class AuthService {
       campaign = this.localCampaigns.find((c) => c.id === normalizedPromo);
     }
 
-    if (campaign) {
-      if (campaign.status && campaign.status !== 'active') {
-        return { available: false, reason: 'campaign_inactive' };
-      }
-      if (campaign.end_date && new Date(campaign.end_date).getTime() < Date.now()) {
-        return { available: false, reason: 'campaign_expired' };
-      }
-      if (campaign.endDate && new Date(campaign.endDate).getTime() < Date.now()) {
-        return { available: false, reason: 'campaign_expired' };
-      }
-    }
+    const refusal = await this.promotionRefusal(campaign, profile);
+    if (refusal) return { available: false, reason: refusal };
 
-    return {
-      available: true,
-      alreadyClaimed: false,
-      campaign: campaign || { id: normalizedPromo, title: 'Outage Recovery Campaign' },
-    };
+    return { available: true, alreadyClaimed: false, campaign };
+  }
+
+  /** Why this learner cannot have this campaign, or null. A code with no campaign behind it is refused. */
+  private async promotionRefusal(campaign: any, profile: UserProfileData): Promise<string | null> {
+    if (!campaign) return 'campaign_not_found';
+    if (campaign.status !== 'active') return 'campaign_inactive';
+    const time = (v: any) => (v ? new Date(v).getTime() : NaN);
+    const now = Date.now();
+    if (time(campaign.start_date ?? campaign.startDate) > now) return 'campaign_not_started';
+    if (time(campaign.end_date ?? campaign.endDate) < now) return 'campaign_expired';
+
+    const tiers = campaign.target_tiers ?? campaign.targetTiers;
+    if (Array.isArray(tiers) && tiers.length > 0 && !tiers.includes(profile.plan_tier)) return 'not_eligible';
+    const joined = time((profile as any).created_at);
+    if (joined > time(campaign.user_created_before ?? campaign.userCreatedBefore)) return 'not_eligible';
+    if (joined < time(campaign.user_created_after ?? campaign.userCreatedAfter)) return 'not_eligible';
+
+    const maxClaims = Number(campaign.max_claims ?? campaign.maxClaims) || 0;
+    if (maxClaims > 0) {
+      const { count } = await this.supabase
+        .from('promotion_claims')
+        .select('id', { count: 'exact', head: true })
+        .eq('promo_code', campaign.id);
+      if ((count || 0) >= maxClaims) return 'campaign_full';
+    }
+    return null;
   }
 
   /**
@@ -5390,6 +5450,13 @@ export class AuthService {
     if (!claimsErr && existingClaims && existingClaims.length > 0) {
       alreadyClaimed = true;
     }
+    // Claimed with this number on an account that was since deleted
+    if (
+      !alreadyClaimed &&
+      (await hasUsedOffer(this.supabase, readOfferMarkerSecret(this.configService), profile.phone_number || '', promoOffer(normalizedPromo)))
+    ) {
+      alreadyClaimed = true;
+    }
 
     if (alreadyClaimed) {
       return {
@@ -5423,6 +5490,9 @@ export class AuthService {
       campaign = this.localCampaigns.find((c) => c.id === normalizedPromo);
     }
 
+    const refusal = await this.promotionRefusal(campaign, profile);
+    if (refusal) throw new BadRequestException('This promotion is not available.');
+
     const starterType =
       campaign?.starter_reward_type ||
       campaign?.starterRewardType ||
@@ -5437,68 +5507,36 @@ export class AuthService {
       campaign?.paid_reward_value || campaign?.paidRewardValue || 100,
     );
 
-    if (isStarter) {
-      if (starterType === 'pro_pass') {
-        rewardType = 'pro_pass';
-        rewardValue = starterVal;
-        const expiry = new Date(now.getTime() + starterDays * 24 * 60 * 60 * 1000);
-        expiresAt = expiry.toISOString();
-
-        await this.supabase
-          .from('profiles')
-          .update({
-            plan_tier: 'pro',
-            plan_status: 'trialing',
-            monthly_minutes_allowance: starterVal,
-            minutes_balance: starterVal,
-            minutes_reset_at: expiresAt,
-            active_promo_code: normalizedPromo,
-            last_comeback_at: now.toISOString(),
-          })
-          .eq('id', userId);
-
-        message = `${starterDays}-Day Pro Pass (${starterVal} Minutes) activated successfully! Enjoy your English practice.`;
-      } else {
-        rewardType = 'bonus_minutes';
-        rewardValue = starterVal;
-        const newAddon = (profile.add_on_minutes_balance || 0) + starterVal;
-        const newBalance = (profile.minutes_balance || 0) + starterVal;
-
-        await this.supabase
-          .from('profiles')
-          .update({
-            add_on_minutes_balance: newAddon,
-            minutes_balance: newBalance,
-            active_promo_code: normalizedPromo,
-            last_comeback_at: now.toISOString(),
-          })
-          .eq('id', userId);
-
-        message = `${starterVal} Free Minutes added directly to your account!`;
-      }
+    let profileUpdate: Record<string, any>;
+    if (isStarter && starterType === 'pro_pass') {
+      rewardValue = starterVal;
+      expiresAt = new Date(now.getTime() + starterDays * 24 * 60 * 60 * 1000).toISOString();
+      profileUpdate = {
+        plan_tier: 'pro',
+        plan_status: 'trialing',
+        monthly_minutes_allowance: starterVal,
+        minutes_balance: starterVal,
+        minutes_reset_at: expiresAt,
+      };
+      message = `${starterDays}-Day Pro Pass (${starterVal} Minutes) activated successfully! Enjoy your English practice.`;
     } else {
       rewardType = 'bonus_minutes';
-      rewardValue = paidVal;
-      const newAddonBalance = (profile.add_on_minutes_balance || 0) + paidVal;
-      const newMinutesBalance = (profile.minutes_balance || 0) + paidVal;
-
-      await this.supabase
-        .from('profiles')
-        .update({
-          add_on_minutes_balance: newAddonBalance,
-          minutes_balance: newMinutesBalance,
-          active_promo_code: normalizedPromo,
-          last_comeback_at: now.toISOString(),
-        })
-        .eq('id', userId);
-
-      message = `${paidVal} Free Non-Expiring Bonus Minutes added directly to your account!`;
+      rewardValue = isStarter ? starterVal : paidVal;
+      profileUpdate = {
+        add_on_minutes_balance: (profile.add_on_minutes_balance || 0) + rewardValue,
+        minutes_balance: (profile.minutes_balance || 0) + rewardValue,
+      };
+      message = isStarter
+        ? `${rewardValue} Free Minutes added directly to your account!`
+        : `${rewardValue} Free Non-Expiring Bonus Minutes added directly to your account!`;
     }
 
-    const claimRecord = {
+    // The claim is recorded before the reward: the unique index (052) lets only one of several
+    // requests sent at the same time through.
+    const { error: claimError } = await this.supabase.from('promotion_claims').insert({
       user_id: userId,
       promo_code: normalizedPromo,
-      campaign_name: 'Global Infrastructure Outage Recovery & Apology Campaign',
+      campaign_name: campaign.title || normalizedPromo,
       reward_type: rewardType,
       reward_value: rewardValue,
       original_tier: profile.plan_tier,
@@ -5506,16 +5544,32 @@ export class AuthService {
       expires_at: expiresAt,
       status: 'active',
       metadata: {
+        ...metadata,
         phone_number: profile.phone_number,
         display_name: profile.display_name,
-        ...metadata,
       },
-    };
+    });
+    if (claimError?.code === UNIQUE_VIOLATION) {
+      return {
+        success: true,
+        alreadyClaimed: true,
+        message: 'You have already claimed this promotion.',
+        profile: await this.getProfile(userId),
+      };
+    }
+    if (claimError) {
+      this.logger.error(`Could not record promotion claim: ${claimError.message}`);
+      throw new InternalServerErrorException('Could not claim this promotion. Please try again.');
+    }
 
-    try {
-      await this.supabase.from('promotion_claims').insert(claimRecord);
-    } catch (insertErr: any) {
-      this.logger.warn(`Could not insert into promotion_claims: ${insertErr?.message}`);
+    const { error: rewardError } = await this.supabase
+      .from('profiles')
+      .update({ ...profileUpdate, active_promo_code: normalizedPromo, last_comeback_at: now.toISOString() })
+      .eq('id', userId);
+    if (rewardError) {
+      await this.supabase.from('promotion_claims').delete().eq('user_id', userId).eq('promo_code', normalizedPromo);
+      this.logger.error(`Could not apply promotion reward: ${rewardError.message}`);
+      throw new InternalServerErrorException('Could not claim this promotion. Please try again.');
     }
 
     const updatedProfile = await this.getProfile(userId);

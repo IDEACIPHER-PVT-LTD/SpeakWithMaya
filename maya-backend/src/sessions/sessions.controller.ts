@@ -10,19 +10,26 @@ import {
   Res,
   UsePipes,
   UseGuards,
+  UseInterceptors,
+  Logger,
   ValidationPipe,
   UnauthorizedException,
   NotFoundException,
 } from '@nestjs/common';
 import { SessionsService } from './sessions.service.js';
 import { AuthGuard, AdminGuard, GetUser } from '../auth/index.js';
+import { isValidRecordingLink, SignRecordingLinksInterceptor } from '../common/recording-links.js';
 import { CreateSessionTokenDto, FinishSessionDto, QueryUsageDto, TranslateDto, GenerateHintDto, UseHintDto, AnalyzeSessionDto, SessionTtsDto, SessionReviewDto } from './dto/session.dto.js';
 
 @Controller('v1')
+@UseInterceptors(SignRecordingLinksInterceptor)
 export class SessionsController {
+  private readonly logger = new Logger(SessionsController.name);
+
   constructor(private readonly sessionsService: SessionsService) {}
 
   @Post('sessions/translate')
+  @UseGuards(AuthGuard)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async translate(
     @Body() dto: TranslateDto,
@@ -39,30 +46,40 @@ export class SessionsController {
   }
 
   @Post('sessions/hint')
+  @UseGuards(AuthGuard)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async getHint(
     @Body() dto: GenerateHintDto,
+    @GetUser('id') userId: string,
   ) {
+    if (dto.sessionId) await this.sessionsService.assertSessionOwner(dto.sessionId, userId);
     return this.sessionsService.generateHint(dto);
   }
 
   @Post('sessions/analyze')
+  @UseGuards(AuthGuard)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async analyzeSession(
     @Body() dto: AnalyzeSessionDto,
+    @GetUser('id') userId: string,
   ) {
+    if (dto.sessionId) await this.sessionsService.assertSessionOwner(dto.sessionId, userId);
     return this.sessionsService.analyzeSession(dto);
   }
 
   @Post('sessions/review')
+  @UseGuards(AuthGuard)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async saveReview(
     @Body() dto: SessionReviewDto,
+    @GetUser('id') userId: string,
   ) {
+    await this.sessionsService.assertSessionOwner(dto.sessionId, userId);
     return this.sessionsService.saveSessionReview(dto);
   }
 
   @Post('sessions/tts')
+  @UseGuards(AuthGuard)
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async getTtsAudio(
     @Body() dto: SessionTtsDto,
@@ -71,6 +88,7 @@ export class SessionsController {
   }
 
   @Get('sessions/tts')
+  @UseGuards(AuthGuard)
   async streamTtsAudio(
     @Query('text') text: string,
     @Res() res: any,
@@ -96,6 +114,9 @@ export class SessionsController {
     @Body() dto: CreateSessionTokenDto,
     @GetUser('id') userId: string,
   ) {
+    // Calls run through the live gateway, which meters them. A token lets the caller talk to Gemini
+    // directly, unmetered, so it stays off unless a development build needs it.
+    if (process.env.ALLOW_DIRECT_LIVE_TOKENS !== 'true') throw new NotFoundException();
     return this.sessionsService.createSessionToken(userId, dto);
   }
 
@@ -107,6 +128,7 @@ export class SessionsController {
     @Body() dto: FinishSessionDto,
     @GetUser('id') userId: string,
   ) {
+    await this.sessionsService.assertSessionOwner(sessionId, userId);
     return this.sessionsService.finishSession(sessionId, userId, dto);
   }
 
@@ -158,7 +180,8 @@ export class SessionsController {
     return this.sessionsService.getSessionDetail(sessionId);
   }
 
-  // Stream Session Recording Audio: 302 to the stored file (.webm, or legacy .wav), or with
+  // Only through a signed link (common/recording-links.ts): audio players cannot send a login header.
+  // Stream Session Recording Audio: the stored file (.webm, or legacy .wav), or with
   // format=wav a WAV conversion for browsers that cannot play WebM/Opus (iOS Safari < 17.4).
   @Get('sessions/:id/recording-audio')
   async streamRecordingAudio(
@@ -167,9 +190,14 @@ export class SessionsController {
     @Query('speaker') speaker: string,
     @Query('index') index: string,
     @Query('format') format: string,
+    @Query('exp') exp: string,
+    @Query('sig') sig: string,
     @Req() req: any,
     @Res() res: any,
   ) {
+    if (!isValidRecordingLink(sessionId, exp, sig)) {
+      throw new UnauthorizedException('This recording link has expired. Please open the session again.');
+    }
     const cleanType = (['full', 'user', 'model', 'turn'].includes(type) ? type : 'full') as 'full' | 'user' | 'model' | 'turn';
     const cleanSpeaker = (speaker === 'model' ? 'model' : 'user') as 'user' | 'model';
     const cleanIndex = parseInt(index || '0', 10) || 0;
@@ -194,7 +222,7 @@ export class SessionsController {
         'Content-Type': contentType,
         'Content-Length': String(total),
         'Accept-Ranges': 'bytes',
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': 'private, max-age=3600',
       });
       return res.end(buf);
     };
@@ -206,23 +234,18 @@ export class SessionsController {
         return sendBuffer(wav, 'audio/wav');
       }
 
-      // Instant 302 redirect to the storage CDN (supports HTTP range streaming)
-      const directCdnUrl = await this.sessionsService.getRecordingAudioUrl(sessionId, cleanType, cleanSpeaker, cleanIndex);
-      if (directCdnUrl) {
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-        return res.redirect(302, directCdnUrl);
-      }
-
-      // Fallback: stream the bytes ourselves
+      // Never a redirect: a storage address would keep working after this link expires
       const file = await this.sessionsService.downloadRecordingBuffer(sessionId, cleanType, cleanSpeaker, cleanIndex);
       if (!file) return res.status(404).json({ error: 'Recording audio not found' });
       return sendBuffer(file.buffer, file.path.endsWith('.webm') ? 'audio/webm' : 'audio/wav');
     } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Could not stream recording audio' });
+      this.logger.error(`Recording ${sessionId} failed: ${err?.message}`);
+      res.status(500).json({ error: 'Could not stream recording audio' });
     }
   }
 
-  @Get('sessions/:id/diagnostics')
+  @Get('admin/sessions/:id/diagnostics')
+  @UseGuards(AdminGuard)
   async getSessionDiagnostics(@Param('id') sessionId: string) {
     const diag = await this.sessionsService.getSessionDiagnostics(sessionId);
     return diag || { message: 'No diagnostics found for session', sessionId };

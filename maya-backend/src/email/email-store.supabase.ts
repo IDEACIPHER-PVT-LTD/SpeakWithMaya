@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
 import { isPaidTier } from '../billing/plan-rules.js';
 import { MARKETING_KINDS, type WelcomeFacts, type EmailCategory, type EmailKind, type EmailStore, type InvoiceRow, type NewOutboxRow, type OrderFacts, type OutboxRow, type OutboxStatus, type Recipient, type SubFacts } from './email-store.js';
+import { INTRO_OFFER, hasUsedOffer } from '../billing/offer-markers.js';
 
 const MISSING_COLUMN = /42703|PGRST204|column/i;
 /** Escapes % and _ so an address is matched literally by ILIKE. */
@@ -34,7 +35,12 @@ function fail(what: string, error: { message: string }): never {
 
 /** EmailStore on Supabase tables email_outbox and invoices (migration 040). */
 export class SupabaseEmailStore implements EmailStore {
-  constructor(private readonly db: SupabaseClient) {}
+  /** `offerMarkerSecret`: OFFER_MARKER_SECRET, so a number that used the intro offer on a deleted
+   *  account is not offered it again (billing/offer-markers.ts). Without it markers are not checked. */
+  constructor(
+    private readonly db: SupabaseClient,
+    private readonly offerMarkerSecret: string | null = null,
+  ) {}
 
   async enqueue(row: NewOutboxRow): Promise<boolean> {
     const { error } = await this.db
@@ -206,13 +212,17 @@ export class SupabaseEmailStore implements EmailStore {
   }
 
   async welcomeFacts(userId: string): Promise<WelcomeFacts> {
-    const { data, error } = await this.db.from('profiles').select('plan_tier, intro_offer_used_at, migrated_from_plan').eq('id', userId).maybeSingle();
+    const { data, error } = await this.db.from('profiles').select('plan_tier, phone_number, intro_offer_used_at, migrated_from_plan').eq('id', userId).maybeSingle();
     if (error || !data) return { paid: false, introOfferAvailable: false };
     const p: any = data;
     const paid = isPaidTier(p.plan_tier);
     if (paid || p.intro_offer_used_at || p.migrated_from_plan) return { paid, introOfferAvailable: false };
     const { data: subs, error: subErr } = await this.db.from('subscriptions').select('id').eq('user_id', userId).gt('installments_paid', 0).limit(1);
-    return { paid, introOfferAvailable: !subErr && !(Array.isArray(subs) && subs.length > 0) };
+    if (subErr || (Array.isArray(subs) && subs.length > 0)) return { paid, introOfferAvailable: false };
+    if (await hasUsedOffer(this.db, this.offerMarkerSecret, p.phone_number || '', INTRO_OFFER)) {
+      return { paid, introOfferAvailable: false };
+    }
+    return { paid, introOfferAvailable: true };
   }
 
   async resetAddressState(userId: string): Promise<void> {

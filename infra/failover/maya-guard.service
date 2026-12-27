@@ -1,0 +1,11 @@
+[Unit]
+Description=Block public access to internal app and database ports
+Before=network-pre.target docker.service
+Wants=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/maya-guard/guard.nft
+ExecStop=/usr/sbin/nft delete table inet maya_guard
+[Install]
+WantedBy=multi-user.target

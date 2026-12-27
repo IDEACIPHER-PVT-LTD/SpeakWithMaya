@@ -363,7 +363,7 @@ export class SupabaseNotificationStore implements NotificationStore {
     const out = new Map<string, LearnerProfileFacts>();
     const date = (v: unknown) => (typeof v === 'string' && v ? new Date(v) : null);
     for (const ids of chunks(userIds, ID_CHUNK)) {
-      const { data, error } = await this.db.from('profiles').select('id, created_at, plan_tier, plan_status, minutes_reset_at, monthly_minutes_allowance, minutes_used_this_month').in('id', ids);
+      const { data, error } = await this.db.from('profiles').select('id, created_at, plan_tier, plan_status, minutes_reset_at, monthly_minutes_allowance').in('id', ids);
       this.check('learnerFacts', error);
       for (const r of (data ?? []) as any[]) {
         out.set(r.id, {
@@ -372,7 +372,6 @@ export class SupabaseNotificationStore implements NotificationStore {
           planStatus: r.plan_status ?? null,
           periodEnd: date(r.minutes_reset_at),
           allowanceMinutes: typeof r.monthly_minutes_allowance === 'number' ? r.monthly_minutes_allowance : null,
-          usedMinutes: typeof r.minutes_used_this_month === 'number' ? r.minutes_used_this_month : null,
         });
       }
     }

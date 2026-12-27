@@ -30,6 +30,7 @@ import {
 } from './dto/roadmap.dto.js';
 import { RecordUserRoadmapProgressDto } from './dto/user-roadmap-progress.dto.js';
 import { AuthService } from '../auth/auth.service.js';
+import { hideLeaderboardIds } from '../auth/leaderboard-privacy.js';
 import { AdminGuard } from '../auth/guards/admin.guard.js';
 
 @Controller('v1')
@@ -175,6 +176,8 @@ export class RoadmapController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
+    // The id also names a cached file on disk
+    if (!/^[\w-]{1,80}$/.test(id)) throw new BadRequestException('Unknown lesson');
     const cleanLang = (lang === 'si' ? 'si' : 'en') as 'en' | 'si';
     try {
       // Approach A: Instant 302 redirect to Azure Blob Storage CDN for native client HTTP range streaming
@@ -213,7 +216,7 @@ export class RoadmapController {
         res.end(audioBuffer);
       }
     } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Could not stream briefing audio' });
+      res.status(500).json({ error: 'Could not stream briefing audio' });
     }
   }
 
@@ -222,23 +225,9 @@ export class RoadmapController {
   @Header('Cache-Control', 'no-cache, no-store, no-transform, must-revalidate')
   @Header('Pragma', 'no-cache')
   @Header('Expires', '0')
-  async getUserProgress(
-    @Headers('authorization') authHeader?: string,
-    @Query('userId') queryUserId?: string,
-  ) {
-    let userId = queryUserId;
-    if (authHeader) {
-      try {
-        userId = this.authService.validateAuthToken(authHeader);
-      } catch {}
-    }
-    if (!userId) {
-      const activeProf = await this.authService.getActiveProfile();
-      userId = activeProf?.id;
-    }
-    if (!userId) {
-      throw new UnauthorizedException('Authentication required to view roadmap progress');
-    }
+  async getUserProgress(@Headers('authorization') authHeader?: string) {
+    if (!authHeader) throw new UnauthorizedException('Authentication required to view roadmap progress');
+    const userId = this.authService.validateAuthToken(authHeader);
 
     const [progress, leaderboardData, totalXp, lastSeenXp] = await Promise.all([
       this.roadmapService.getUserProgress(userId),
@@ -287,25 +276,20 @@ export class RoadmapController {
   @Get('roadmap/leaderboard')
   async getLeaderboard(
     @Headers('authorization') authHeader?: string,
-    @Query('userId') queryUserId?: string,
     @Query('period') period?: 'weekly' | 'monthly' | 'all_time',
     @Query('limit') queryLimit?: string,
   ) {
-    let userId = queryUserId;
+    let userId: string | undefined;
     if (authHeader) {
       try {
         userId = this.authService.validateAuthToken(authHeader);
       } catch {}
     }
-    if (!userId) {
-      const activeProf = await this.authService.getActiveProfile();
-      userId = activeProf?.id;
-    }
 
     const validPeriod =
       period === 'monthly' || period === 'all_time' ? period : 'weekly';
     const limitNum = queryLimit ? Math.max(1, Math.min(100, parseInt(queryLimit, 10) || 50)) : 50;
-    return this.authService.getPublicLeaderboard(userId, validPeriod, limitNum);
+    return hideLeaderboardIds(await this.authService.getPublicLeaderboard(userId, validPeriod, limitNum));
   }
 
   // 10. User Roadmap Progress: Record a completed level
@@ -314,21 +298,9 @@ export class RoadmapController {
   async recordUserProgress(
     @Body() dto: RecordUserRoadmapProgressDto,
     @Headers('authorization') authHeader?: string,
-    @Query('userId') queryUserId?: string,
   ) {
-    let userId = queryUserId;
-    if (authHeader) {
-      try {
-        userId = this.authService.validateAuthToken(authHeader);
-      } catch {}
-    }
-    if (!userId) {
-      const activeProf = await this.authService.getActiveProfile();
-      userId = activeProf?.id;
-    }
-    if (!userId) {
-      throw new UnauthorizedException('Authentication required to record roadmap progress');
-    }
+    if (!authHeader) throw new UnauthorizedException('Authentication required to record roadmap progress');
+    const userId = this.authService.validateAuthToken(authHeader);
 
     return this.roadmapService.recordUserProgress(userId, dto);
   }

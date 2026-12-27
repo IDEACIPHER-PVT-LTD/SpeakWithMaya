@@ -23,7 +23,11 @@ export interface R2Config {
    */
   bucketName?: string;
   publicUrl?: string;
+  /** Supabase storage. Holds the lesson audio, which is public, so the R2 bucket (recordings) can be private. */
+  lessonStorage?: { from(name: string): any };
 }
+
+const LESSON_AUDIO_BUCKET = 'roadmap-audio';
 
 export class R2BucketClient {
   /** Physical R2 bucket that receives the requests. */
@@ -194,8 +198,10 @@ export class CloudflareR2StorageAdapter {
   private readonly s3Client: S3Client;
   private readonly publicBaseUrl: string;
   private readonly sharedBucket?: string;
+  private readonly lessonStorage?: R2Config['lessonStorage'];
 
   constructor(config: R2Config) {
+    this.lessonStorage = config.lessonStorage;
     this.sharedBucket = config.bucketName || undefined;
     this.s3Client = new S3Client({
       region: 'auto',
@@ -251,7 +257,19 @@ export class CloudflareR2StorageAdapter {
     }
   }
 
-  from(bucketName: string): R2BucketClient {
+  /** Supabase is only reachable on the server itself; nginx serves this one public path on the API domain. */
+  private lessonBucket(storage: { from(name: string): any }): any {
+    const bucket = storage.from(LESSON_AUDIO_BUCKET);
+    const localUrl = bucket.getPublicUrl.bind(bucket);
+    const base = (process.env.PUBLIC_API_URL || 'https://api.speakwithmaya.com').replace(/\/+$/, '');
+    bucket.getPublicUrl = (path: string) => ({
+      data: { publicUrl: localUrl(path).data.publicUrl.replace(/^https?:\/\/[^/]+/, base) },
+    });
+    return bucket;
+  }
+
+  from(bucketName: string): any {
+    if (bucketName === LESSON_AUDIO_BUCKET && this.lessonStorage) return this.lessonBucket(this.lessonStorage);
     return new R2BucketClient(this.s3Client, bucketName, this.publicBaseUrl, this.sharedBucket);
   }
 }
@@ -276,6 +294,7 @@ export function attachR2StorageIfConfigured(supabaseClient: any): boolean {
       secretAccessKey,
       bucketName: process.env.R2_BUCKET?.trim() || undefined,
       publicUrl: process.env.R2_PUBLIC_URL || process.env.EXPO_PUBLIC_R2_URL || 'https://media.speakwithmaya.com',
+      lessonStorage: supabaseClient.storage,
     });
 
     Object.defineProperty(supabaseClient, 'storage', {

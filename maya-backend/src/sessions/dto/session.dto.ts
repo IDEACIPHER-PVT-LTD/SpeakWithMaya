@@ -1,4 +1,4 @@
-import { IsString, IsBoolean, IsOptional, IsNumber, IsArray, ValidateNested, Matches, IsIn, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsString, IsBoolean, IsOptional, IsNumber, IsArray, ValidateNested, Matches, IsIn, MaxLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateSessionTokenDto {
@@ -358,6 +358,7 @@ export class QueryUsageDto {
 
 export class TranslateDto {
   @IsString()
+  @MaxLength(5000)
   text!: string;
 
   @IsOptional()
@@ -382,6 +383,7 @@ export class UseHintDto {
 
 export class GenerateHintDto {
   @IsString()
+  @MaxLength(5000)
   question!: string;
 
   @IsOptional()
@@ -413,6 +415,7 @@ export class SessionAnalysisTurnDto {
   role!: 'user' | 'model';
 
   @IsString()
+  @MaxLength(10_000)
   text!: string;
 
   @IsOptional()
@@ -430,6 +433,7 @@ export class AnalyzeSessionDto {
   sessionId?: string;
 
   @IsArray()
+  @ArrayMaxSize(1000)
   @ValidateNested({ each: true })
   @Type(() => SessionAnalysisTurnDto)
   turns!: SessionAnalysisTurnDto[];
@@ -483,6 +487,7 @@ export class SessionReviewDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(5000)
   feedback?: string;
 
   @IsOptional()

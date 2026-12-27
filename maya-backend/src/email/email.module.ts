@@ -12,6 +12,7 @@ import { FROM_ADDRESSES, fromAddresses } from './email-from.js';
 import { FakeEmailSender } from './fake-email.sender.js';
 import { ResendEmailSender } from './resend-email.sender.js';
 import { RECEIPT_SWEEP_SETTINGS, ReceiptSweep, type ReceiptSweepSettings } from './receipt-sweep.js';
+import { readOfferMarkerSecret } from '../billing/offer-markers.js';
 
 const DEFAULT_API_ORIGIN = 'https://api.speakwithmaya.com';
 const DEFAULT_WEB_ORIGIN = 'https://app.speakwithmaya.com';
@@ -91,6 +92,7 @@ export function createReceiptSweepSettings(config: ConfigService): ReceiptSweepS
             config.get<string>('SUPABASE_URL') || 'https://placeholder.supabase.co',
             config.get<string>('SUPABASE_SECRET_KEY') || config.get<string>('SUPABASE_SERVICE_ROLE_KEY') || 'placeholder-key',
           ),
+          readOfferMarkerSecret(config),
         ),
     },
   ],

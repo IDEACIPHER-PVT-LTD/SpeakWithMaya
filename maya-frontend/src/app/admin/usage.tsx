@@ -416,7 +416,7 @@ export default function AdminUsageScreen() {
       try {
         setLogsLoading(true);
         const baseUrl = getBackendBaseUrl();
-        const res = await fetch(`${baseUrl}/v1/sessions/${activeLogsSession.id}/diagnostics`);
+        const res = await fetch(`${baseUrl}/v1/admin/sessions/${activeLogsSession.id}/diagnostics`);
         if (res.ok) {
           const json = await res.json();
           if (json && !json.message) {

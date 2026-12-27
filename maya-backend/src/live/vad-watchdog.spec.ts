@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WebSocket } from 'ws';
 import { Behavior, FunctionResponseScheduling } from '@google/genai';
-import { LiveGateway } from './live.gateway';
-import { SessionsService } from '../sessions/sessions.service';
-import { CreateSessionTokenDto } from '../sessions/dto/session.dto';
+import { LiveGateway } from './live.gateway.js';
+import { SessionsService } from '../sessions/sessions.service.js';
+import { CreateSessionTokenDto } from '../sessions/dto/session.dto.js';
 
 function makeMockSocket() {
   return {
@@ -253,7 +253,7 @@ describe('LiveGateway manual VAD hysteresis & response watchdogs', () => {
   it('sends SILENT scheduling for NON_BLOCKING score logging and rearms watchdogs after blocking tool responses', async () => {
     const sessionsService = new SessionsService();
     const [{ functionDeclarations }] = sessionsService.getToolsDeclaration(true, false, false);
-    const byName = new Map(functionDeclarations.map((f: any) => [f.name, f]));
+    const byName = new Map<string, any>(functionDeclarations.map((f: any) => [f.name, f]));
     expect(byName.get('record_test_score')?.behavior).toBe(Behavior.NON_BLOCKING);
     expect(byName.get('show_grammar_correction')?.behavior).toBe(Behavior.BLOCKING);
     expect(byName.get('conclude_call')?.behavior).toBe(Behavior.BLOCKING);

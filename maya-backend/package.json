@@ -48,7 +48,7 @@
     "pdfkit": "^0.21.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "undici": "6.20.1",
+    "undici": "6.29.2",
     "ws": "^8.23.2"
   },
   "devDependencies": {

@@ -16,6 +16,8 @@ import {
   NotFoundException,
   ParseUUIDPipe,
 } from '@nestjs/common';
+import { clientIp } from '../common/client-ip.js';
+import { hideLeaderboardIds } from './leaderboard-privacy.js';
 import { AuthService, type UserProfileData } from './auth.service.js';
 import { AuthGuard } from './guards/auth.guard.js';
 import { AdminGuard } from './guards/admin.guard.js';
@@ -61,29 +63,20 @@ export class AuthController {
   @Post('auth/otp/send')
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async sendOtp(@Body() dto: SendOtpDto, @Req() req: any) {
-    const clientIp =
-      req?.headers?.['x-forwarded-for'] ||
-      req?.socket?.remoteAddress ||
-      'unknown';
-    this.authService.checkIpRateLimit(clientIp, 'otp_send', 10, 10 * 60 * 1000);
+    this.authService.checkIpRateLimit(clientIp(req), 'otp_send', 10, 10 * 60 * 1000);
     return this.authService.sendOtp(dto);
   }
 
   @Post('auth/otp/verify')
   @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
   async verifyOtp(@Body() dto: VerifyOtpDto, @Req() req: any) {
-    const clientIp =
-      req?.headers?.['x-forwarded-for'] ||
-      req?.socket?.remoteAddress ||
-      'unknown';
-    this.authService.checkIpRateLimit(clientIp, 'otp_verify', 15, 10 * 60 * 1000);
+    this.authService.checkIpRateLimit(clientIp(req), 'otp_verify', 15, 10 * 60 * 1000);
     return this.authService.verifyOtp(dto);
   }
 
   @Post('admin/login')
   async loginAdmin(@Body() body: { username?: string; password?: string }, @Req() req: any) {
-    const clientIp = req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || 'unknown';
-    this.authService.checkIpRateLimit(clientIp, 'admin_login', 10, 15 * 60 * 1000);
+    this.authService.checkIpRateLimit(clientIp(req), 'admin_login', 10, 15 * 60 * 1000);
     return this.authService.loginAdmin(body?.username || '', body?.password || '');
   }
 
@@ -383,12 +376,11 @@ export class AuthController {
    */
   @Get('users/leaderboard')
   async getPublicLeaderboard(
-    @Query('userId') queryUserId?: string,
     @Query('period') period?: 'weekly' | 'monthly' | 'all_time',
     @Query('limit') queryLimit?: string,
     @Req() req?: any,
   ) {
-    let userId = queryUserId;
+    let userId: string | undefined;
     const authHeader = req?.headers?.['authorization'] as string | undefined;
     if (authHeader) {
       try {
@@ -398,7 +390,7 @@ export class AuthController {
     const validPeriod =
       period === 'monthly' || period === 'all_time' ? period : 'weekly';
     const limitNum = queryLimit ? Math.max(1, Math.min(100, parseInt(queryLimit, 10) || 50)) : 50;
-    return this.authService.getPublicLeaderboard(userId, validPeriod, limitNum);
+    return hideLeaderboardIds(await this.authService.getPublicLeaderboard(userId, validPeriod, limitNum));
   }
 
   /**
