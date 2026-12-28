@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { fontStyle } from '@/theme/fonts';
 import { mayaAlert } from '@/components/ui/alert-modal';
 import { notificationsAdminApi, type RecurringBody } from '@/services/admin/notifications-admin-api';

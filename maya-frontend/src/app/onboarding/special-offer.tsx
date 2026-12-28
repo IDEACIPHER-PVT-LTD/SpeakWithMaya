@@ -18,7 +18,8 @@ import Svg, {
   Polygon,
   Text as SvgText,
 } from 'react-native-svg';
-import { Ionicons, Feather } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import Feather from '@expo/vector-icons/Feather';
 import { fontStyle } from '@/theme/fonts';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { MayaPrimaryButton } from '@/components/ui';

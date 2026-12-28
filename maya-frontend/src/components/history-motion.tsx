@@ -33,7 +33,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { fontStyle } from '@/theme/fonts';
 import { HistoryPlayIcon, HistoryPauseIcon } from '@/components/icons/history-icons';
 

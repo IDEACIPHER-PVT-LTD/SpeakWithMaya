@@ -10,7 +10,7 @@ import {
   Easing,
   useWindowDimensions,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { usePathname } from 'expo-router';
 import { fontStyle } from '@/theme/fonts';
 import { MayaPrimaryButton } from '@/components/ui/maya-primary-button';

@@ -11,7 +11,7 @@ import {
   Platform,
   Image,
 } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { fontStyle, Fonts } from '@/theme/fonts';
 import { MilestoneItem } from '@/app/(tabs)/roadmap';
 import {
@@ -25,7 +25,7 @@ import {
 } from '@/components/icons/roadmap-icons';
 import { LockIcon } from '@/components/icons/nav-icons';
 import { SvgXml } from 'react-native-svg';
-import { adaptSvgColor } from '@/app/admin/roadmap';
+import { adaptSvgColor } from '@/utils/adapt-svg-color';
 import { parseCanonicalLessonContent } from '@/utils/roadmap-canonical';
 
 interface MissionCardModalProps {

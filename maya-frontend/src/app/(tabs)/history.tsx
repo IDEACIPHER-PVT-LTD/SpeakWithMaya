@@ -20,7 +20,7 @@ import { useFirstVisitTour, useTourTarget } from '@/components/tour/tour-provide
 import { resolveTourLanguage } from '@/components/tour/tour-language';
 import { HISTORY_DETAIL_TOUR, HISTORY_TOUR } from '@/tours/history';
 import { useOnboardingStore } from '@/services/store/onboarding-store';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { Radii } from '@/theme/tokens';
 import { fontStyle } from '@/theme/fonts';

@@ -12,7 +12,7 @@ import {
   TextStyle,
   ActivityIndicator,
 } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { fontStyle } from '@/theme/fonts';
 import { playUnderstoodTapSound } from '@/services/sound/sound-service';
 

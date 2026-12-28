@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { fontStyle } from '@/theme/fonts';
 import { useInbox } from '@/services/notifications/inbox-store';
 import { stripItems } from '@/services/notifications/inbox-model';

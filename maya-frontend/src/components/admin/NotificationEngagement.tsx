@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import Svg, { Rect } from 'react-native-svg';
 import { fontStyle } from '@/theme/fonts';
 import { notificationsAdminApi } from '@/services/admin/notifications-admin-api';
