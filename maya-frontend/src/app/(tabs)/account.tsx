@@ -2506,7 +2506,7 @@ function AboutCard({
           <Text style={styles.aboutDescriptionText}>
             SpeakWithMaya is your AI English partner that helps you speak with confidence in real-life situations.
           </Text>
-          <Text style={styles.versionText}>Version 1.0.0</Text>
+          <Text style={styles.versionText}>Version 1.0.1</Text>
         </View>
 
         <View style={styles.aboutRightCol}>
