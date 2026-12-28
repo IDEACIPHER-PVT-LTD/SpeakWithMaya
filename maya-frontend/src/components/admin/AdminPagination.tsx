@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { fontStyle } from '@/theme/fonts';
 
 export const ADMIN_PAGE_SIZES = [10, 25, 50, 100] as const;

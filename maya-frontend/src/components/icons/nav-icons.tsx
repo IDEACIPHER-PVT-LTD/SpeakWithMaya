@@ -1,6 +1,6 @@
 import React from 'react';
 import Svg, { Path, Circle } from 'react-native-svg';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 export interface NavIconProps {
   active?: boolean;

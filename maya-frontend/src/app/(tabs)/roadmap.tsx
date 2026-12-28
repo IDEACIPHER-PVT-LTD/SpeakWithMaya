@@ -19,14 +19,14 @@ import {
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle, Line, SvgXml, Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { Radii } from '@/theme/tokens';
 import { Fonts, fontStyle } from '@/theme/fonts';
 import { getBackendBaseUrl } from '@/utils/backend-url';
 import { apiClient } from '@/utils/api-client';
 import { fetchPracticeSessionSummaries } from '@/services/supabase';
-import { adaptSvgColor } from '@/app/admin/roadmap';
+import { adaptSvgColor } from '@/utils/adapt-svg-color';
 import {
   LockIcon,
 } from '@/components/icons/nav-icons';

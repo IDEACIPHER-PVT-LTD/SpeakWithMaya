@@ -24,52 +24,54 @@ const REWARD_XP_ASSET = require('@/assets/sounds/reward_xp.wav');
 const REWARD_STREAK_ASSET = require('@/assets/sounds/reward_streak.wav');
 const REWARD_MILESTONE_ASSET = require('@/assets/sounds/reward_milestone.wav');
 const REWARD_CHARGE_ASSET = require('@/assets/sounds/reward_charge.wav');
-const MAYA_WELCOME_ASSET = require('@/assets/sounds/maya-welcome.wav');
-const MAYA_NAME_PROMPT_ASSET = require('@/assets/sounds/maya-onboarding-name.wav');
-const MAYA_PHONE_PROMPT_ASSET = require('@/assets/sounds/maya-onboarding-phone.wav');
-const MAYA_GOAL_PROMPT_ASSET = require('@/assets/sounds/maya-goal-prompt.wav');
-const MAYA_CHALLENGE_PROMPT_ASSET = require('@/assets/sounds/maya-challenge-prompt.wav');
-const MAYA_LEVEL_PROMPT_ASSET = require('@/assets/sounds/maya-level-prompt.wav');
-const MAYA_EMPLOYMENT_PROMPT_ASSET = require('@/assets/sounds/maya-employment-prompt.wav');
-const MAYA_DAILY_GOAL_PROMPT_ASSET = require('@/assets/sounds/maya-daily-goal-prompt.wav');
-const MAYA_SOCIAL_PROOF_PROMPT_ASSET = require('@/assets/sounds/maya-social-proof-prompt.wav');
+// Maya's voice clips are AAC (the WAVs were 7x bigger). To add one from a WAV:
+// afconvert in.wav out.m4a -f m4af -d aac -b 48000 -q 127 -s 0
+const MAYA_WELCOME_ASSET = require('@/assets/sounds/maya-welcome.m4a');
+const MAYA_NAME_PROMPT_ASSET = require('@/assets/sounds/maya-onboarding-name.m4a');
+const MAYA_PHONE_PROMPT_ASSET = require('@/assets/sounds/maya-onboarding-phone.m4a');
+const MAYA_GOAL_PROMPT_ASSET = require('@/assets/sounds/maya-goal-prompt.m4a');
+const MAYA_CHALLENGE_PROMPT_ASSET = require('@/assets/sounds/maya-challenge-prompt.m4a');
+const MAYA_LEVEL_PROMPT_ASSET = require('@/assets/sounds/maya-level-prompt.m4a');
+const MAYA_EMPLOYMENT_PROMPT_ASSET = require('@/assets/sounds/maya-employment-prompt.m4a');
+const MAYA_DAILY_GOAL_PROMPT_ASSET = require('@/assets/sounds/maya-daily-goal-prompt.m4a');
+const MAYA_SOCIAL_PROOF_PROMPT_ASSET = require('@/assets/sounds/maya-social-proof-prompt.m4a');
 
 const GOAL_AUDIO_ASSETS: Record<string, any> = {
-  'better-job': require('@/assets/sounds/maya-goal-job.wav'),
-  'work-abroad': require('@/assets/sounds/maya-goal-abroad.wav'),
-  'speak-confidently': require('@/assets/sounds/maya-goal-confident.wav'),
-  'travel': require('@/assets/sounds/maya-goal-travel.wav'),
-  'exams': require('@/assets/sounds/maya-goal-exams.wav'),
+  'better-job': require('@/assets/sounds/maya-goal-job.m4a'),
+  'work-abroad': require('@/assets/sounds/maya-goal-abroad.m4a'),
+  'speak-confidently': require('@/assets/sounds/maya-goal-confident.m4a'),
+  'travel': require('@/assets/sounds/maya-goal-travel.m4a'),
+  'exams': require('@/assets/sounds/maya-goal-exams.m4a'),
 };
 
 const CHALLENGE_AUDIO_ASSETS: Record<string, any> = {
-  'speaking-confidently': require('@/assets/sounds/maya-challenge-confidence.wav'),
-  'getting-stuck': require('@/assets/sounds/maya-challenge-stuck.wav'),
-  'listening': require('@/assets/sounds/maya-challenge-listening.wav'),
-  'grammar': require('@/assets/sounds/maya-challenge-grammar.wav'),
-  'vocabulary': require('@/assets/sounds/maya-challenge-vocab.wav'),
+  'speaking-confidently': require('@/assets/sounds/maya-challenge-confidence.m4a'),
+  'getting-stuck': require('@/assets/sounds/maya-challenge-stuck.m4a'),
+  'listening': require('@/assets/sounds/maya-challenge-listening.m4a'),
+  'grammar': require('@/assets/sounds/maya-challenge-grammar.m4a'),
+  'vocabulary': require('@/assets/sounds/maya-challenge-vocab.m4a'),
 };
 
 const LEVEL_AUDIO_ASSETS: Record<string, any> = {
-  'beginner': require('@/assets/sounds/maya-level-beginner.wav'),
-  'intermediate': require('@/assets/sounds/maya-level-intermediate.wav'),
-  'upper-intermediate': require('@/assets/sounds/maya-level-upper-intermediate.wav'),
-  'advanced': require('@/assets/sounds/maya-level-advanced.wav'),
+  'beginner': require('@/assets/sounds/maya-level-beginner.m4a'),
+  'intermediate': require('@/assets/sounds/maya-level-intermediate.m4a'),
+  'upper-intermediate': require('@/assets/sounds/maya-level-upper-intermediate.m4a'),
+  'advanced': require('@/assets/sounds/maya-level-advanced.m4a'),
 };
 
 const EMPLOYMENT_AUDIO_ASSETS: Record<string, any> = {
-  'full-time': require('@/assets/sounds/maya-employment-full-time.wav'),
-  'part-time': require('@/assets/sounds/maya-employment-part-time.wav'),
-  'student': require('@/assets/sounds/maya-employment-student.wav'),
-  'looking-for-job': require('@/assets/sounds/maya-employment-looking-for-job.wav'),
-  'other': require('@/assets/sounds/maya-employment-other.wav'),
+  'full-time': require('@/assets/sounds/maya-employment-full-time.m4a'),
+  'part-time': require('@/assets/sounds/maya-employment-part-time.m4a'),
+  'student': require('@/assets/sounds/maya-employment-student.m4a'),
+  'looking-for-job': require('@/assets/sounds/maya-employment-looking-for-job.m4a'),
+  'other': require('@/assets/sounds/maya-employment-other.m4a'),
 };
 
 const DAILY_GOAL_AUDIO_ASSETS: Record<string, any> = {
-  '5-min': require('@/assets/sounds/maya-daily-goal-5min.wav'),
-  '10-min': require('@/assets/sounds/maya-daily-goal-10min.wav'),
-  '15-min': require('@/assets/sounds/maya-daily-goal-15min.wav'),
-  '30-min': require('@/assets/sounds/maya-daily-goal-30min.wav'),
+  '5-min': require('@/assets/sounds/maya-daily-goal-5min.m4a'),
+  '10-min': require('@/assets/sounds/maya-daily-goal-10min.m4a'),
+  '15-min': require('@/assets/sounds/maya-daily-goal-15min.m4a'),
+  '30-min': require('@/assets/sounds/maya-daily-goal-30min.m4a'),
 };
 
 let audioCtx: AudioContext | null = null;

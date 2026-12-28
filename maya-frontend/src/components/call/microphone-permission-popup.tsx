@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, Platform, Linking, AppState } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { CommonPopup } from '@/components/ui/common-popup';
 import { fontStyle } from '@/theme/fonts';
 

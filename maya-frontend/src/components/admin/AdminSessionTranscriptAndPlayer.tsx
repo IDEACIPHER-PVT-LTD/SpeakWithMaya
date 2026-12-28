@@ -8,7 +8,8 @@ import {
   Platform,
   Linking,
 } from 'react-native';
-import { Feather, Ionicons } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { fontStyle } from '@/theme/fonts';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
 
