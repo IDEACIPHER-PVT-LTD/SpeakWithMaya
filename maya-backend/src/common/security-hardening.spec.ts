@@ -78,6 +78,9 @@ describe('allowed origins', () => {
     for (const bad of ['https://localhost.evil.com', 'https://evil.azurewebsites.net', 'http://localhost:8081', 'https://x.speakwithmaya.com', 'null'])
       expect(isAllowedOrigin(bad, prod)).toBe(false);
   });
+  it('allows the Android app, whose WebSockets send the API address as their origin', () => {
+    expect(isAllowedOrigin('https://api.speakwithmaya.com', { NODE_ENV: 'production' } as any)).toBe(true);
+  });
   it('allows local origins only outside production', () => {
     expect(isAllowedOrigin('http://localhost:8081', { NODE_ENV: 'development' } as any)).toBe(true);
     expect(isAllowedOrigin('http://localhost.evil.com', { NODE_ENV: 'development' } as any)).toBe(false);
