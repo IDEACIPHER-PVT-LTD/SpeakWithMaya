@@ -19,7 +19,7 @@ import { StepTransition } from '@/components/onboarding/step-transition';
 import { LKFlag } from '@/components/icons/lk-flag';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { fontStyle } from '@/theme/fonts';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   playMayaPhonePromptVoice,
   stopMayaPhonePromptVoice,

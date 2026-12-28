@@ -5,7 +5,7 @@ import { Radii } from '@/theme/tokens';
 import { CrownSolidIcon } from '@/components/icons/nav-icons';
 import { useOnboardingStore } from '@/services/store/onboarding-store';
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { XpStarDock, type XpGainSignal } from '@/components/ui/xp-star-dock';
 import { Skeleton } from '@/components/ui/skeleton';
 
