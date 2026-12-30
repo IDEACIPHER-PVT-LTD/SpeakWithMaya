@@ -79,6 +79,11 @@ export function isAudioRunning(): boolean {
   return !!ctx && ctx.state === 'running';
 }
 
+/** Current AudioContext state string for session diagnostics ('uninitialized' if not created yet). */
+export function getAudioContextState(): string {
+  return ctx ? ctx.state : 'uninitialized';
+}
+
 /** Tries to start audio; returns whether it is running. Call it from a tap handler when blocked. */
 export async function resumeAudio(): Promise<boolean> {
   const c = getSharedAudioContext();
