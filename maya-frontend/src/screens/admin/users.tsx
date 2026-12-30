@@ -16,6 +16,7 @@ import { router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Feather from '@expo/vector-icons/Feather';
 import { fontStyle } from '@/theme/fonts';
+import { paymentMethodLabel } from '@/utils/payment-method-label';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { getBackendBaseUrl } from '@/hooks/useLiveCall';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
@@ -1846,9 +1847,12 @@ export default function AdminUsersScreen() {
                         <View style={styles.attributeItem}>
                           <Text style={styles.attrLabel}>Pre-approved Payment Method</Text>
                           <Text style={styles.attrValue}>
-                            {userDetail.subscription?.card_masked
-                              ? `${userDetail.subscription?.card_holder_name || 'Card'} (${userDetail.subscription.card_masked})`
-                              : 'No card tokenized'}
+                            {userDetail.subscription
+                              ? [
+                                  userDetail.subscription.card_holder_name,
+                                  paymentMethodLabel(userDetail.subscription.payment_method, userDetail.subscription.card_masked),
+                                ].filter(Boolean).join(' · ')
+                              : 'None'}
                           </Text>
                         </View>
                         <View style={styles.attributeItem}>
@@ -2447,7 +2451,7 @@ export default function AdminUsersScreen() {
                             PayHere Sub ID: {userDetail.subscription.payhere_subscription_id || 'N/A'} • Next Billing: {userDetail.subscription.next_billing_date || 'N/A'}
                           </Text>
                           <Text style={styles.goalSubText}>
-                            Payment Method: {userDetail.subscription.card_masked || 'Tokenized Card'}
+                            Payment Method: {paymentMethodLabel(userDetail.subscription.payment_method, userDetail.subscription.card_masked)}
                           </Text>
                         </View>
                       ) : (

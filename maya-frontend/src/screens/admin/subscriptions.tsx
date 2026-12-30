@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Feather from '@expo/vector-icons/Feather';
 import { fontStyle } from '@/theme/fonts';
+import { paymentMethodLabel } from '@/utils/payment-method-label';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import { AdminTopBar } from '@/components/admin/AdminTopBar';
@@ -565,10 +566,10 @@ export default function AdminSubscriptionsScreen() {
                 )}
               </Pressable>
 
-              {/* ACTIVE PRE-APPROVED ACCOUNTS */}
+              {/* ACTIVE CARD SUBSCRIPTIONS (the tab below counts every status) */}
               <View style={[styles.statCard]}>
                 <View style={styles.statCardHeader}>
-                  <Text style={styles.statLabel}>TOKENIZED CARDS (AUTO-RENEW)</Text>
+                  <Text style={styles.statLabel}>ACTIVE CARD SUBSCRIPTIONS</Text>
                   <View style={[styles.statIconBadge, { backgroundColor: '#f0fdf4' }]}>
                     <Feather name="credit-card" size={16} color="#16a34a" />
                   </View>
@@ -576,7 +577,9 @@ export default function AdminSubscriptionsScreen() {
                 {statsLoaded ? (
                   <>
                     <Text style={styles.statValue}>{stats.activeCount}</Text>
-                    <Text style={styles.statSubtext}>Pre-approved cards on file</Text>
+                    <Text style={styles.statSubtext}>
+                      {stats.pastDueCount} past due · {stats.cancelledCount} cancelled
+                    </Text>
                   </>
                 ) : (
                   <StatValueSkeleton />
@@ -1094,7 +1097,7 @@ export default function AdminSubscriptionsScreen() {
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                               <Ionicons name="card" size={15} color="#0d9488" />
                               <Text style={styles.cardMaskedText}>
-                                {sub.payment_method || 'CARD'} ···· {(sub.card_masked || '4582').slice(-4)}
+                                {paymentMethodLabel(sub.payment_method, sub.card_masked)}
                               </Text>
                             </View>
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>

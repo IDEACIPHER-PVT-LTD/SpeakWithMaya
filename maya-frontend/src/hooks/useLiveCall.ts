@@ -7,11 +7,13 @@ import { router } from 'expo-router';
 import { createAudioCapture } from '@/services/audio/AudioCapture';
 import { createAudioPlayer } from '@/services/audio/AudioPlayer';
 import {
+  getAudioContextState,
   isAudioRunning,
   onAudioRunningChange,
   primeAudioFromGesture,
   resumeAudio as resumeSharedAudio,
 } from '@/services/audio/web-audio-session';
+import { getCurrentWebAudioEnvSummary } from '@/utils/in-app-browser';
 import { SpeechSyncTimeline } from '@/utils/speech-sync';
 import { AUDIO_DEBUG, traceCallback } from '@/utils/audio-debug';
 import {
@@ -565,6 +567,12 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       audioBlockedRef.current = true;
       setAudioBlocked(true);
       transportRef.current?.sendSessionMeta?.({ audioOutput: 'blocked' });
+      try {
+        transportRef.current?.sendClientEvent?.(
+          'audio_blocked_env',
+          `${getCurrentWebAudioEnvSummary()} audioState=${getAudioContextState()}`,
+        );
+      } catch {}
     }, 1200);
   }, []);
 
@@ -584,6 +592,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
    * calls can be checked later). Throttled per event name; the server also caps them per session.
    */
   const lastEventAtRef = useRef<Record<string, number>>({});
+  const hasReportedAudioEnvRef = useRef<boolean>(false);
   const reportCallEvent = useCallback((event: string, detail?: string, minIntervalMs = 2000) => {
     const now = Date.now();
     const last = lastEventAtRef.current[event] || 0;
@@ -594,6 +603,16 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       transportRef.current?.sendClientEvent?.(event, detail);
     } catch {}
   }, []);
+
+  // Record non-PII browser/platform & AudioContext state once per call when the call becomes live
+  // (helps diagnose web/in-app-browser playback issues in session_diagnostics).
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (hasReportedAudioEnvRef.current) return;
+    if (status !== 'listening' && status !== 'speaking') return;
+    hasReportedAudioEnvRef.current = true;
+    reportCallEvent('audio_env', `${getCurrentWebAudioEnvSummary()} audioState=${getAudioContextState()}`, 60000);
+  }, [status, reportCallEvent]);
 
   // Lightweight JS-freeze detector for every build (one timer every 250ms during a call). A frozen
   // JS thread freezes captions and audio scheduling, so big freezes go to the session timeline.
@@ -669,7 +688,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
       const msSinceAudio = Date.now() - lastModelAudioChunkTimeRef.current;
       if (msSinceAudio <= 1500) return;
 
-      const detail = `status=${statusRef.current}, pending=${typeof pending === 'number' ? pending.toFixed(2) : 'n/a'}, msSinceAudio=${msSinceAudio}`;
+      const detail = `status=${statusRef.current}, pending=${typeof pending === 'number' ? pending.toFixed(2) : 'n/a'}, msSinceAudio=${msSinceAudio}, audioState=${getAudioContextState()}, ${getCurrentWebAudioEnvSummary()}`;
       console.warn(`[useLiveCall] ⚠️ speaking_flag_stuck detected (${detail}) -> clearing isModelSpeakingRef`);
       reportCallEvent('speaking_flag_stuck', detail);
       isModelSpeakingRef.current = false;
