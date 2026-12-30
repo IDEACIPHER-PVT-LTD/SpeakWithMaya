@@ -13,6 +13,10 @@ export function isAudioRunning(): boolean {
   return true;
 }
 
+export function getAudioContextState(): string {
+  return 'native';
+}
+
 export async function resumeAudio(): Promise<boolean> {
   return true;
 }

@@ -37,6 +37,7 @@ import { ContextualCallGuide } from '@/components/call/contextual-call-guide';
 import { BeaconRing } from '@/components/call/beacon-ring';
 import { MicrophonePermissionPopup } from '@/components/call/microphone-permission-popup';
 import { setLatestSessionReport } from '@/utils/session-report-store';
+import { isCurrentIosInAppBrowser } from '@/utils/in-app-browser';
 import { HintFloatingButton } from '@/components/call/hint-floating-button';
 import { HintSuggestionCard } from '@/components/call/hint-suggestion-card';
 import { fetchTranslation, fetchHint, HintResponse } from '@/services/assistance/assistance-service';
@@ -1347,6 +1348,13 @@ function CallScreenInner() {
                           : 'Wrapping up session...'
                         : undefined
                     }
+                    visible={true}
+                  />
+                ) : isCurrentIosInAppBrowser() ? (
+                  <ToastPill
+                    variant="warning"
+                    text="No sound? Open in Safari & turn off Silent mode"
+                    icon={<ToastSpeakerLoudIcon color="#B45309" size={15} />}
                     visible={true}
                   />
                 ) : null}
