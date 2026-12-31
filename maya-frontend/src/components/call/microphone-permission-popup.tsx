@@ -72,7 +72,7 @@ export function MicrophonePermissionPopup({
   let title = 'Enable Your Microphone';
   let titleHighlight = 'Microphone';
   let subtitle = 'Maya needs microphone access to listen and speak with you in real time.';
-  let primaryBtnText = 'Allow Microphone';
+  let primaryBtnText = 'I Agree & Allow Mic';
 
   const isNative = env === 'ios-native' || env === 'android-native';
   const openedSettingsRef = useRef(false);
@@ -363,6 +363,29 @@ export function MicrophonePermissionPopup({
       showCloseButton={true}
       closeOnBackdropPress={false}
     >
+      {/* AI voice & privacy disclosure before first microphone access */}
+      {!isError && (
+        <View style={styles.troubleshootCard}>
+          <View style={styles.cardHeaderRow}>
+            <Ionicons name="shield-checkmark-outline" size={16} color="#2563EB" />
+            <Text style={styles.cardHeader}>Your Voice &amp; Privacy</Text>
+          </View>
+          <Text style={styles.consentText}>
+            Your voice and conversation are processed in real time by a third-party AI service to reply and give feedback. Call recordings are kept privately and automatically deleted within <Text style={styles.stepBold}>7 days</Text>.
+          </Text>
+          <Text
+            style={styles.privacyLink}
+            accessibilityRole="link"
+            accessibilityLabel="Privacy Policy"
+            onPress={() => {
+              Linking.openURL('https://speakwithmaya.com/privacy').catch(() => {});
+            }}
+          >
+            Read our Privacy Policy
+          </Text>
+        </View>
+      )}
+
       {/* Help / Troubleshooting card when permission is denied */}
       {isDenied && renderTroubleshootingSteps()}
 
@@ -439,6 +462,18 @@ const styles = StyleSheet.create({
   stepBold: {
     ...fontStyle('inter', 'semiBold'),
     color: '#0F172A',
+  },
+  consentText: {
+    ...fontStyle('inter', 'regular'),
+    fontSize: 12.5,
+    color: '#475569',
+    lineHeight: 18,
+  },
+  privacyLink: {
+    ...fontStyle('inter', 'semiBold'),
+    fontSize: 12.5,
+    color: '#2563EB',
+    marginTop: 8,
   },
   badgeRow: {
     flexDirection: 'row',
