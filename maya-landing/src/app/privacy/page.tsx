@@ -70,7 +70,7 @@ export default function PrivacyPage() {
                 We only collect data necessary to provide effective English conversational coaching:
               </p>
               <ul className="list-disc pl-6 space-y-2 text-[#475569]">
-                <li><strong>Account & Identity Data:</strong> Mobile phone number (used for secure SMS OTP authentication), optional display name, native language preference (e.g. Sinhala/Tamil/English), and current English proficiency level.</li>
+                <li><strong>Account & Identity Data:</strong> Mobile phone number (used for secure SMS OTP authentication), email address, optional display name and profile photo, native language preference (e.g. Sinhala/Tamil/English), and current English proficiency level.</li>
                 <li><strong>Practice Audio & Speech Transcripts:</strong> Audio inputs captured while participating in speaking coaching calls. Audio is converted into text transcripts to generate pedagogical feedback, corrections, and personalized vocabulary tips.</li>
                 <li><strong>Usage & Progress Analytics:</strong> Session durations, conversation minutes utilized, lesson completion milestones, streak metrics, and feedback reports.</li>
                 <li><strong>Technical & Diagnostic Data:</strong> Browser type, device operating system, IP address, crash reports (Firebase Crashlytics), anonymized app usage analytics (Firebase Analytics), push notification device tokens (FCM / APNs), and network latency indicators to maintain low-latency live audio streaming and app stability.</li>
@@ -83,7 +83,7 @@ export default function PrivacyPage() {
                 3. Payment Information & Security (PayHere)
               </h3>
               <p>
-                When you purchase a subscription on SpeakwithMaya, the transaction is handled through <strong>PayHere</strong>, an authorized Payment Service Provider licensed by the Central Bank of Sri Lanka.
+                When you purchase a subscription on the SpeakwithMaya website or web app, the transaction is handled through <strong>PayHere</strong>, an authorized Payment Service Provider licensed by the Central Bank of Sri Lanka.
               </p>
               <div className="p-4 rounded-xl bg-[#EDF3FE]/70 border border-[#DCE6F7] text-[13.5px] text-[#1E3A8A] space-y-1">
                 <p><strong>Payment Security Guarantee:</strong></p>
@@ -104,7 +104,7 @@ export default function PrivacyPage() {
               <ul className="list-disc pl-6 space-y-1.5 text-[#475569]">
                 <li><strong>Explicit Consent:</strong> The application will never access your microphone without clear browser or system permission. You can revoke microphone access at any time.</li>
                 <li><strong>Ephemeral Processing:</strong> Audio streams are primarily processed transiently in real time during your conversation to generate instant conversational replies.</li>
-                <li><strong>Minimal Retention:</strong> Audio recordings are not permanently stored for public distribution. Speech transcripts used to construct your personal progress history remain private to your account.</li>
+                <li><strong>Minimal Retention:</strong> Call audio recordings are stored temporarily in encrypted private storage and automatically deleted within <strong>7 days</strong>. Speech transcripts used to construct your personal progress history remain private to your account until deleted.</li>
                 <li><strong>User-Triggered Deletion:</strong> You can permanently delete your account and associated data directly inside the app via <strong>Account &rarr; Delete Account</strong>, or request immediate deletion by emailing our support team.</li>
               </ul>
             </section>
@@ -135,10 +135,11 @@ export default function PrivacyPage() {
                 We do not sell or monetize personal information. We share data only with verified technical infrastructure providers under binding data processing agreements:
               </p>
               <ul className="list-disc pl-6 space-y-1.5 text-[#475569]">
-                <li><strong>Real-Time AI Speech Processing (Google Gemini Live):</strong> Real-time voice streams during coaching calls are processed securely to generate instant conversational replies and feedback.</li>
+                <li><strong>Real-Time AI Speech Processing (Third-Party AI Provider):</strong> Real-time voice streams during coaching calls are processed securely by a third-party AI service solely to generate instant conversational replies and feedback.</li>
                 <li><strong>Firebase (Analytics, Crashlytics &amp; Push Notifications):</strong> Used for app stability monitoring, crash diagnostics, anonymized engagement analytics, and delivering optional practice reminders.</li>
                 <li><strong>PayHere (Payment Gateway):</strong> For processing web subscription payments, recurring charges, and refund requests in Sri Lanka.</li>
-                <li><strong>Database & Authentication Infrastructure:</strong> Secure cloud databases operating with end-to-end encryption and row-level access control.</li>
+                <li><strong>Database, Object Storage &amp; Authentication Infrastructure:</strong> Secure cloud databases and private object storage (with end-to-end encryption and row-level access control) used for account data and temporary 7-day audio recordings.</li>
+                <li><strong>Email Delivery Provider:</strong> Used to send account emails, payment receipts, weekly progress reports, and optional updates (with one-click unsubscribe).</li>
                 <li><strong>Telecom & SMS Aggregators:</strong> Licensed telecommunication partners in Sri Lanka for delivering One-Time Password verification SMS.</li>
                 <li><strong>Legal Authorities:</strong> Only when strictly mandated by a valid court order or statutory requirement under Sri Lankan law.</li>
               </ul>
@@ -172,7 +173,7 @@ export default function PrivacyPage() {
                 We employ industry-standard administrative, physical, and technical safeguards. All network communications between your device and our servers use TLS 1.3 encryption with strict Content Security Policies. Databases are isolated behind internal virtual private clouds with automatic backup encryption.
               </p>
               <p>
-                We retain your account data for as long as your account remains active. If an account is inactive for more than twelve (12) months without an active subscription, or upon explicit deletion request, personal identifiers and conversation transcripts are permanently purged.
+                Call audio recordings are automatically deleted within 7 days. We retain your account data for as long as your account remains active. If an account is inactive for more than twelve (12) months without an active subscription, or upon explicit deletion request, personal identifiers and conversation transcripts are permanently purged.
               </p>
               <p>
                 When an account is deleted, we keep a record of each payment (amount, date, plan, status, and the PayHere order and payment numbers) with the learner&apos;s name, phone number and card details removed, for our accounts and tax and to handle payment disputes and refunds. We also keep a note that the account was deleted and when, without a name or phone number, and a one-way code made from the phone number that only records which one-time offers (such as an introductory price or a free pass) have already been used, so they cannot be claimed again with a new account. The code cannot be turned back into the phone number.
@@ -180,9 +181,19 @@ export default function PrivacyPage() {
             </section>
 
             {/* Section 9 */}
+            <section className="space-y-3">
+              <h3 className="text-[18px] font-bold text-[#0F172A] tracking-[-0.01em]">
+                9. Children &amp; Minors
+              </h3>
+              <p>
+                SpeakwithMaya is not directed to children under 13 years of age, and we do not knowingly collect personal data from children under 13. Users aged 13 to 17 should use the service only with the involvement and consent of a parent or legal guardian. If you believe a child has provided us with personal data without appropriate consent, please contact us so we can delete it promptly.
+              </p>
+            </section>
+
+            {/* Section 10 */}
             <section className="space-y-3 pt-4 border-t border-[#E2E8F0]">
               <h3 className="text-[18px] font-bold text-[#0F172A] tracking-[-0.01em]">
-                9. Data Protection Officer & Inquiries
+                10. Data Protection Officer & Inquiries
               </h3>
               <div className="p-5 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2 text-[13.5px]">
                 <p><strong>Data Controller:</strong> IDEACIPHER (PVT) LTD</p>

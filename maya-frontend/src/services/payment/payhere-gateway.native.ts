@@ -32,8 +32,8 @@ export class PayHereGatewayNative {
       } catch {
         mayaAlert
           .alert(
-            'In-app payments for Android and iOS are coming soon! Please complete your payment on our web app at speakwithmaya.com.',
-            'Coming Soon',
+            'In-app purchases are currently unavailable on this device.',
+            'Unavailable',
             'info'
           )
           .finally(() => {

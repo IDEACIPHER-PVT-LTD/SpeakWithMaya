@@ -14,7 +14,7 @@
       "buildNumber": "1",
       "supportsTablet": false,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Allow Maya AI to access your microphone for English speaking coaching.",
+        "NSMicrophoneUsageDescription": "SpeakwithMaya listens to you during practice calls. Your voice is sent to our AI coach to reply and give feedback.",
         "UIBackgroundModes": [
           "remote-notification"
         ],
@@ -47,7 +47,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Maya AI to access your microphone for English speaking coaching."
+          "microphonePermission": "SpeakwithMaya listens to you during practice calls. Your voice is sent to our AI coach to reply and give feedback."
         }
       ],
       [
@@ -73,7 +73,14 @@
           }
         }
       ],
-      "@react-native-firebase/analytics",
+      [
+        "@react-native-firebase/analytics",
+        {
+          "ios": {
+            "withoutAdIdSupport": true
+          }
+        }
+      ],
       "@react-native-firebase/crashlytics",
       [
         "@react-native-firebase/messaging",

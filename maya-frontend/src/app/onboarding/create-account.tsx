@@ -229,6 +229,14 @@ export default function CreateAccountScreen() {
     }
   };
 
+  const handleOpenPrivacy = () => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.open('https://speakwithmaya.com/privacy', '_blank');
+    } else {
+      Linking.openURL('https://speakwithmaya.com/privacy').catch(() => {});
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView
@@ -386,6 +394,10 @@ export default function CreateAccountScreen() {
                       <Text style={styles.legalLink} onPress={handleOpenTerms}>
                         Terms & Conditions
                       </Text>
+                      {' and '}
+                      <Text style={styles.legalLink} onPress={handleOpenPrivacy}>
+                        Privacy Policy
+                      </Text>
                       {disclaimerText.split('Terms & Conditions')[1]}
                     </>
                   ) : (
@@ -393,6 +405,10 @@ export default function CreateAccountScreen() {
                       {disclaimerText}{' '}
                       <Text style={styles.legalLink} onPress={handleOpenTerms}>
                         Terms & Conditions
+                      </Text>
+                      {' and '}
+                      <Text style={styles.legalLink} onPress={handleOpenPrivacy}>
+                        Privacy Policy
                       </Text>
                     </>
                   )}
