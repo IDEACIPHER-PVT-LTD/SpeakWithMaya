@@ -3,6 +3,7 @@ import { notifyStatsChanged } from '@/services/stats-events';
 import { setMayaVoiceLevelSource, setUserVoiceLevelSource } from '@/services/audio/voice-meter';
 import { publishCallXpResult, resetCallXpResult } from '@/services/call-xp-result';
 import { AppState, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { createAudioCapture } from '@/services/audio/AudioCapture';
 import { createAudioPlayer } from '@/services/audio/AudioPlayer';
@@ -42,6 +43,8 @@ import { getBackendBaseUrl } from '@/utils/backend-url';
 
 // Re-export so existing consumers that import from here keep working
 export { getBackendBaseUrl } from '@/utils/backend-url';
+
+const AI_VOICE_CONSENT_KEY = 'maya_ai_voice_consent_accepted_at';
 
 // Default to true (Server-to-Server NestJS Gateway) unless explicitly set to 'false'
 const USE_SERVER_LIVE = process.env.EXPO_PUBLIC_USE_SERVER_LIVE !== 'false';
@@ -213,6 +216,7 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const [isPermissionModalVisible, setIsPermissionModalVisible] = useState<boolean>(false);
   const [permissionErrorType, setPermissionErrorType] = useState<MicPermissionErrorType>(null);
   const [permissionCanAskAgain, setPermissionCanAskAgain] = useState<boolean>(false);
+  const aiVoiceConsentRef = useRef<boolean>(false);
   const [missionReport, setMissionReport] = useState<MissionReportData | null>(null);
   const [isSlowResponse, setIsSlowResponse] = useState<boolean>(false);
   const [lastTurnLatencyMs, setLastTurnLatencyMs] = useState<number | null>(null);
@@ -723,6 +727,24 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   }, []);
 
   const startCall = useCallback(async (isReconnect: boolean = false) => {
+    // Require explicit one-time voice & AI privacy consent before first microphone access / call start
+    if (!isReconnect && !aiVoiceConsentRef.current) {
+      try {
+        const acceptedAt = await AsyncStorage.getItem(AI_VOICE_CONSENT_KEY);
+        if (acceptedAt) {
+          aiVoiceConsentRef.current = true;
+        } else {
+          setPermissionErrorType(null);
+          setIsPermissionModalVisible(true);
+          return;
+        }
+      } catch {
+        setPermissionErrorType(null);
+        setIsPermissionModalVisible(true);
+        return;
+      }
+    }
+
     // Diagnostics: time each start step (await time includes any JS stall that happened meanwhile)
     const startT0 = Date.now();
     let stepT = startT0;
@@ -2215,6 +2237,12 @@ export function useLiveCall(options: UseLiveCallOptions = {}) {
   const requestMicrophoneAndStart = useCallback(async () => {
     // Runs from a tap: start audio before the first await so iOS counts it as user-started.
     primeAudioFromGesture();
+    aiVoiceConsentRef.current = true;
+    try {
+      await AsyncStorage.setItem(AI_VOICE_CONSENT_KEY, new Date().toISOString());
+    } catch {
+      // Keep in-memory consent active even if persistence fails
+    }
     setIsPermissionModalVisible(false);
     await startCall(false);
   }, [startCall]);
